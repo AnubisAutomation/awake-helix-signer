@@ -138,6 +138,9 @@ fn run_with(options: Options) {
             }
         }
     }));
+    // Phones: scan a plan code's QR code with the camera (the page's scan button).
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     let selftest = options.selftest;
     builder
         .plugin(tauri_plugin_deep_link::init())
