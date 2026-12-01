@@ -110,7 +110,8 @@ async function find(testid, timeout = 20000) {
 async function text(testid) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await wd("GET", s(`/element/${await find(testid)}/text`));
+      // Rendered text: a soft line wrap may come back as a line break; compare words.
+      return (await wd("GET", s(`/element/${await find(testid)}/text`))).replace(/\s+/g, " ").trim();
     } catch (error) {
       if (attempt >= 5 || !String(error.message).includes("stale element")) throw error;
       await sleep(100);
