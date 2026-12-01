@@ -95,6 +95,11 @@ fi
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   printf '%s\n' "$installed" | grep -q "^$target\$" || rustup target add "$target"
 done
+# The keyvault plugin's Swift entry points (@_cdecl) are exported by swift-rs
+# with llvm-objcopy; without it Xcode 26+ keeps them internal and the link
+# fails ("_init_plugin_keyvault" undefined).
+rustup component list --toolchain "$RUST_TOOLCHAIN" --installed | grep -q '^llvm-tools' \
+  || rustup component add --toolchain "$RUST_TOOLCHAIN" llvm-tools
 command -v xcodegen > /dev/null 2>&1 || die "XcodeGen is missing (Tauri generates the Xcode project with it): brew install xcodegen"
 command -v pod > /dev/null 2>&1 || die "CocoaPods is missing (tauri ios init runs pod install): brew install cocoapods"
 # With APPLE_DEVELOPMENT_TEAM: an IPA signed for your registered devices (needs the
