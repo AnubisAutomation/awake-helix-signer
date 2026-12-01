@@ -207,6 +207,8 @@ details[open] > summary { color: var(--text); }
 .remembered { padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
 .remembered-text { margin: 0; }
 .key-loaded { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--panel-soft); font-size: 0.9rem; }
+.key-loaded > [data-testid="key-address"] { flex: 1 1 12em; min-width: 0; }
+.key-loaded .address { overflow-wrap: anywhere; word-break: normal; }
 .check-mark::before { content: "✓"; color: var(--ok); font-weight: 700; }
 .file-name { word-break: break-all; }
 
@@ -299,7 +301,7 @@ fieldset.plain > legend { padding: 0; margin-bottom: 6px; }
   display: grid; place-items: center; background: var(--accent-soft); color: var(--ok); font-size: 1.6rem; font-weight: 700;
 }
 .done-mark::before { content: "✓"; }
-.result { color: var(--text); word-break: break-all; font-size: 0.88rem; margin: 8px auto; max-width: 34em; }
+.result { color: var(--text); overflow-wrap: anywhere; font-size: 0.88rem; margin: 8px auto; max-width: 34em; }
 .done .lead { margin-bottom: 16px; }
 
 /* -------------------------------------------------------------- grants */
