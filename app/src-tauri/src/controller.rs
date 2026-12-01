@@ -173,7 +173,7 @@ impl<C: Core> Controller<C> {
         };
         let key = self.core.load_key(input)?;
         let view = self.core.key_view(&key);
-        let keystore = keystore.and_then(|source| source.or_else(|path| std::fs::read_to_string(path)).ok());
+        let keystore = keystore.and_then(|source| source.or_else(std::fs::read_to_string).ok());
         let mut state = self.lock();
         state.key = Some(key);
         state.keystore = keystore;
