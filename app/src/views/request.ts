@@ -191,7 +191,12 @@ export class RequestView {
     show(this.emptyHelp, state.phase === "empty");
 
     // The plan.
-    this.origin.replaceChildren(link ? originChip(link.api, link.official) : "");
+    // Rebuilt only when the website changes (or the language).
+    const originKey = link ? `${link.api} ${link.official} ${getLanguage()}` : "";
+    if (this.origin.dataset.key !== originKey) {
+      this.origin.dataset.key = originKey;
+      this.origin.replaceChildren(link ? originChip(link.api, link.official) : "");
+    }
     this.closeButton.setAttribute("aria-label", t("request.close"));
     this.closeButton.title = t("request.close");
     show(this.closeButton, !busy);

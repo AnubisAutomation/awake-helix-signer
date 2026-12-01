@@ -106,7 +106,17 @@ async function find(testid, timeout = 20000) {
     }
   }
 }
-const text = async (testid) => wd("GET", s(`/element/${await find(testid)}/text`));
+// The page re-renders often: an element found a moment ago may be replaced; find it again.
+async function text(testid) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await wd("GET", s(`/element/${await find(testid)}/text`));
+    } catch (error) {
+      if (attempt >= 5 || !String(error.message).includes("stale element")) throw error;
+      await sleep(100);
+    }
+  }
+}
 const click = async (testid) => wd("POST", s(`/element/${await find(testid)}/click`), {});
 async function type(testid, value) {
   const element = await find(testid);
