@@ -191,7 +191,7 @@ try {
   assert(summary.includes("at most 256 bot operations"), "summary decoded from the calldata (256 calls)");
   assert((await script("return document.querySelector('[data-testid=key-private]').value")) === "", "the private key field was cleared");
   assert((await text("key-address")).includes(fake.owner), "the key box shows the loaded address");
-  assert((await text("notice")).includes("now remembered"), "the key is remembered");
+  assert(await waitFor("the key remembered", async () => (await text("notice")).includes("now remembered")), "the key is remembered");
   const saved = readFileSync(rememberedFile, "utf8");
   assert(JSON.parse(saved).method === "password" && JSON.parse(saved).address.toLowerCase() === fake.owner.toLowerCase(), "the remembered key file names the account");
   assert(!saved.toLowerCase().includes(fake.privateKey.toLowerCase().replace(/^0x/, "")) && !saved.includes("e2e remembered password"), "it holds neither the key nor the password");
