@@ -195,7 +195,8 @@ fn phone_cancel_keeps_the_remembered_key() {
     vault.remember(ADDRESS, None, None, &exporter(&used), &prompt()).unwrap();
     *fake.next.lock().unwrap() = Some(BiometricError::Cancelled);
     let error = vault.unlock(None, &prompt()).unwrap_err();
-    assert_eq!((error.kind, error.msg.code.as_str()), ("cancelled", "vault.cancelled"));
+    assert_eq!(error.kind, "cancelled");
+    assert_eq!(error.msg.code, "vault.cancelled");
     assert!(vault.view().remembered.is_some());
     *fake.next.lock().unwrap() = Some(BiometricError::Lockout);
     assert_eq!(vault.unlock(None, &prompt()).unwrap_err().msg.code, "vault.lockout");
