@@ -206,6 +206,8 @@ details.section[open] { padding-bottom: 12px; }
 details > summary { cursor: pointer; color: var(--muted); }
 details[open] > summary { color: var(--text); }
 
+/* Notes may carry an address: break it rather than widen the page (CJK texts have no spaces). */
+.notice, .status, .hint, .lead, .alert { overflow-wrap: anywhere; }
 .notice { margin: 12px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 0.88rem; background: var(--panel-soft); }
 .notice.ok { background: var(--accent-soft); color: var(--ok); }
 .notice.error { background: var(--danger-soft); color: var(--danger); }

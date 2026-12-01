@@ -318,7 +318,22 @@ try {
   // Phone width: one column, the grant table becomes cards.
   await wd("POST", s("/window/rect"), { width: 390, height: 844 });
   await sleep(500);
-  assert((await script("return document.documentElement.scrollWidth <= window.innerWidth + 1")) === true, "no horizontal scrolling at 390 px");
+  const overflow = await script(`
+    const width = document.documentElement.clientWidth;
+    const name = (element) => element.tagName + "." + element.className + "#" + (element.getAttribute("data-testid") || "");
+    const wide = [...document.querySelectorAll("body *")]
+      .filter((element) => element.getClientRects().length && (element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1))
+      .map((element) => name(element) + " right=" + Math.round(element.getBoundingClientRect().right) + " sw=" + element.scrollWidth + " cw=" + element.clientWidth);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.width && rect.right > width + 1) texts.push(name(node.parentElement) + " " + Math.round(rect.right) + " " + node.textContent.slice(0, 30));
+    }
+    return { scroll: document.documentElement.scrollWidth, body: document.body.scrollWidth, width, wide: wide.slice(0, 10), texts: texts.slice(0, 6) };`);
+  assert(overflow.scroll <= overflow.width + 1, `no horizontal scrolling at 390 px ${JSON.stringify(overflow)}`);
   await shot("7-phone-width-grants");
   await script("window.scrollTo(0, 0)");
   await shot("8-phone-width-top");
