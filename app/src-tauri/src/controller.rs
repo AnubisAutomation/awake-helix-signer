@@ -126,6 +126,10 @@ impl<C: Core> Controller<C> {
         if link.action == "ping" {
             return Ok(view);
         }
+        // Grant management on the same website: the open plan stays.
+        if link.action == "grants" && state.link.as_ref().is_some_and(|current| current.api == link.api) {
+            return Ok(view);
+        }
         // Another website: its session (if any) does not apply.
         if state.link.as_ref().map(|old| old.api != link.api).unwrap_or(link.api != self.core.default_api()) {
             if let Some(site) = state.site.take() {
@@ -200,9 +204,8 @@ impl<C: Core> Controller<C> {
             state.keystore = None;
             state.pending.clear();
             state.listing = None;
-            if !state.busy {
-                state.session = None;
-            }
+            // A verified plan stays: it was verified without the key, and
+            // signing it needs a key loaded again.
             state.site.take()
         };
         if let Some(site) = site {
@@ -238,35 +241,35 @@ impl<C: Core> Controller<C> {
         self.lock().used = Instant::now();
     }
 
-    /// A refused request ends it and wipes the key (as the Python app does).
+    /// A signed or refused signature ends the request and wipes the key (as the Python app does).
     fn end_request(&self) {
         self.forget_key();
         self.lock().session = None;
     }
 
+    /// A refused plan code (or re-plan) ends the request; the key, not used
+    /// to fetch or verify it, stays.
+    fn drop_request(&self) {
+        self.lock().session = None;
+    }
+
     // ----------------------------------------------------------- request
 
+    /// Fetch and verify the plan of the open plan code. No key is needed: the
+    /// core checks the key against the plan's owner when it signs.
     pub fn prepare_request(&self) -> CommandResult<SessionView> {
-        let busy = self.begin()?;
-        let (link, key) = {
-            let state = self.lock();
-            let link = state.link.clone().filter(|link| link.action == "sign" || link.action == "revoke");
-            (link, state.key.clone())
-        };
+        let _busy = self.begin()?;
+        let link = self.lock().link.clone().filter(|link| link.action == "sign" || link.action == "revoke");
         let link = link.ok_or_else(|| CommandError::refused(msg!("app.noRequest", "Open a request from the website first.")))?;
-        let mut key = key.ok_or_else(CommandError::no_key)?;
         let log = self.log_to("request");
-        let result = self.core.prepare(&link, &key, &log);
-        self.core.wipe(&mut key);
-        match result {
+        match self.core.prepare(&link, None, &log) {
             Ok(session) => {
                 let view = self.core.session_view(&session);
                 self.lock().session = Some(session);
                 Ok(view)
             }
             Err(error) => {
-                drop(busy);
-                self.end_request();
+                self.drop_request();
                 Err(error)
             }
         }
@@ -290,7 +293,7 @@ impl<C: Core> Controller<C> {
             Err(error) if error.kind == "customize" => Err(error),
             Err(error) => {
                 drop(busy);
-                self.end_request();
+                self.drop_request();
                 Err(error)
             }
         }

@@ -173,8 +173,9 @@ impl Core for MockCore {
         assert!(!key.wiped.load(Ordering::SeqCst));
         Ok(json!({ "version": 3, "address": OWNER, "password-length": password.len() }).to_string())
     }
-    fn prepare(&self, link: &LinkInfo, key: &Key, log: Log) -> Result<Session, CommandError> {
-        assert!(!key.wiped.load(Ordering::SeqCst), "prepare got a wiped key");
+    fn prepare(&self, link: &LinkInfo, key: Option<&Key>, log: Log) -> Result<Session, CommandError> {
+        // Plans are fetched and verified without the key (the core checks the owner when it signs).
+        assert!(key.is_none(), "prepare never gets the key");
         self.0.record(format!("prepare {}", link.action));
         log(&line("Fetching plan ..."));
         if self.0.fail_prepare.load(Ordering::SeqCst) {
@@ -308,12 +309,16 @@ fn key_input_deserializes_every_source() {
 fn authorize_flow_verifies_edits_signs_and_wipes() {
     let (controller, mock, events) = setup();
     sign_link(&controller);
-    // No key yet: nothing is fetched.
-    assert_eq!(controller.prepare_request().unwrap_err().kind, "nokey");
-    let key = controller.load_key(private_key("good")).unwrap();
-    assert_eq!(key.address, OWNER);
+    // No key yet: the plan is fetched and verified, but cannot be signed.
     let session = controller.prepare_request().unwrap();
     assert_eq!(session.confirm_word, "AUTHORIZE");
+    assert_eq!(controller.sign("AUTHORIZE").unwrap_err().kind, "nokey");
+    let key = controller.load_key(private_key("good")).unwrap();
+    assert_eq!(key.address, OWNER);
+    // Forgetting the key keeps the verified plan; it waits for a key again.
+    controller.forget_key();
+    assert_eq!(controller.sign("AUTHORIZE").unwrap_err().kind, "nokey");
+    controller.load_key(private_key("good")).unwrap();
     assert!(session.editor.is_some());
     assert!(events.lines.lock().unwrap().iter().any(|(scope, line)| scope == "request" && line == "Fetching plan ..."));
 
@@ -336,7 +341,7 @@ fn authorize_flow_verifies_edits_signs_and_wipes() {
 }
 
 #[test]
-fn a_refused_plan_or_answer_ends_the_request_and_wipes_the_key() {
+fn a_refused_plan_or_answer_ends_the_request_but_keeps_the_unused_key() {
     let (controller, mock, _) = setup();
     sign_link(&controller);
     controller.load_key(private_key("good")).unwrap();
@@ -344,17 +349,21 @@ fn a_refused_plan_or_answer_ends_the_request_and_wipes_the_key() {
     let error = controller.prepare_request().unwrap_err();
     assert_eq!(error.kind, "refused");
     assert!(error.message.contains("pinned Helix7702"));
-    assert!(controller.key_status().is_none());
-    assert_eq!(mock.live_keys(), 0);
+    // The key was not used to fetch or verify the plan: it stays loaded.
+    assert!(controller.key_status().is_some());
+    assert_eq!(controller.sign("AUTHORIZE").unwrap_err().message, "There is no verified plan to sign.");
 
     mock.fail_prepare.store(false, Ordering::SeqCst);
-    controller.load_key(private_key("good")).unwrap();
     controller.prepare_request().unwrap();
-    // A tampered customize answer (not an out-of-bounds refusal) ends it too.
+    // A tampered customize answer (not an out-of-bounds refusal) ends the request too.
     let error = controller.customize(&json!({ "remainingCalls": 13 })).unwrap_err();
     assert_eq!(error.kind, "refused");
-    assert!(controller.key_status().is_none());
     assert!(controller.sign("AUTHORIZE").is_err());
+    // Signing ends a request and wipes the key, signed or refused.
+    controller.prepare_request().unwrap();
+    controller.sign("AUTHORIZE").unwrap();
+    assert!(controller.key_status().is_none());
+    assert_eq!(mock.live_keys(), 0);
 }
 
 #[test]
@@ -605,6 +614,17 @@ fn the_keystore_a_key_came_from_is_kept_for_remembering() {
     // A private key or a mnemonic has no keystore to keep.
     controller.load_key(private_key("good")).unwrap();
     assert_eq!(controller.keystore_text(), None);
+}
+
+#[test]
+fn a_grants_link_keeps_the_open_plan() {
+    let (controller, _, _) = setup();
+    sign_link(&controller);
+    controller.prepare_request().unwrap();
+    controller.load_key(private_key("good")).unwrap();
+    controller.open_link("anubisauto://grants").unwrap();
+    controller.grants_load().unwrap();
+    assert_eq!(controller.sign("AUTHORIZE").unwrap().tx_hash, "0xtx");
 }
 
 #[test]

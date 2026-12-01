@@ -94,7 +94,8 @@ pub trait Core: Send + Sync + 'static {
     fn wipe(&self, key: &mut Self::Key);
     fn export_keystore(&self, key: &Self::Key, password: &str) -> Result<String, CommandError>;
 
-    fn prepare(&self, link: &LinkInfo, key: &Self::Key, log: Log) -> Result<Self::Session, CommandError>;
+    /// Fetch and verify a plan; with a key, also check that it is the plan's owner.
+    fn prepare(&self, link: &LinkInfo, key: Option<&Self::Key>, log: Log) -> Result<Self::Session, CommandError>;
     fn customize(&self, session: &Self::Session, request: &Value, log: Log) -> Result<Self::Session, CommandError>;
     fn session_view(&self, session: &Self::Session) -> SessionView;
     /// Sign and broadcast; consumes (and wipes) the key.
@@ -304,12 +305,12 @@ impl Core for RealCore {
         core::keystore_json(key, password).map_err(|error| refusal(&error))
     }
 
-    fn prepare(&self, link: &LinkInfo, key: &Self::Key, log: Log) -> Result<Self::Session, CommandError> {
+    fn prepare(&self, link: &LinkInfo, key: Option<&Self::Key>, log: Log) -> Result<Self::Session, CommandError> {
         let result = if link.action == "sign" {
-            core::prepare_sign(&link.token, &link.api, &self.rpc_url, &self.constants, Some(key), &self.transport, log)
+            core::prepare_sign(&link.token, &link.api, &self.rpc_url, &self.constants, key, &self.transport, log)
         } else {
             let source = core::RevokeSource::Plan { token: link.token.clone(), api: link.api.clone() };
-            core::prepare_revoke(&self.rpc_url, &self.constants, source, Some(key), &self.transport, log)
+            core::prepare_revoke(&self.rpc_url, &self.constants, source, key, &self.transport, log)
         };
         result.map_err(|error| refusal(&error))
     }

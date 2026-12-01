@@ -1,6 +1,6 @@
 //! The command layer with the real core library against the fake website and
 //! chain of the signer test fakes (tests/py/fakes.py, served over
-//! HTTP by app/e2e/fake_server.py): open link -> load key -> verify -> edit ->
+//! HTTP by app/e2e/fake_server.py): open link -> verify -> load key -> edit ->
 //! authorize, and the revoke-grants request -> revoke one -> revoke all.
 //!
 //! Needs a Python with eth-account: set HELIX_FAKES_PYTHON (the Linux build
@@ -133,10 +133,11 @@ fn open_link_verify_edit_authorize() {
     let link = controller.open_link(&format!("anubisauto://sign?plan={token}&api={}", fake.api())).unwrap();
     assert_eq!(link.action, "sign");
     assert!(!link.official);
+    // The plan is fetched and verified before any key is loaded.
+    let session = controller.prepare_request().unwrap();
+    assert_eq!(controller.sign("AUTHORIZE").unwrap_err().kind, "nokey");
     let key = controller.load_key(fake.key()).unwrap();
     assert_eq!(key.address, fake.config["owner"].as_str().unwrap());
-
-    let session = controller.prepare_request().unwrap();
     assert_eq!(session.kind, "grant");
     assert_eq!(session.confirm_word, "AUTHORIZE");
     assert!(session.summary.contains(fake.config["owner"].as_str().unwrap()), "{}", session.summary);
