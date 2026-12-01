@@ -584,6 +584,30 @@ fn export_keystore_needs_a_key_and_a_real_password() {
 }
 
 #[test]
+fn the_keystore_a_key_came_from_is_kept_for_remembering() {
+    let (controller, _, _) = setup();
+    let text = r#"{"version":3,"crypto":{}}"#;
+    let mobile: KeyInput = serde_json::from_value(json!({ "kind": "keystore", "json": text, "password": "pw" })).unwrap();
+    controller.load_key(mobile).unwrap();
+    assert_eq!(controller.keystore_text().as_deref(), Some(text));
+    controller.forget_key();
+    assert_eq!(controller.keystore_text(), None);
+
+    // Desktop: read from the file the key was unlocked from.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("UTC--key.json");
+    std::fs::write(&file, text).unwrap();
+    let desktop: KeyInput = serde_json::from_value(json!({ "kind": "keystore", "path": file, "password": "pw" })).unwrap();
+    controller.load_key(desktop).unwrap();
+    assert_eq!(controller.keystore_text().as_deref(), Some(text));
+    controller.forget_key();
+
+    // A private key or a mnemonic has no keystore to keep.
+    controller.load_key(private_key("good")).unwrap();
+    assert_eq!(controller.keystore_text(), None);
+}
+
+#[test]
 fn close_request_keeps_the_website() {
     let (controller, _, _) = setup();
     controller.open_link("anubisauto://sign?plan=x&api=http://127.0.0.1:9").unwrap();

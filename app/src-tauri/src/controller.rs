@@ -42,6 +42,9 @@ impl Events for NoEvents {
 struct State<C: Core> {
     link: Option<LinkInfo>,
     key: Option<C::Key>,
+    /// The keystore text the loaded key was read from (already encrypted;
+    /// what "remember this key" saves on desktop), None for other sources.
+    keystore: Option<String>,
     session: Option<C::Session>,
     site: Option<Arc<C::Site>>,
     listing: Option<ListingView>,
@@ -75,6 +78,7 @@ impl<C: Core> Controller<C> {
             state: Mutex::new(State {
                 link: None,
                 key: None,
+                keystore: None,
                 session: None,
                 site: None,
                 listing: None,
@@ -162,10 +166,24 @@ impl<C: Core> Controller<C> {
         if let Some(key) = self.lock().key.as_ref() {
             return Ok(self.core.key_view(key));
         }
+        let keystore = match &input {
+            KeyInput::Keystore { json: Some(json), .. } => Some(Ok(json.clone())),
+            KeyInput::Keystore { path: Some(path), .. } => Some(Err(path.clone())),
+            _ => None,
+        };
         let key = self.core.load_key(input)?;
         let view = self.core.key_view(&key);
-        self.lock().key = Some(key);
+        let keystore = keystore.and_then(|source| source.or_else(|path| std::fs::read_to_string(path)).ok());
+        let mut state = self.lock();
+        state.key = Some(key);
+        state.keystore = keystore;
         Ok(view)
+    }
+
+    /// The keystore text of the loaded key (None unless it came from a keystore).
+    pub fn keystore_text(&self) -> Option<String> {
+        let state = self.lock();
+        state.key.as_ref().and(state.keystore.clone())
     }
 
     pub fn key_status(&self) -> Option<KeyView> {
@@ -179,6 +197,7 @@ impl<C: Core> Controller<C> {
             if let Some(mut key) = state.key.take() {
                 self.core.wipe(&mut key);
             }
+            state.keystore = None;
             state.pending.clear();
             state.listing = None;
             if !state.busy {

@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::backend::{Core, KeyInput, Secret};
 use crate::controller::Controller;
 use crate::desktop;
+use crate::vault::{self, Prompt, RememberedView, VaultView};
 use crate::views::{
     AppInfo, CommandError, CommandResult, KeyView, LinkView, ListingView, PendingView, PingView, RevokeOutcome, SessionView, SetupView,
     SignResult,
@@ -81,9 +82,53 @@ pub async fn forget_key(state: State<'_, AppState>) -> CommandResult<()> {
     .await
 }
 
+// ------------------------------------------------------- remembered key
+
+/// What this device offers for "remember this key" and what it remembers.
 #[tauri::command]
-pub async fn export_keystore(state: State<'_, AppState>, password: Secret) -> CommandResult<String> {
-    work(Arc::clone(&state.controller), move |controller| controller.export_keystore(&password.0)).await
+pub async fn vault_status(state: State<'_, AppState>) -> CommandResult<VaultView> {
+    let vault = Arc::clone(&state.vault);
+    tauri::async_runtime::spawn_blocking(move || vault.view()).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
+}
+
+/// Remember the loaded key on this device (desktop: its keystore as read, or
+/// encrypted with `password`; phones: sealed behind biometrics).
+#[tauri::command]
+pub async fn remember_key(state: State<'_, AppState>, password: Option<Secret>, prompt: Prompt) -> CommandResult<RememberedView> {
+    let vault = Arc::clone(&state.vault);
+    work(Arc::clone(&state.controller), move |controller| {
+        let address = controller.key_status().ok_or_else(CommandError::no_key)?.address;
+        let password = password.as_ref().map(|secret| secret.0.as_str());
+        let export = |with: &str| controller.export_keystore(with);
+        vault.remember(&address, controller.keystore_text(), password, &export, &prompt)
+    })
+    .await
+}
+
+/// Unlock the remembered key (its password, or the device's biometrics).
+#[tauri::command]
+pub async fn unlock_remembered(state: State<'_, AppState>, password: Option<Secret>, prompt: Prompt) -> CommandResult<KeyView> {
+    let vault = Arc::clone(&state.vault);
+    work(Arc::clone(&state.controller), move |controller| {
+        if let Some(view) = controller.key_status() {
+            return Ok(view);
+        }
+        let (input, remembered) = vault.unlock(password, &prompt)?;
+        let view = controller.load_key(input)?;
+        if let Err(error) = vault::same_address(&view.address, &remembered) {
+            controller.forget_key();
+            return Err(error);
+        }
+        Ok(view)
+    })
+    .await
+}
+
+/// Delete the remembered key from this device.
+#[tauri::command]
+pub async fn forget_remembered(state: State<'_, AppState>) -> CommandResult<()> {
+    let vault = Arc::clone(&state.vault);
+    tauri::async_runtime::spawn_blocking(move || vault.forget()).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
 }
 
 #[tauri::command]

@@ -7,6 +7,7 @@ pub mod backend;
 pub mod controller;
 pub mod desktop;
 pub mod options;
+pub mod vault;
 pub mod views;
 
 mod commands;
@@ -45,6 +46,8 @@ pub struct Inbox {
 
 pub struct AppState {
     pub controller: Arc<Controller<RealCore>>,
+    /// The optional remembered key (app data folder; biometrics on phones).
+    pub vault: Arc<crate::vault::Vault>,
     pub options: Options,
     pub inbox: std::sync::Mutex<Inbox>,
 }
@@ -67,6 +70,34 @@ fn deliver(app: &tauri::AppHandle, url: String) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+/// The device's biometric seal: the keyvault plugin on Android and iOS; none
+/// on desktop, where a remembered key is unlocked by its password.
+#[cfg(mobile)]
+fn biometrics(app: &tauri::AppHandle) -> Option<Arc<dyn crate::vault::Biometrics>> {
+    struct Plugin(tauri_plugin_keyvault::Keyvault<tauri::Wry>);
+    impl crate::vault::Biometrics for Plugin {
+        fn status(&self) -> tauri_plugin_keyvault::Status {
+            self.0.status()
+        }
+        fn seal(&self, secret: &str, prompt: &crate::vault::Prompt) -> Result<(), crate::vault::BiometricError> {
+            self.0.seal(secret, prompt)
+        }
+        fn unseal(&self, prompt: &crate::vault::Prompt) -> Result<zeroize::Zeroizing<String>, crate::vault::BiometricError> {
+            self.0.unseal(prompt)
+        }
+        fn clear(&self) {
+            self.0.clear()
+        }
+    }
+    let vault = app.try_state::<tauri_plugin_keyvault::Keyvault<tauri::Wry>>()?;
+    Some(Arc::new(Plugin(vault.inner().clone())))
+}
+
+#[cfg(not(mobile))]
+fn biometrics(_app: &tauri::AppHandle) -> Option<Arc<dyn crate::vault::Biometrics>> {
+    None
 }
 
 /// The desktop entry point: `--version`, `--selftest` and the link argument.
@@ -112,6 +143,7 @@ fn run_with(options: Options) {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_keyvault::init())
         .setup(move |app| {
             use tauri_plugin_deep_link::DeepLinkExt;
             let handle = app.handle().clone();
@@ -123,7 +155,9 @@ fn run_with(options: Options) {
                     options.link = crate::options::link_in(urls.iter().map(|url| url.as_str()));
                 }
             }
-            app.manage(AppState { controller: Arc::clone(&controller), options, inbox: Default::default() });
+            let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("anubisauto-signer"));
+            let vault = Arc::new(crate::vault::Vault::new(data, biometrics(&handle)));
+            app.manage(AppState { controller: Arc::clone(&controller), vault, options, inbox: Default::default() });
             let links = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 if let Some(url) = crate::options::link_in(event.urls().iter().map(|url| url.as_str())) {
@@ -157,7 +191,10 @@ fn run_with(options: Options) {
             commands::load_key,
             commands::key_status,
             commands::forget_key,
-            commands::export_keystore,
+            commands::vault_status,
+            commands::remember_key,
+            commands::unlock_remembered,
+            commands::forget_remembered,
             commands::prepare_request,
             commands::customize,
             commands::sign,
