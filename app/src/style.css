@@ -2,25 +2,25 @@
    Same palette as the website (cool neutrals, one deep-green accent), light
    and dark; monospace only for on-chain data. */
 :root {
-  --bg: #f3f5f9;
+  --bg: #f3f4f6;
   --panel: #ffffff;
-  --panel-soft: #eef1f7;
-  --text: #111727;
-  --muted: #586379;
-  --faint: #8a93a8;
-  --line: #e1e5ee;
-  --line-strong: #c7cede;
-  --accent: #2c48c4;
+  --panel-soft: #f7f8fa;
+  --text: #0f1419;
+  --muted: #566170;
+  --faint: #8792a0;
+  --line: #e0e4e9;
+  --line-strong: #c9cfd7;
+  --accent: #1d6b4c;
   --accent-text: #ffffff;
-  --accent-soft: #e8ecfc;
-  --danger: #b8322b;
+  --accent-soft: #e4f0e9;
+  --danger: #b4282e;
   --danger-soft: #fcebeb;
-  --warning: #96600a;
+  --warning: #9a5f00;
   --warning-soft: #fbf3e2;
-  --ok: #17794d;
+  --ok: #18804f;
   --input: #ffffff;
   --code: #f4f5f7;
-  --focus: #2c48c4;
+  --focus: #2f8f68;
   --shadow: 0 1px 2px rgba(15, 20, 25, 0.05), 0 8px 24px rgba(15, 20, 25, 0.06);
   --overlay: rgba(15, 20, 25, 0.4);
   --radius: 14px;
@@ -28,52 +28,52 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f1422;
-    --panel: #161c2d;
-    --panel-soft: #1d2438;
-    --text: #e9edf6;
-    --muted: #9ba5bc;
-    --faint: #6b7590;
-    --line: #252d44;
-    --line-strong: #354061;
-    --accent: #4a67e8;
-    --accent-text: #ffffff;
-    --accent-soft: #1c2650;
-    --danger: #f39088;
+    --bg: #0b0d10;
+    --panel: #121519;
+    --panel-soft: #171b21;
+    --text: #e9edf2;
+    --muted: #98a2b0;
+    --faint: #677180;
+    --line: #242a32;
+    --line-strong: #353d48;
+    --accent: #6aae8a;
+    --accent-text: #07150e;
+    --accent-soft: #12211a;
+    --danger: #f07878;
     --danger-soft: #2a1517;
-    --warning: #e8b85a;
+    --warning: #e3aa45;
     --warning-soft: #241d10;
-    --ok: #67cf9a;
-    --input: #0f1422;
-    --code: #0f1422;
-    --focus: #93a9ff;
+    --ok: #4fbf7f;
+    --input: #0e1114;
+    --code: #0e1114;
+    --focus: #6aae8a;
     --shadow: none;
-    --overlay: rgba(6, 9, 18, 0.72);
+    --overlay: rgba(3, 5, 8, 0.7);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f1422;
-  --panel: #161c2d;
-  --panel-soft: #1d2438;
-  --text: #e9edf6;
-  --muted: #9ba5bc;
-  --faint: #6b7590;
-  --line: #252d44;
-  --line-strong: #354061;
-  --accent: #4a67e8;
-  --accent-text: #ffffff;
-  --accent-soft: #1c2650;
-  --danger: #f39088;
+  --bg: #0b0d10;
+  --panel: #121519;
+  --panel-soft: #171b21;
+  --text: #e9edf2;
+  --muted: #98a2b0;
+  --faint: #677180;
+  --line: #242a32;
+  --line-strong: #353d48;
+  --accent: #6aae8a;
+  --accent-text: #07150e;
+  --accent-soft: #12211a;
+  --danger: #f07878;
   --danger-soft: #2a1517;
-  --warning: #e8b85a;
+  --warning: #e3aa45;
   --warning-soft: #241d10;
-  --ok: #67cf9a;
-  --input: #0f1422;
-  --code: #0f1422;
-  --focus: #93a9ff;
+  --ok: #4fbf7f;
+  --input: #0e1114;
+  --code: #0e1114;
+  --focus: #6aae8a;
   --shadow: none;
-  --overlay: rgba(6, 9, 18, 0.72);
+  --overlay: rgba(3, 5, 8, 0.7);
   color-scheme: dark;
 }
 
