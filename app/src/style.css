@@ -364,5 +364,13 @@ dialog.modal::backdrop { background: var(--overlay); }
   .fact dd { margin-bottom: 6px; }
   .actions button { flex: 1; }
   .overlay { padding: 0; align-items: stretch; }
-  .sheet { max-height: none; height: 100%; border-radius: 0; }
+  /* Full screen on phones: keep the close button clear of the iPhone status
+     bar / Dynamic Island and the home indicator. */
+  .sheet {
+    max-height: none; height: 100%; border-radius: 0; border: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  :root[data-os="android"] .sheet { padding-top: max(36px, env(safe-area-inset-top)); padding-bottom: max(48px, env(safe-area-inset-bottom)); }
+  .sheet-foot button { flex: 1; }
 }
+.sheet-foot { margin-top: 18px; }

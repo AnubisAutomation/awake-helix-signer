@@ -12,6 +12,8 @@ export class SettingsView {
   private panel = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "data-testid": "settings" });
   private title = h("h1", { "data-testid": "settings-title" });
   private closeButton = h("button", { type: "button", class: "icon-button", onclick: () => openSettings(false), "data-testid": "settings-close" }, "×");
+  /** A second way out at the end of the sheet (full screen on phones). */
+  private doneButton = h("button", { type: "button", class: "secondary", onclick: () => openSettings(false), "data-testid": "settings-done" });
   private language = h("select", { "data-testid": "language" });
   private theme = h("select", { "data-testid": "theme" });
   private languageLabel = h("span", { class: "field-label" });
@@ -65,6 +67,7 @@ export class SettingsView {
       h("section", { class: "setting" }, this.deviceTitle, this.links, this.command, this.mobileNote, h("div", { class: "row wrap" }, this.registerButton, this.cliButton)),
       h("section", { class: "setting" }, this.checkTitle, this.checkHelp),
       h("section", { class: "setting" }, this.aboutTitle, this.version, this.site, this.chain, this.rpc, this.dev),
+      h("div", { class: "row end sheet-foot" }, this.doneButton),
     );
     this.root.append(this.panel);
     this.update();
@@ -78,6 +81,7 @@ export class SettingsView {
     const mobile = setup?.mobile ?? info?.mobile ?? false;
     this.title.textContent = t("settings.title");
     this.closeButton.setAttribute("aria-label", t("common.close"));
+    this.doneButton.textContent = t("common.close");
     this.closeButton.title = t("common.close");
     this.languageLabel.textContent = t("settings.language");
     this.themeLabel.textContent = t("settings.theme");
