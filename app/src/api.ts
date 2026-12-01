@@ -133,6 +133,29 @@ export interface KeyView {
   derivationPath: string | null;
 }
 
+/** How a remembered key is unlocked: its password (desktop) or biometrics (phones). */
+export type VaultMethod = "password" | "biometric";
+
+export interface RememberedView {
+  address: string;
+  method: VaultMethod;
+}
+
+export interface VaultView {
+  /** How a key would be remembered here; null on a phone without biometrics. */
+  method: VaultMethod | null;
+  /** "face", "fingerprint" or "" (phones). */
+  biometry: string;
+  remembered: RememberedView | null;
+}
+
+/** The system biometric prompt's texts (phones). */
+export interface BiometricPrompt {
+  title: string;
+  subtitle: string;
+  cancel: string;
+}
+
 export interface SessionView {
   kind: "grant" | "revoke";
   confirmWord: string;
@@ -292,8 +315,13 @@ export const api = {
   loadKey: (source: KeySource) => call<KeyView>("load_key", { source }),
   keyStatus: () => call<KeyView | null>("key_status"),
   forgetKey: () => call<void>("forget_key"),
-  /** The loaded key as an encrypted keystore JSON (the page writes it where the user chose). */
-  exportKeystore: (password: string) => call<string>("export_keystore", { password }),
+  /** What this device offers for "remember this key" and what it remembers. */
+  vaultStatus: () => call<VaultView>("vault_status"),
+  /** Remember the loaded key (desktop: a new password, or null for a keystore; phones: biometrics). */
+  rememberKey: (password: string | null, prompt: BiometricPrompt) => call<RememberedView>("remember_key", { password, prompt }),
+  /** Unlock the remembered key with its password (desktop) or the device's biometrics (phones). */
+  unlockRemembered: (password: string | null, prompt: BiometricPrompt) => call<KeyView>("unlock_remembered", { password, prompt }),
+  forgetRemembered: () => call<void>("forget_remembered"),
   prepareRequest: () => call<SessionView>("prepare_request"),
   customize: (request: CustomizeRequest | Record<string, never>) => call<SessionView>("customize", { request }),
   sign: (word: string) => call<SignResult>("sign", { word }),

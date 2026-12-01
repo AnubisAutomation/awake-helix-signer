@@ -1,65 +1,146 @@
-// The Request page: open a link or token, load the key and verify the plan,
-// edit a grant (expiry, calls, caps), type the confirmation word, sign.
+// The request screen. Without a request: the idle screen (start from the
+// website; a pasted link or plan code as a fallback). With one: a single card
+// that goes 1. your key -> 2. review (plain words first; adjust the grant;
+// the full decoded summary under "technical details") -> 3. type the word and
+// sign -> done.
+import type { Summary } from "../api";
 import { applyEdit, closeRequest, editorChanged, editorDefaults, editorDirty, handleUrl, sign, store, verify } from "../app";
 import { field, h } from "../dom";
 import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZone, LOCAL, outOfRange, ZONES, type EditorPlan, type Fields } from "../editor";
 import { formatDate, formatNumber, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
 import { canSign, isComposingEnter, requestBusy, wordMatches } from "../machines";
+import { plainSummary } from "../summary";
 import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
+import type { KeyPanel } from "./key";
+
+/** The website a request comes from, and whether it is the official one. */
+export function originChip(api: string, official: boolean): HTMLElement {
+  let host = api;
+  try {
+    host = new URL(api).host || api;
+  } catch {
+    // Shown as given.
+  }
+  return h(
+    "span",
+    { class: `origin ${official ? "official" : "unofficial"}`, "data-testid": "origin" },
+    h("span", { class: "dot", "aria-hidden": "true" }),
+    h("span", { class: "host", "data-raw": "" }, host),
+    h("span", { class: "origin-label" }, official ? t("origin.official") : t("app.notOfficial")),
+  );
+}
+
+/** The plain summary: warnings, the facts, the calls the bot may make, the note. */
+export function renderPlain(box: HTMLElement, summary: Summary): void {
+  const plain = plainSummary(summary);
+  const parts: (HTMLElement | null)[] = [
+    ...plain.warnings.map((text) => h("p", { class: "alert" }, text)),
+    h(
+      "dl",
+      { class: "facts" },
+      plain.facts.map((fact) => h("div", { class: "fact" }, h("dt", {}, fact.label), h("dd", { class: fact.data ? "mono" : "", "data-raw": fact.data ? "" : undefined }, fact.value))),
+    ),
+    plain.rules.length ? h("h3", { class: "rules-title" }, t("plain.allowed")) : null,
+    plain.rules.length
+      ? h(
+          "ol",
+          { class: "plain-rules" },
+          plain.rules.map((rule) => h("li", {}, h("strong", {}, rule.name), rule.details.map((detail) => h("span", { class: "rule-detail" }, detail)))),
+        )
+      : null,
+    plain.note ? h("p", { class: "hint" }, plain.note) : null,
+  ];
+  box.replaceChildren(...parts.filter((part): part is HTMLElement => part !== null));
+}
 
 export class RequestView {
   readonly root = h("section", { class: "page", "data-testid": "page-request" });
-  private heading = h("h2", { "data-testid": "request-heading" });
-  private none = h("p", { class: "muted" });
+
+  // Idle: no request.
+  private idle = h("div", { class: "idle", "data-testid": "idle" });
+  private idleTitle = h("h1", {});
+  private idleBody = h("p", { class: "lead" });
+  private idleSite = h("p", { class: "muted small", "data-testid": "site-line" });
+  private idleMessage = h("p", { class: "message error-text", "data-testid": "idle-message" });
+  private pasteBox = h("details", { class: "paste-box" });
+  private pasteSummary = h("summary", {});
   private pasteInput = h("input", { type: "text", spellcheck: false, autocomplete: "off", "data-testid": "paste-input" });
-  private pasteButton = h("button", { type: "button", "data-testid": "paste-open" });
-  private pasteRow = h("div", { class: "row paste" });
-  private loadButton = h("button", { type: "button", onclick: () => void verify(), "data-testid": "request-load" });
-  private closeButton = h("button", { type: "button", class: "link-button", onclick: () => void closeRequest(), "data-testid": "request-close" });
-  private editorBox = h("fieldset", { class: "card editor", "data-testid": "editor" });
-  private editorTitle = h("legend", {});
+  private pasteButton = h("button", { type: "button", class: "secondary", "data-testid": "paste-open" });
+
+  // A request.
+  private request = h("div", { class: "request", "data-testid": "request" });
+  private origin = h("div", { class: "origin-row" });
+  private closeButton = h("button", { type: "button", class: "icon-button", onclick: () => void closeRequest(), "data-testid": "request-close" }, "×");
+  private heading = h("h1", { "data-testid": "request-heading" });
+  private keyStep = h("div", { class: "step" });
+  private keyTitle = h("h2", { class: "step-title" });
+  private keySlot = h("div", {});
+  private loadButton = h("button", { type: "button", class: "primary wide", onclick: () => void verify(), "data-testid": "request-load" });
+  private reviewStep = h("div", { class: "step" });
+  private reviewTitle = h("h2", { class: "step-title" });
+  private plain = h("div", { class: "plain", "data-testid": "plain-summary" });
+  private editorDetails = h("details", { class: "section", "data-testid": "editor-section" });
+  private editorSummary = h("summary", {});
+  private editorBox = h("div", { class: "editor", "data-testid": "editor" });
+  private editorTitle = h("p", { class: "hint" });
   private editorBody = h("div", { class: "editor-body" });
   private editorFor: unknown = null;
-  private summaryTitle = h("h3", { class: "small-title" });
+  private technical = h("details", { class: "section", "data-testid": "technical" });
+  private technicalSummary = h("summary", {});
   private summary = h("div", { class: "summary", "data-testid": "summary" });
   private summaryFor: unknown = null;
-  private summaryBox = h("div", { class: "stack" });
-  private wordLabel = h("span", { class: "field-label" });
-  private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
-  private signButton = h("button", { type: "button", class: "danger", "data-testid": "sign" });
-  private signRow = h("div", { class: "row wrap sign-row" });
-  private dirtyNote = h("p", { class: "muted small" });
-  private result = h("p", { class: "result", "data-testid": "result" });
   private logTitle = h("h3", { class: "small-title" });
   private logBox = h("div", { class: "log", "data-testid": "request-log" });
+  private confirmStep = h("div", { class: "step" });
+  private confirmTitle = h("h2", { class: "step-title" });
+  private wordLabel = h("span", { class: "field-label" });
+  private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
+  private signButton = h("button", { type: "button", class: "primary wide", "data-testid": "sign" });
+  private dirtyNote = h("p", { class: "hint warning" });
+  private notice = h("p", { class: "notice", "data-testid": "notice" });
 
-  constructor() {
+  // Done.
+  private done = h("div", { class: "done", "data-testid": "done" });
+  private doneTitle = h("h1", {});
+  private result = h("p", { class: "result", "data-testid": "result" });
+  private doneBack = h("p", { class: "lead" });
+  private doneClose = h("button", { type: "button", class: "primary", onclick: () => void closeRequest(), "data-testid": "done-close" });
+
+  constructor(private keys: KeyPanel) {
     this.pasteButton.addEventListener("click", () => this.paste());
     this.pasteInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") this.paste();
+      if (event.key === "Enter" && !isComposingEnter(event)) this.paste();
     });
     this.signButton.addEventListener("click", () => void this.sign());
     this.word.addEventListener("input", () => this.updateSign());
     this.word.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !isComposingEnter(event)) void this.sign();
     });
-    this.pasteRow.append(this.pasteInput, this.pasteButton);
-    this.editorBox.append(this.editorTitle, this.editorBody);
-    this.summaryBox.append(this.summaryTitle, this.summary);
-    this.signRow.append(h("label", { class: "field inline" }, this.wordLabel, this.word), this.signButton);
-    this.root.append(
-      h("div", { class: "row" }, this.heading, h("span", { class: "spacer" }), this.closeButton),
-      this.none,
-      this.pasteRow,
-      this.loadButton,
-      this.editorBox,
-      this.summaryBox,
-      this.signRow,
-      this.dirtyNote,
-      this.result,
-      this.logTitle,
-      this.logBox,
+    this.pasteBox.append(this.pasteSummary, h("div", { class: "row paste" }, this.pasteInput, this.pasteButton));
+    this.idle.append(
+      h("div", { class: "idle-mark", "aria-hidden": "true" }),
+      this.idleTitle,
+      this.idleBody,
+      this.idleMessage,
+      this.idleSite,
+      this.pasteBox,
     );
+    this.keyStep.append(this.keyTitle, this.keySlot, this.loadButton);
+    this.editorBox.append(this.editorTitle, this.editorBody);
+    this.editorDetails.append(this.editorSummary, this.editorBox);
+    this.technical.append(this.technicalSummary, this.summary, this.logTitle, this.logBox);
+    this.reviewStep.append(this.reviewTitle, this.plain, this.editorDetails, this.technical);
+    this.confirmStep.append(this.confirmTitle, h("label", { class: "field" }, this.wordLabel, this.word), this.dirtyNote, this.signButton);
+    this.request.append(
+      h("div", { class: "request-head" }, this.origin, h("span", { class: "spacer" }), this.closeButton),
+      this.heading,
+      this.keyStep,
+      this.reviewStep,
+      this.notice,
+      this.confirmStep,
+    );
+    this.done.append(h("div", { class: "done-mark", "aria-hidden": "true" }), this.doneTitle, this.result, this.doneBack, this.doneClose);
+    this.root.append(this.idle, this.request, this.done);
     this.update();
   }
 
@@ -81,50 +162,75 @@ export class RequestView {
     const word = state.phase === "verified" ? state.session.confirmWord : "";
     this.signButton.disabled = !canSign(state, dirty) || !word || !wordMatches(this.word.value, word);
     show(this.dirtyNote, state.phase === "verified" && dirty);
+    if (dirty) this.editorDetails.open = true;
   }
 
   update(): void {
     const state = store.request;
     const link = "link" in state ? state.link : null;
     const busy = requestBusy(state);
-    this.heading.textContent = !link
-      ? t("tabs.request")
-      : link.action === "revoke"
-        ? t("request.headingRevoke")
-        : t("request.headingSign");
-    this.none.textContent = t("request.none");
+    const active = store.screen === "request";
+    show(this.idle, state.phase === "empty");
+    show(this.request, state.phase !== "empty" && state.phase !== "done");
+    show(this.done, state.phase === "done");
+
+    // Idle.
+    this.idleTitle.textContent = t("idle.title");
+    this.idleBody.textContent = t("idle.body");
+    const api = store.link?.api ?? store.info?.defaultApi ?? "";
+    this.idleSite.textContent = api ? t("app.website", { api }) : "";
+    const message = state.phase === "empty" ? state.message : undefined;
+    show(this.idleMessage, !!message);
+    this.idleMessage.replaceChildren(...partsNodes(noteParts(message)));
+    this.pasteSummary.textContent = t("idle.paste");
     this.pasteInput.placeholder = t("request.paste");
     this.pasteButton.textContent = t("request.open");
-    this.loadButton.textContent = t("request.load");
-    this.closeButton.textContent = t("request.close");
-    this.summaryTitle.textContent = t("request.summary");
-    this.signButton.textContent = t("sign.button");
-    this.dirtyNote.textContent = t("editor.dirty");
-    this.logTitle.textContent = t("status.progress");
-    show(this.none, state.phase === "empty");
-    show(this.pasteRow, state.phase === "empty" || state.phase === "ready" || state.phase === "done");
-    show(this.closeButton, !!link && !busy);
-    show(this.loadButton, state.phase === "ready" || state.phase === "verifying" || state.phase === "done");
-    this.loadButton.disabled = state.phase === "verifying" || store.keyBusy;
 
+    // The request.
+    this.origin.replaceChildren(link ? originChip(link.api, link.official) : "");
+    this.closeButton.setAttribute("aria-label", t("request.close"));
+    this.closeButton.title = t("request.close");
+    show(this.closeButton, !busy);
+    this.heading.textContent = link?.action === "revoke" ? t("request.headingRevoke") : t("request.headingSign");
     const session = "session" in state ? state.session : null;
-    show(this.summaryBox, !!session);
+
+    this.keyTitle.textContent = t("step.key");
+    if (active && state.phase !== "empty" && state.phase !== "done" && this.keys.root.parentElement !== this.keySlot) this.keySlot.appendChild(this.keys.root);
+    show(this.loadButton, state.phase === "ready" || state.phase === "verifying");
+    this.loadButton.disabled = state.phase === "verifying" || store.keyBusy;
+    this.loadButton.textContent = state.phase === "verifying" || store.keyBusy ? t("status.working") : store.key ? t("request.verify") : t("request.load");
+    this.loadButton.setAttribute("aria-busy", String(state.phase === "verifying"));
+
+    show(this.reviewStep, !!session);
+    this.reviewTitle.textContent = session?.kind === "revoke" ? t("step.reviewRevoke") : t("step.reviewGrant");
     // Rendered from the verified data, again after a language change.
     const summaryKey = session ? [session.summaryData, getLanguage()] : null;
     if (!session) {
       this.summaryFor = null;
       renderSummary(this.summary, null);
+      this.plain.replaceChildren();
     } else if (!Array.isArray(this.summaryFor) || this.summaryFor[0] !== summaryKey![0] || this.summaryFor[1] !== summaryKey![1]) {
       this.summaryFor = summaryKey;
       renderSummary(this.summary, session.summaryData);
+      renderPlain(this.plain, session.summaryData);
     }
-    show(this.signRow, !!session);
+    this.technicalSummary.textContent = t("request.technical");
+
+    show(this.confirmStep, !!session);
+    this.confirmTitle.textContent = t("step.confirm");
     if (session) this.wordLabel.textContent = t("sign.type", { word: session.confirmWord });
     this.word.disabled = state.phase !== "verified";
+    this.signButton.textContent = state.phase === "signing" ? t("sign.signing") : t("sign.button");
+    this.signButton.setAttribute("aria-busy", String(state.phase === "signing"));
+    this.dirtyNote.textContent = t("editor.dirty");
+    show(this.notice, !!store.notice);
+    this.notice.className = `notice ${store.notice?.tone ?? "info"}`;
+    this.notice.replaceChildren(...partsNodes(noteParts(store.notice)));
 
     const plan = session?.editor ?? null;
-    show(this.editorBox, !!plan);
-    this.editorTitle.textContent = t("editor.title");
+    show(this.editorDetails, !!plan);
+    this.editorSummary.textContent = t("editor.title");
+    this.editorTitle.textContent = t("editor.intro");
     if (plan && (this.editorFor !== plan || this.editorLanguage !== getLanguage())) {
       // A new plan, or another language: build the fields again (typed values stay).
       this.editorFor = plan;
@@ -140,7 +246,10 @@ export class RequestView {
     this.updateEditorNotes();
     this.updateSign();
 
-    show(this.result, state.phase === "done");
+    // Done.
+    this.doneTitle.textContent = t("done.title");
+    this.doneBack.textContent = t("done.back");
+    this.doneClose.textContent = t("common.close");
     if (state.phase === "done") {
       this.result.replaceChildren(
         h("span", {}, t("result.done", { tx: state.result.txHash, block: state.result.block })),
@@ -148,6 +257,7 @@ export class RequestView {
         h("span", {}, t(state.result.reported ? "result.reported" : "result.onChain")),
       );
     }
+    this.logTitle.textContent = t("status.progress");
     syncLog(this.logBox, store.logs.request);
     show(this.logTitle, store.logs.request.length > 0);
     show(this.logBox, store.logs.request.length > 0);

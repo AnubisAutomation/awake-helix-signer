@@ -1,6 +1,6 @@
 // File access through tauri-plugin-dialog and tauri-plugin-fs: a keystore is
-// read from a file the user picked, and an encrypted keystore is written only
-// where the user chose to save it. Nothing else touches the disk.
+// read from a file the user picked. The page writes nothing (a remembered key
+// is saved by the backend, encrypted, in the app's own data folder).
 import { t } from "./i18n";
 
 export interface PickedKeystore {
@@ -31,18 +31,4 @@ export async function pickKeystore(mobile: boolean): Promise<PickedKeystore | nu
   if (!mobile) return { path, name: baseName(path) };
   const { readTextFile } = await import("@tauri-apps/plugin-fs");
   return { json: await readTextFile(path), name: baseName(path) };
-}
-
-/** Ask where to save an encrypted keystore and write it; returns the path, or null when cancelled. */
-export async function saveKeystore(json: string, address: string): Promise<string | null> {
-  const [{ save }, { writeTextFile }] = await Promise.all([import("@tauri-apps/plugin-dialog"), import("@tauri-apps/plugin-fs")]);
-  const stamp = new Date().toISOString().replace(/[:]/g, "-").replace(/\.\d+Z$/, ".0Z");
-  const path = await save({
-    title: t("files.saveTitle"),
-    defaultPath: `UTC--${stamp}--${address.toLowerCase().replace(/^0x/, "")}.json`,
-    filters: [{ name: t("files.filter"), extensions: ["json"] }],
-  });
-  if (!path) return null;
-  await writeTextFile(path, json);
-  return path;
 }

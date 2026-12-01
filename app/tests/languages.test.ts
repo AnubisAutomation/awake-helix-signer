@@ -23,8 +23,8 @@ beforeEach(async () => {
     this.removeAttribute("open");
   };
   setLanguage("en");
-  Object.assign(store, { tab: "request", link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
-  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0" };
+  Object.assign(store, { screen: "request", settingsOpen: false, vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
+  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
   document.body.replaceChildren(new Shell().root);
@@ -215,24 +215,15 @@ describe("every screen follows the selected language", () => {
     }
   });
 
-  it("this computer, the save dialog and the forget dialog", async () => {
+  it("settings with a key, the remembered key and the forget dialogs", async () => {
     await handleUrl("anubisauto://grants");
     await unlockPrivateKey();
     await click("grants-load");
-    await click("tab-computer");
-    expectEveryLanguage("this computer with a key");
+    await click("settings-open");
+    expectEveryLanguage("settings with a key");
     backend.answers.register_links = () => m("app.linksRegistered", "anubisauto:// links now open this app.");
     await click("setup-register");
     expectEveryLanguage("links registered");
-    // Saving a key read from a private key as an encrypted keystore.
-    $("key-save").click();
-    await settle();
-    expect($("save-dialog").hasAttribute("open")).toBe(true);
-    type("save-password", "short");
-    $("save-confirm").click();
-    expectEveryLanguage("save dialog with a problem");
-    $("save-cancel").click();
-    await settle();
     const forgetting = click("setup-forget");
     await settle();
     expectEveryLanguage("forget dialog");
@@ -240,6 +231,46 @@ describe("every screen follows the selected language", () => {
     await forgetting;
     await settle();
     expectEveryLanguage("key wiped");
+    backend.vault.remembered = { address: OWNER, method: "password" };
+    await click("settings-close");
+    await click("settings-open");
+    await settle();
+    expectEveryLanguage("settings with a remembered key");
+    const deleting = click("settings-forget-remembered");
+    await settle();
+    expectEveryLanguage("forget the remembered key dialog");
+    $("confirm-yes").click();
+    await deleting;
+    await settle();
+    expectEveryLanguage("remembered key deleted");
+  });
+
+  it("idle, remember this key (desktop and phone) and the done screen", async () => {
+    expectEveryLanguage("idle");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await unlockPrivateKey();
+    const box = $<HTMLInputElement>("key-remember");
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    expectEveryLanguage("remember with a new password");
+    type("key-new-password", "correct horse");
+    type("key-repeat-password", "correct horse");
+    await click("request-load");
+    expectEveryLanguage("verified, key remembered");
+    type("confirm-word", "AUTHORIZE");
+    await click("sign");
+    expectEveryLanguage("done");
+    await click("done-close");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    expectEveryLanguage("the remembered key (password)");
+    backend.vault = { method: "biometric", biometry: "face", remembered: { address: OWNER, method: "biometric" } };
+    await click("settings-open");
+    await click("settings-close");
+    expectEveryLanguage("the remembered key (biometric)");
+    await click("key-use-another");
+    $<HTMLInputElement>("key-remember").click();
+    await settle();
+    expectEveryLanguage("remember with biometrics, replacing");
   });
 
   it("install check overlay, failed and linked", async () => {

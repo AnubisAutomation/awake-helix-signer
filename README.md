@@ -22,7 +22,22 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
 - **Keys never leave the device.** A keystore, private key or mnemonic is read
   from a hidden prompt or password field, decrypted in memory and wiped after
   signing, on *Forget*, after 10 idle minutes and on exit. Nothing secret is
-  sent, logged or written unless you save an encrypted keystore.
+  sent or logged, and nothing is written unless you save an encrypted keystore
+  (command line) or tick *Remember this key on this device* (app).
+- **Remember this key (optional, off by default, one key per device).** Only an
+  encrypted V3 keystore is written, to the app's own data folder
+  (`remembered-key.json`, mode 0600 on Unix). On desktop it is the keystore you
+  unlocked, as it was, or the key encrypted with a new password of at least 8
+  characters; the next request asks only for that password. On Android and iOS
+  the key is encrypted with a random 256-bit password that is sealed behind the
+  device's biometrics: an Android Keystore AES key usable only after a strong
+  biometric check, or an iOS Keychain item with `.biometryCurrentSet`; biometrics
+  only (no PIN or passcode fallback), and enrolling a new finger or face
+  invalidates it, so the key must be entered again. The sealed password goes
+  from the native code to the Rust backend only (`tauri-plugin-keyvault` has no
+  command or permission the page could use). An unlocked remembered key is
+  wiped from memory exactly like a typed one; *Settings → Forget the remembered
+  key* deletes the file and the seal. Use it only for a dedicated bot wallet.
 - **The website is not trusted.** A plan from the website is signed only when
   it matches constants compiled into the program
   ([`constants.rs`](crates/helix-signer-core/src/constants.rs)): chain 6714,
@@ -39,7 +54,7 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   `installPolicyGrant` self-call; a wallet on the version 1 Diamond moves to
   version 2 the same way and keeps its grants) or a plain self-call when
   already delegated to version 2, revocations (`revokePolicyGrant` / `revokeGrant`), and a
-  `personal_sign` login message for the website's *My grants* list. Each
+  `personal_sign` login message for the website's revoke-grants request. Each
   authorization shows a summary decoded from the calldata and needs you to
   type `AUTHORIZE` (`REVOKE` for revocations).
 - **Wrong chain or RPC is refused** (`eth_chainId`, delegate code hash), remote

@@ -1,7 +1,24 @@
 // The app's state and actions. Views render `store` and call these actions;
 // every decision about what is safe to sign happens in the backend and the
 // core library, this only sequences the commands and shows their results.
-import { api, errorMsg, on, plainMsg, type AppInfo, type CommandError, type KeySource, type KeyView, type LinkView, type LogEvent, type Msg, type PingView, type SessionView, type SetupView } from "./api";
+import {
+  api,
+  errorMsg,
+  on,
+  plainMsg,
+  type AppInfo,
+  type BiometricPrompt,
+  type CommandError,
+  type KeySource,
+  type KeyView,
+  type LinkView,
+  type LogEvent,
+  type Msg,
+  type PingView,
+  type SessionView,
+  type SetupView,
+  type VaultView,
+} from "./api";
 import { buildRequest, EditError, fieldsOf, isDirty, LOCAL, type CustomizeRequest, type Fields } from "./editor";
 import { classify, firstLink, tokenLink } from "./links";
 import {
@@ -12,6 +29,7 @@ import {
   pollReason,
   requestBusy,
   requestReducer,
+  selectedRows,
   wordMatches,
   wouldDiscard,
   type GrantsEvent,
@@ -25,7 +43,9 @@ import { en } from "./i18n/en";
 import { onLanguage, t } from "./i18n";
 import { msgNote, type LogEntry } from "./views/common";
 
-export type Tab = "request" | "grants" | "computer";
+/** What the window shows: a sign/revoke request (or, without one, the idle
+ * screen), or the website's revoke-grants request (anubisauto://grants). */
+export type Screen = "request" | "grants";
 export type KeyKind = KeySource["kind"];
 
 export interface KeyForm {
@@ -36,6 +56,10 @@ export interface KeyForm {
   json: string;
   fileName: string;
   index: string;
+  /** "Remember this key on this device" is ticked. */
+  remember: boolean;
+  /** Use the remembered key (false: the user chose another key). */
+  useRemembered: boolean;
 }
 
 export interface PingState {
@@ -48,7 +72,10 @@ export interface PingState {
 
 export interface Store {
   info: AppInfo | null;
-  tab: Tab;
+  screen: Screen;
+  settingsOpen: boolean;
+  /** The remembered key and what this device offers (null until read). */
+  vault: VaultView | null;
   link: LinkView | null;
   key: KeyView | null;
   keyBusy: boolean;
@@ -58,6 +85,8 @@ export interface Store {
   editor: { fields: Fields | null; zone: string; error: Note | null; refused: CustomizeRequest | null };
   logs: { request: LogEntry[]; grants: LogEntry[] };
   status: Note | null;
+  /** A note shown in the request itself (whether the key was remembered). */
+  notice: Note | null;
   setup: SetupView | null;
   ping: PingState | null;
 }
@@ -69,16 +98,19 @@ export const PING_CLOSE_SECONDS = 5;
 
 export const store: Store = {
   info: null,
-  tab: "request",
+  screen: "request",
+  settingsOpen: false,
+  vault: null,
   link: null,
   key: null,
   keyBusy: false,
-  keyForm: { source: "keystore", path: "", json: "", fileName: "", index: "0" },
+  keyForm: { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true },
   request: initialRequest,
   grants: initialGrants,
   editor: { fields: null, zone: LOCAL, error: null, refused: null },
   logs: { request: [], grants: [] },
   status: null,
+  notice: null,
   setup: null,
   ping: null,
 };
@@ -94,11 +126,22 @@ export function changed(): void {
 }
 
 /** Secret inputs are read from the DOM at use and cleared at once; they never enter `store`. */
+export interface Typed {
+  password: string;
+  privateKey: string;
+  mnemonic: string;
+  /** The new password of a key being remembered (desktop, private key or mnemonic), twice. */
+  newPassword: string;
+  repeatPassword: string;
+  /** The password of the remembered key (desktop). */
+  rememberedPassword: string;
+}
 export interface SecretInputs {
-  read(): { password: string; privateKey: string; mnemonic: string };
+  read(): Typed;
   clear(): void;
 }
-let secrets: SecretInputs = { read: () => ({ password: "", privateKey: "", mnemonic: "" }), clear: () => {} };
+const NO_SECRETS: Typed = { password: "", privateKey: "", mnemonic: "", newPassword: "", repeatPassword: "", rememberedPassword: "" };
+let secrets: SecretInputs = { read: () => ({ ...NO_SECRETS }), clear: () => {} };
 export function useSecrets(value: SecretInputs): void {
   secrets = value;
 }
@@ -128,9 +171,17 @@ function dispatchGrants(event: GrantsEvent): void {
   changed();
 }
 
-export function setTab(tab: Tab): void {
-  store.tab = tab;
-  if (tab === "computer") void refreshSetup();
+export function setScreen(screen: Screen): void {
+  store.screen = screen;
+  changed();
+}
+
+export function openSettings(open: boolean): void {
+  store.settingsOpen = open;
+  if (open) {
+    void refreshSetup();
+    void refreshVault();
+  }
   changed();
 }
 
@@ -167,19 +218,29 @@ export async function handleUrl(url: string): Promise<void> {
     const link = await api.openLink(target);
     store.link = link;
     if (link.action === "grants") {
-      store.tab = "grants";
+      store.screen = "grants";
       store.status = note("grants.help");
       changed();
       return;
     }
     store.logs.request = [];
+    store.notice = null;
     resetEditor();
-    store.tab = "request";
+    store.screen = "request";
     dispatchRequest({ type: "open", link });
   } catch (error) {
-    store.tab = "request";
+    store.screen = "request";
     dispatchRequest({ type: "refusedLink", message: errorMsg(error as CommandError) });
   }
+}
+
+/** Leave the revoke-grants screen (back to the idle screen or the open request). */
+export async function closeGrants(): Promise<void> {
+  if (grantsBusy(store.grants)) return;
+  if (store.grants.phase === "pending") await cancelRevoke();
+  store.screen = "request";
+  store.status = null;
+  changed();
 }
 
 export async function closeRequest(): Promise<void> {
@@ -209,16 +270,72 @@ export function keySource(): KeySource {
   return { kind: "mnemonic", phrase: typed.mnemonic, index: Number(form.index.trim() || "0") };
 }
 
-/** The loaded key, unlocking it from the form when needed. */
+/** The system prompt's texts (phones): unlocking or remembering a key. */
+export function biometricPrompt(action: "unlock" | "remember"): BiometricPrompt {
+  return { title: t(action === "unlock" ? "bio.unlock" : "bio.remember"), subtitle: t("app.title"), cancel: t("common.cancel") };
+}
+
+/** Whether the key form uses the remembered key. */
+export function usingRemembered(): boolean {
+  return !!store.vault?.remembered && store.keyForm.useRemembered;
+}
+
+/** Whether a newly typed key will be remembered (the box is ticked and this device can). */
+export function rememberRequested(): boolean {
+  return store.keyForm.remember && !usingRemembered() && !!store.vault?.method;
+}
+
+/** Whether remembering the typed key needs a new password (desktop, not a keystore). */
+export function rememberNeedsPassword(): boolean {
+  return rememberRequested() && store.vault?.method === "password" && store.keyForm.source !== "keystore";
+}
+
+/** The loaded key, unlocking it from the form (or the remembered key) when needed. */
 async function ensureKey(scope: "request" | "grants"): Promise<KeyView> {
   if (store.key) return store.key;
-  // The secret is read once and leaves the page at once.
-  const source = keySource();
+  // The secrets are read once and leave the page at once.
+  const typed = secrets.read();
+  if (usingRemembered()) {
+    const method = store.vault!.remembered!.method;
+    const password = method === "password" ? typed.rememberedPassword : null;
+    secrets.clear();
+    if (method === "password" && !password) throw uiError("key.needPassword");
+    try {
+      return await unlockWith(scope, () => api.unlockRemembered(password, biometricPrompt("unlock")));
+    } catch (error) {
+      // An invalidated remembered key is deleted by the backend: show the key form again.
+      await refreshVault();
+      throw error;
+    }
+  }
+  let source: KeySource;
+  try {
+    source = keySource();
+  } catch (error) {
+    secrets.clear();
+    throw error;
+  }
+  const remember = rememberRequested();
+  let newPassword: string | null = null;
+  if (rememberNeedsPassword()) {
+    const problem = typed.newPassword.length < 8 ? "key.passwordShort" : typed.newPassword !== typed.repeatPassword ? "key.passwordMismatch" : null;
+    if (problem) {
+      secrets.clear();
+      throw uiError(problem);
+    }
+    newPassword = typed.newPassword;
+  }
   secrets.clear();
+  const key = await unlockWith(scope, () => api.loadKey(source));
+  if (remember) await rememberLoaded(scope, newPassword);
+  return key;
+}
+
+async function unlockWith(scope: "request" | "grants", load: () => Promise<KeyView>): Promise<KeyView> {
   store.keyBusy = true;
   changed();
   try {
-    const key = await api.loadKey(source);
+    const key = await load();
     store.key = key;
     log(scope, note("key.loaded", { address: key.address }));
     return key;
@@ -226,6 +343,57 @@ async function ensureKey(scope: "request" | "grants"): Promise<KeyView> {
     store.keyBusy = false;
     changed();
   }
+}
+
+/** Remember the key just loaded; a failure is reported and the request goes on. */
+async function rememberLoaded(scope: "request" | "grants", password: string | null): Promise<void> {
+  store.keyBusy = true;
+  changed();
+  try {
+    const remembered = await api.rememberKey(password, biometricPrompt("remember"));
+    store.vault = { ...(store.vault ?? { method: remembered.method, biometry: "" }), remembered };
+    store.keyForm.remember = false;
+    store.keyForm.useRemembered = true;
+    store.notice = note("key.rememberedNow", { address: remembered.address }, "ok");
+    log(scope, store.notice);
+  } catch (error) {
+    store.notice = errorNote(error as CommandError);
+    log(scope, store.notice);
+  } finally {
+    store.keyBusy = false;
+    changed();
+  }
+}
+
+/** Read what this device remembers (and offers). */
+export async function refreshVault(): Promise<void> {
+  store.vault = await api.vaultStatus().catch(() => null);
+  if (!store.vault?.remembered) store.keyForm.useRemembered = true;
+  changed();
+}
+
+/** Delete the remembered key after asking. */
+export async function forgetRemembered(): Promise<void> {
+  if (!(await confirmDialog(() => t("settings.forgetConfirm"), () => t("common.yes"), () => t("common.no")))) return;
+  try {
+    await api.forgetRemembered();
+    store.status = note("settings.forgotten", {}, "ok");
+  } catch (error) {
+    store.status = errorNote(error as CommandError);
+  }
+  await refreshVault();
+}
+
+/** Ask before wiping the key in memory. */
+export async function confirmForgetKey(): Promise<void> {
+  if (await confirmDialog(() => t("key.forgetConfirm"), () => t("common.yes"), () => t("common.no"))) await forgetKey();
+}
+
+/** Use the remembered key, or another one. */
+export function chooseRemembered(use: boolean): void {
+  store.keyForm.useRemembered = use;
+  if (use) store.keyForm.remember = false;
+  changed();
 }
 
 export async function syncKey(): Promise<void> {
@@ -432,13 +600,13 @@ function grantsFailed(error: CommandError): void {
   dispatchGrants({ type: "failed", message: errorMsg(error), kind: error.kind });
 }
 
-export function selectGrant(grantId: string | null): void {
-  dispatchGrants({ type: "select", grantId });
+export function toggleGrant(grantId: string): void {
+  dispatchGrants({ type: "toggle", grantId });
 }
 
 export async function prepareRevoke(all: boolean): Promise<void> {
   const state = store.grants;
-  const ids = all ? null : state.selected ? [state.selected] : [];
+  const ids = all ? null : selectedRows(state).map((row) => row.grantId);
   if (ids && !ids.length) return;
   stopPolling();
   dispatchGrants({ type: "prepare" });
@@ -596,12 +764,9 @@ export async function start(): Promise<void> {
     const url = firstLink(urls);
     if (url) void handleUrl(url);
   });
+  await refreshVault();
   const initial = await api.initialLink().catch(() => null);
   if (initial) await handleUrl(initial);
-  else {
-    store.tab = "grants";
-    store.status = note("grants.help");
-  }
   changed();
   if (!store.info.mobile && !store.info.selftest && !store.info.launchedForPing) void firstRun();
 }

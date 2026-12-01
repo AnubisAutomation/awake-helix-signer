@@ -1,4 +1,4 @@
-//! "This computer": where anubisauto:// links (and the legacy awakehelix://
+//! Settings → "This computer": where anubisauto:// links (and the legacy awakehelix://
 //! ones) and the terminal command point,
 //! registering them, and the AppImage first-run question. Phones have none of
 //! this (the OS registers the link scheme at install; there is no CLI).

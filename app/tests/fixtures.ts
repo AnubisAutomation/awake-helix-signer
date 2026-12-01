@@ -1,7 +1,7 @@
 // Shared fixtures of the page tests: a scripted backend (the Tauri invoke
 // layer mocked) whose answers have the shapes src-tauri/src/views.rs sends,
 // including coded messages and the structured summary.
-import type { CommandError, GrantRow, Listing, Msg, RuleSummary, SessionView, Summary, Transport } from "../src/api";
+import type { BiometricPrompt, CommandError, GrantRow, Listing, Msg, RuleSummary, SessionView, Summary, Transport, VaultView } from "../src/api";
 
 export function m(code: string, text: string, params: Msg["params"] = {}): Msg {
   return { code, params, text };
@@ -153,6 +153,14 @@ export class FakeBackend implements Transport {
   revoked: string[] = [];
   pending: string[] = [];
   title = "";
+  /** What this device offers and remembers (desktop by default). */
+  vault: VaultView = { method: "password", biometry: "", remembered: null };
+  /** The password the remembered key opens with (desktop). */
+  rememberedPassword = "";
+  /** The keystore password of the last keystore loaded. */
+  keystorePassword = "";
+  /** The biometric prompts shown (phones). */
+  prompts: BiometricPrompt[] = [];
   answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => ({ version: "0.5.2", os: "linux", arch: "x86_64", mobile: false, chainId: 6714, rpc: "https://rpc.anubispace.org", defaultApi: API, development: false, selftest: false, launchedForPing: false }),
     initial_link: () => null,
@@ -164,8 +172,9 @@ export class FakeBackend implements Transport {
     },
     close_request: () => null,
     load_key: ({ source }) => {
-      const input = source as { kind: string; secret?: string };
+      const input = source as { kind: string; secret?: string; password?: string };
       if (input.kind === "privateKey" && input.secret !== "0x" + "11".repeat(32)) throw refused(m("key.privateKeyFormat", "A private key is 64 hexadecimal characters (optionally with 0x)."));
+      if (input.kind === "keystore") this.keystorePassword = input.password ?? "";
       this.key = OWNER;
       return { address: OWNER, source: input.kind, derivationPath: null };
     },
@@ -211,6 +220,34 @@ export class FakeBackend implements Transport {
     },
     grants_cancel: () => {
       this.pending = [];
+      return null;
+    },
+    vault_status: () => structuredClone(this.vault),
+    remember_key: ({ password, prompt }) => {
+      if (!this.key) throw { kind: "nokey", message: "Unlock your key first.", msg: m("app.noKey", "Unlock your key first.") } satisfies CommandError;
+      const method = this.vault.method;
+      if (!method) throw refused(m("vault.noBiometrics", "Set up a fingerprint or Face ID on this device to remember a key."));
+      if (method === "biometric") {
+        this.prompts.push(prompt as BiometricPrompt);
+      } else if (password === null) {
+        if (!this.keystorePassword) throw refused(m("vault.needPassword", "Choose a password (at least 8 characters) to remember this key."));
+        this.rememberedPassword = this.keystorePassword;
+      } else {
+        this.rememberedPassword = String(password);
+      }
+      this.vault.remembered = { address: this.key, method };
+      return { ...this.vault.remembered };
+    },
+    unlock_remembered: ({ password, prompt }) => {
+      const remembered = this.vault.remembered;
+      if (!remembered) throw refused(m("vault.none", "No key is remembered on this device."));
+      if (remembered.method === "biometric") this.prompts.push(prompt as BiometricPrompt);
+      else if (password !== this.rememberedPassword) throw refused(m("key.badPassword", "Wrong keystore password, or a damaged file."));
+      this.key = remembered.address;
+      return { address: remembered.address, source: "keystore", derivationPath: null };
+    },
+    forget_remembered: () => {
+      this.vault.remembered = null;
       return null;
     },
     setup_status: () => ({ os: "linux", mobile: false, handler: "anubisauto-signer-app-handler.desktop", command: null, canRegister: true, canInstallCli: true, cliPlaces: ["/home/u/.local/bin"], firstRun: false }),

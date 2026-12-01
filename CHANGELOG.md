@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+The app becomes a single "confirm and sign" window; every request starts on
+the website. What it verifies and signs does not change.
+
+- **One card, no tabs.** Without a request the window says where to start
+  (the website's *Authorize with the signer*); a pasted link or plan token is
+  still accepted, folded away. A request shows the website (and whether it is
+  the official one), then 1. your key, 2. what you allow in plain words (bot,
+  account, expiry, operations, each call and its limits), with *Adjust this
+  grant* (expiry, calls, caps: unchanged) and *Technical details* (the full
+  summary decoded from the calldata, and the progress log) folded below,
+  3. type `AUTHORIZE` and sign, then a done screen.
+- **My grants is no longer a page of its own.** The website's *Revoke all*
+  link (`anubisauto://grants`) opens a revoke-grants request: unlock, see the
+  account's grants, tick one or several (new) or all active ones, type
+  `REVOKE`. Single revocations come from the website as before.
+- **Settings** (the gear) holds language, theme, the remembered key, the key
+  in memory, link registration, the terminal command, the install check and
+  the website / chain / RPC in use (formerly the *This computer* tab).
+- **Remember this key (new, optional).** See the security model in the
+  README: desktop asks only the password next time; Android and iOS unlock it
+  with fingerprint or Face ID (biometrics only, invalidated by a new
+  enrolment). New `tauri-plugin-keyvault` (Kotlin + Swift) in
+  `app/src-tauri/plugins/keyvault`; iOS declares `NSFaceIDUsageDescription`.
+- **Removed:** *Save as encrypted keystore…* in the app (the command line
+  keeps its export), and with it the app's file-save and file-write
+  permissions; the window now reads only the keystore file you pick.
+
 ## 0.7.0
 
 The signer is renamed **Anubis Automation Script Signer** (formerly the

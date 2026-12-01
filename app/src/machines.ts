@@ -1,4 +1,4 @@
-// The two working pages as small state machines: what may happen next is
+// The two kinds of request as small state machines: what may happen next is
 // decided here (pure functions, unit-tested), the views only render a state
 // and send events.
 import type { LinkView, Listing, Msg, Pending, RevokeOutcome, SessionView, SignResult } from "./api";
@@ -124,7 +124,8 @@ export function isComposingEnter(event: KeyboardEvent): boolean {
 export type GrantsState = {
   phase: "locked" | "loading" | "listed" | "preparing" | "pending" | "revoking";
   listing: Listing | null;
-  selected: string | null;
+  /** The grants ticked for revocation (revocable ones only). */
+  selected: string[];
   pending: Pending | null;
   progress: { done: number; total: number } | null;
   stopping: boolean;
@@ -135,7 +136,7 @@ export type GrantsEvent =
   | { type: "load" }
   | { type: "listed"; listing: Listing; quiet?: boolean }
   | { type: "failed"; message: Msg; kind?: string }
-  | { type: "select"; grantId: string | null }
+  | { type: "toggle"; grantId: string }
   | { type: "prepare" }
   | { type: "prepared"; pending: Pending }
   | { type: "confirm" }
@@ -147,7 +148,7 @@ export type GrantsEvent =
 export const initialGrants: GrantsState = {
   phase: "locked",
   listing: null,
-  selected: null,
+  selected: [],
   pending: null,
   progress: null,
   stopping: false,
@@ -157,18 +158,23 @@ export function grantsBusy(state: GrantsState): boolean {
   return state.phase === "loading" || state.phase === "preparing" || state.phase === "revoking";
 }
 
-export function selectedRow(state: GrantsState) {
-  return state.listing?.rows.find((row) => row.grantId === state.selected) ?? null;
+/** The ticked grants that are still listed and revocable. */
+export function selectedRows(state: GrantsState) {
+  return state.listing?.rows.filter((row) => state.selected.includes(row.grantId) && row.revocable) ?? [];
+}
+
+/** Keep only ticks of grants that are listed and revocable. */
+function keepSelected(selected: readonly string[], listing: Listing): string[] {
+  return selected.filter((id) => listing.rows.some((row) => row.grantId === id && row.revocable));
 }
 
 /** Buttons the current state allows. */
 export function grantsButtons(state: GrantsState) {
   const idle = !grantsBusy(state);
   const listed = state.phase === "listed";
-  const row = selectedRow(state);
   return {
     load: idle && state.phase !== "pending",
-    revokeSelected: listed && !!row && row.revocable,
+    revokeSelected: listed && selectedRows(state).length > 0,
     revokeAll: listed && (state.listing?.rows.some((item) => item.active) ?? false),
     confirm: state.phase === "pending",
     cancel: state.phase === "pending" || (state.phase === "revoking" && !state.stopping),
@@ -181,7 +187,7 @@ export function grantsReducer(state: GrantsState, event: GrantsEvent): GrantsSta
       return grantsBusy(state) ? state : { ...state, phase: "loading", pending: null, message: { key: "status.working" } };
     case "listed": {
       if (event.quiet && state.phase !== "listed") return state;
-      const selected = event.listing.rows.some((row) => row.grantId === state.selected) ? state.selected : null;
+      const selected = keepSelected(state.selected, event.listing);
       return {
         ...state,
         phase: "listed",
@@ -202,8 +208,15 @@ export function grantsReducer(state: GrantsState, event: GrantsEvent): GrantsSta
         stopping: false,
         message: refusal(event.message, event.kind),
       };
-    case "select":
-      return grantsBusy(state) || state.phase === "pending" ? state : { ...state, selected: event.grantId };
+    case "toggle": {
+      if (state.phase !== "listed") return state;
+      const row = state.listing?.rows.find((item) => item.grantId === event.grantId);
+      if (!row?.revocable) return state;
+      const selected = state.selected.includes(event.grantId)
+        ? state.selected.filter((id) => id !== event.grantId)
+        : [...state.selected, event.grantId];
+      return { ...state, selected };
+    }
     case "prepare":
       return state.phase === "listed" ? { ...state, phase: "preparing", message: { key: "status.working" } } : state;
     case "prepared":
@@ -232,7 +245,7 @@ export function grantsReducer(state: GrantsState, event: GrantsEvent): GrantsSta
         pending: null,
         progress: null,
         stopping: false,
-        selected: listing.rows.some((row) => row.grantId === state.selected) ? state.selected : null,
+        selected: keepSelected(state.selected, listing),
         message: { key: done < total ? "grants.finishedCancelled" : "grants.finished", params: { done, total }, tone: "ok" },
       };
     }

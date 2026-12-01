@@ -1,6 +1,6 @@
 // The whole page against a scripted backend (the Tauri invoke layer mocked):
 // open link -> load key -> verified summary -> edit -> apply -> authorize,
-// and My grants -> revoke one, revoke all, cancel; plus link refusals and the
+// and the revoke-grants request -> revoke one, revoke all, cancel; plus link refusals and the
 // install check. The real backend is covered by the Rust tests and the
 // end-to-end test.
 import { setTransport } from "../src/api";
@@ -20,8 +20,8 @@ beforeEach(async () => {
     this.removeAttribute("open");
   };
   setLanguage("en");
-  Object.assign(store, { tab: "request", link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
-  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0" };
+  Object.assign(store, { screen: "request", settingsOpen: false, vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
+  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
   document.body.replaceChildren(new Shell().root);
@@ -186,10 +186,12 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
   });
 });
 
-describe("My grants", () => {
+describe("revoke-grants request (anubisauto://grants)", () => {
   it("signs in, lists, revokes one after REVOKE, then revokes all", async () => {
     await handleUrl("anubisauto://grants");
-    expect(store.tab).toBe("grants");
+    expect(store.screen).toBe("grants");
+    expect($("page-grants").hidden).toBe(false);
+    expect($("page-request").hidden).toBe(true);
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x" + "11".repeat(32));
     await click("grants-load");
@@ -241,7 +243,7 @@ describe("My grants", () => {
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x" + "11".repeat(32));
     await click("grants-load");
-    const statusOf = (id: string) => document.querySelector(`[data-grant="${id}"] .cell.status`)!.textContent;
+    const statusOf = (id: string) => document.querySelector(`[data-grant="${id}"] .pill`)!.textContent;
     expect([statusOf("0xd1"), statusOf("0xd2"), statusOf("0xd3"), statusOf("0xd4")]).toEqual(["inactive", "inactive", "temporarily unreadable", "not installed"]);
     // An unknown (newer) status gets a neutral label and style; the list still renders.
     expect(statusOf("0xd5")).toBe("other status (frozen by dao)");
@@ -261,9 +263,9 @@ describe("My grants", () => {
     expect($<HTMLButtonElement>("grants-revoke-selected").disabled).toBe(false);
     expect($<HTMLButtonElement>("grants-revoke-all").disabled).toBe(false);
     // The retry hint points at the refresh button, which reloads the list.
-    expect($("grants-load").textContent).toBe("Refresh");
+    expect($("grants-refresh").textContent).toBe("Refresh");
     backend.answers.grants_load = () => listing();
-    await click("grants-load");
+    await click("grants-refresh");
     expect(document.querySelectorAll('[data-testid="grant-row"]')).toHaveLength(3);
     expect($("grants-notes").hidden).toBe(true);
   });
@@ -304,7 +306,7 @@ describe("My grants", () => {
       // Still cached after every read: at most REFRESH_POLLS more, the list stays.
       reads = 0;
       fresh = Infinity;
-      $("grants-load").click();
+      $("grants-refresh").click();
       await flush();
       await vi.advanceTimersByTimeAsync(REFRESH_POLL_MS * (REFRESH_POLLS + 5));
       await flush();
@@ -334,10 +336,18 @@ describe("My grants", () => {
   });
 
   it("switches language everywhere", async () => {
+    await handleUrl("anubisauto://grants");
     $<HTMLSelectElement>("language").value = "ja";
     $<HTMLSelectElement>("language").dispatchEvent(new Event("change"));
-    expect($("tab-grants").textContent).toBe("マイ権限");
+    expect($("grants-heading").textContent).toBe("権限の取り消し");
     expect($("grants-load").textContent).toBe("鍵を解錠して権限を読み込む");
+  });
+
+  it("is a request of its own: closing it goes back to the idle screen", async () => {
+    await handleUrl("anubisauto://grants");
+    await click("grants-close");
+    expect(store.screen).toBe("request");
+    expect($("idle").hidden).toBe(false);
   });
 });
 

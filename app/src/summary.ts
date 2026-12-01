@@ -107,3 +107,72 @@ export function summaryLines(summary: Summary): SummaryLine[] {
   }
   return lines;
 }
+
+// ------------------------------------------------------------ plain words
+
+/** One fact of the plain summary: a label and its value. */
+export interface PlainFact {
+  label: string;
+  value: string;
+  /** The value is data (an address, an ID, a script name): shown apart, never translated. */
+  data: boolean;
+}
+
+/** One call the bot may make, with its limits in words. */
+export interface PlainRule {
+  name: string;
+  details: string[];
+}
+
+/** The verified summary in plain words: what matters before signing. The
+ * full decoded summary (`summaryLines`) stays one click away. */
+export interface PlainSummary {
+  warnings: string[];
+  facts: PlainFact[];
+  rules: PlainRule[];
+  note: string;
+}
+
+/** A long hex value shortened for reading (the full value is in the technical details). */
+export function shortHex(value: string): string {
+  return /^0x[0-9a-fA-F]{16,}$/.test(value) ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
+}
+
+export function plainSummary(summary: Summary): PlainSummary {
+  const warnings: string[] = [];
+  if (summary.website && !summary.officialWebsite) warnings.push(t("plain.notOfficial"));
+  if (summary.development) warnings.push(t("summary.development"));
+  const fact = (label: string, value: string, data = true): PlainFact => ({ label: t(label), value, data });
+  const grant = summary.grant;
+  const revoke = summary.revoke;
+  if (grant) {
+    const facts = [
+      fact("plain.label.bot", grant.botScript ? `${grant.botScript} · ${shortHex(grant.botId)}` : shortHex(grant.botId)),
+      fact("plain.label.account", summary.owner),
+      fact("plain.label.until", formatWhen(grant.validUntil), false),
+      fact("plain.label.calls", t("plain.calls", { calls: formatNumber(grant.remainingCalls) }), false),
+      fact("plain.label.gas", summary.balance),
+    ];
+    const rules = grant.rules.map((rule) => {
+      const details = [
+        rule.counted
+          ? t("summary.limitCalls", { perDay: rule.maxPerDay })
+          : t("summary.limit", { perCall: rule.maxPerCall, perDay: rule.maxPerDay, unit: unitName(rule.unit) }),
+      ];
+      // New Turbo activate (kind 11): a floor of DAI back per DAI paid; the others a price floor.
+      const floor = rule.swap ?? (rule.kind === 11 ? null : rule.floor);
+      if (floor) {
+        details.push(t("summary.priceFloor", { floor: floor.priceFloor, out: floor.tokenOutName || t("summary.output"), in: floor.tokenInName || t("summary.input") }));
+      }
+      if (rule.kind === 11 && rule.floor) details.push(t("summary.daiBackFloor", { floor: rule.floor.priceFloor }));
+      if (rule.paysOwner) details.push(t("summary.recipientOwn"));
+      return { name: t("plain.rule", { method: rule.method, target: rule.targetName || shortHex(rule.target) }), details };
+    });
+    return { warnings, facts, rules, note: t("plain.grantNote") };
+  }
+  if (revoke) {
+    const facts = [fact("plain.label.account", summary.owner), fact("plain.label.grant", shortHex(revoke.grantId)), fact("plain.label.gas", summary.balance)];
+    return { warnings, facts, rules: [], note: t("summary.revokeNote") };
+  }
+  return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: "" };
+}

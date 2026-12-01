@@ -5,12 +5,14 @@
 // e2e/fake_server.py).
 //
 //   1. The app starts with an anubisauto://sign link (as the OS would start
-//      it): load a private key, verify the summary, edit calls/caps/expiry,
-//      apply (the website re-plans, the app re-verifies), type AUTHORIZE, sign.
+//      it): load a private key and remember it with a new password, verify the
+//      summary, edit calls/caps/expiry, apply (the website re-plans, the app
+//      re-verifies), type AUTHORIZE, sign.
 //   2. A second instance is started with a legacy awakehelix://grants link (an
 //      old link clicked while the app runs): single-instance hands it to the
-//      running window, which opens My grants; sign in, list, revoke one,
-//      revoke all.
+//      running window, which opens the revoke-grants request; unlock the
+//      remembered key with its password, sign in, list, revoke one, revoke all.
+//   3. Settings, languages, theme, phone width.
 //   The fake server's state is checked after each part (transactions,
 //   reports, customize requests, revoke confirmations). Screenshots go to
 //   $E2E_OUT (default ./test-results).
@@ -18,6 +20,7 @@
 // Usage: node e2e/run.mjs <app binary> <fakes python>   (run by build/scripts/test.sh)
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -45,6 +48,10 @@ await sleep(200); // the file is written in one call; give it a moment to be com
 const fake = JSON.parse(readFileSync(configFile, "utf8"));
 const state = async () => (await fetch(`${fake.api}/__state`)).json();
 console.log(`fake website + RPC at ${fake.api}`);
+
+// The remembered key of this app (desktop: the app data folder); start without one.
+const rememberedFile = join(process.env.XDG_DATA_HOME || join(homedir(), ".local/share"), "com.sivilization.anubisauto.signer", "remembered-key.json");
+rmSync(rememberedFile, { force: true });
 
 const env = {
   ...process.env,
@@ -132,11 +139,13 @@ const setLanguage = (language) =>
   script(`const select = document.querySelector('[data-testid=language]'); select.value = arguments[0]; select.dispatchEvent(new Event('change'));`, [language]);
 // What a few screens must say in the languages the screenshots are taken in.
 const LOCALIZED = {
-  "zh-Hant": { calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "我的授權", computer: "這台電腦" },
-  ja: { calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "マイ権限", computer: "このコンピューター" },
-  es: { calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Mis permisos", computer: "Este equipo" },
+  "zh-Hant": { calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "撤銷授權", settings: "設定" },
+  ja: { calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "権限の取り消し", settings: "設定" },
+  es: { calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Revocar permisos", settings: "Ajustes" },
 };
 const SHOT_LANGUAGES = Object.keys(LOCALIZED);
+// The adjust and technical sections are folded: open them to read or type in them.
+const unfold = () => script("document.querySelectorAll('details.section').forEach((section) => { section.open = true; })");
 
 function assert(condition, message) {
   if (!condition) throw new Error(`assertion failed: ${message}`);
@@ -147,11 +156,17 @@ try {
   // ------------------------------------------------------------ 1. authorize
   console.log("1. anubisauto://sign link -> key -> summary -> edit -> authorize");
   await waitFor("the request page", async () => (await text("request-heading")) === "Authorize a hosted bot");
-  assert((await text("site-line")).includes(fake.api), "the window names the link's website");
-  assert((await text("site-line")).includes("NOT the official site"), "and warns it is not the official one");
+  assert((await text("origin")).includes(new URL(fake.api).host), "the window names the link's website");
+  assert((await text("origin")).includes("NOT the official site"), "and warns it is not the official one");
   await click("key-source-privateKey");
   await type("key-private", fake.privateKey);
+  // Remember this key with a new password (the real backend exports an encrypted keystore).
+  await click("key-remember");
+  await type("key-new-password", "e2e remembered password");
+  await type("key-repeat-password", "e2e remembered password");
   await click("request-load");
+  await waitFor("the verified plan", async () => (await text("plain-summary")).includes(fake.owner));
+  await unfold();
   const summary = await waitFor("the verified summary", async () => {
     const value = await text("summary");
     return value.includes(fake.owner) && value;
@@ -159,6 +174,10 @@ try {
   assert(summary.includes("at most 256 bot operations"), "summary decoded from the calldata (256 calls)");
   assert((await script("return document.querySelector('[data-testid=key-private]').value")) === "", "the private key field was cleared");
   assert((await text("key-address")).includes(fake.owner), "the key box shows the loaded address");
+  assert((await text("notice")).includes("now remembered"), "the key is remembered");
+  const saved = readFileSync(rememberedFile, "utf8");
+  assert(JSON.parse(saved).method === "password" && JSON.parse(saved).address.toLowerCase() === fake.owner.toLowerCase(), "the remembered key file names the account");
+  assert(!saved.toLowerCase().includes(fake.privateKey.toLowerCase().replace(/^0x/, "")) && !saved.includes("e2e remembered password"), "it holds neither the key nor the password");
   await shot("1-verified");
 
   // The same verified request in other languages: the summary is rendered from
@@ -183,6 +202,7 @@ try {
     await shot(`i18n-${language}-summary`);
   }
   await setLanguage("en");
+  await unfold();
   await click("edit-defaults");
   // The summary said 256 before too: wait until the re-plan is verified and the editor is enabled again.
   await waitFor("the default plan again", async () =>
@@ -213,16 +233,20 @@ try {
   // The refused edit (99999), the defaults ({}) and the signed edit (200).
   assert(world.customized.length === 3 && world.customized[0].remainingCalls === 99999, "the website got the refused edit");
   assert(world.customized.at(-1).remainingCalls === 200, "the website got the edit");
-  assert((await script("return document.querySelector('[data-testid=key-panel] .key-form').hidden")) === false, "the key was wiped after signing");
+  assert((await script("return document.querySelector('[data-testid=key-loaded]').hidden")) === true, "the key was wiped after signing");
+  await click("done-close");
 
   // ------------------------------------------------------------ 2. my grants
-  console.log("2. second instance with a legacy awakehelix://grants link -> sign in -> revoke one -> revoke all");
+  console.log("2. second instance with a legacy awakehelix://grants link -> remembered key -> sign in -> revoke one -> revoke all");
   const second = spawn(app, [`awakehelix://grants?api=${encodeURIComponent(fake.api)}`], { env, stdio: "ignore" });
   const code = await new Promise((done) => second.on("exit", done));
   assert(code === 0, "the second instance handed the link over and exited");
-  await waitFor("the grants page", async () => (await script("return document.querySelector('[data-testid=tab-grants]').classList.contains('active')")) === true);
-  await click("key-source-privateKey");
-  await type("key-private", fake.privateKey);
+  await waitFor("the grants page", async () => (await script("return document.querySelector('[data-testid=page-grants]').hidden")) === false);
+  assert((await script("return document.querySelector('[data-testid=key-remembered]').hidden")) === false, "the remembered key is offered");
+  await type("key-remembered-password", "wrong password");
+  await click("grants-load");
+  await waitFor("the wrong password refused", async () => (await status()).includes("password"));
+  await type("key-remembered-password", "e2e remembered password");
   await click("grants-load");
   await waitFor("the grant list", async () => (await status()).includes("4 grant(s) on"));
   const rows = await script("return [...document.querySelectorAll('[data-testid=grant-row]')].map((row) => row.dataset.grant + ' ' + row.className)");
@@ -230,16 +254,15 @@ try {
   await shot("4-grants");
   for (const language of SHOT_LANGUAGES) {
     await setLanguage(language);
-    await waitFor(`the ${language} grants page`, async () => (await text("tab-grants")) === LOCALIZED[language].grants);
-    // textContent: WebDriver's element text follows the rendered line breaks of the wrapped column name.
-    const column = await script("return document.querySelector('[data-testid=grants-col-calls]').textContent");
+    await waitFor(`the ${language} grants page`, async () => (await text("grants-heading")) === LOCALIZED[language].grants);
+    const column = await script("return document.querySelector('[data-testid=grants-calls-help] strong').textContent");
     assert(column === LOCALIZED[language].calls, `${language}: the grants list names "${LOCALIZED[language].calls}"`);
     await shot(`i18n-${language}-grants`);
   }
   await setLanguage("en");
   await click(`grant-select-${fake.grants[0]}`);
   await click("grants-revoke-selected");
-  await waitFor("the verified revocation", async () => (await status()).includes("Type REVOKE"));
+  await waitFor("the verified revocation", async () => (await text("grants-confirm-step")).includes("type REVOKE"));
   await type("grants-word", "REVOKE");
   await click("grants-confirm");
   await waitFor("the revocation", async () => (await status()) === "Revoked 1 of 1 grant(s).");
@@ -248,7 +271,7 @@ try {
     "the revoked grant shows as revoked",
   );
   await click("grants-revoke-all");
-  await waitFor("the verified revocations", async () => (await status()).includes("Type REVOKE"));
+  await waitFor("the verified revocations", async () => (await text("grants-confirm-step")).includes("type REVOKE"));
   await type("grants-word", "REVOKE");
   await click("grants-confirm");
   await waitFor("revoke all", async () => (await status()) === "Revoked 1 of 1 grant(s).");
@@ -259,17 +282,18 @@ try {
   assert(!left.includes(fake.grants[0]) && !left.includes(fake.grants[1]), "both active grants are gone from the chain");
   assert(left.includes(fake.grants[2]) && left.length === 2, "left on chain: the expired grant and the one authorized in part 1");
 
-  // ------------------------------------------------------- 3. languages, theme
-  await click("tab-computer");
+  // ------------------------------------------------- 3. settings, languages, theme
+  await click("settings-open");
+  assert((await text("settings-remembered")).toLowerCase().includes(fake.owner.toLowerCase()), "settings names the remembered key");
   for (const language of SHOT_LANGUAGES) {
     await setLanguage(language);
-    await waitFor(`the ${language} computer page`, async () => (await text("tab-computer")) === LOCALIZED[language].computer);
-    await shot(`i18n-${language}-computer`);
+    await waitFor(`the ${language} settings`, async () => (await text("settings-title")) === LOCALIZED[language].settings);
+    await shot(`i18n-${language}-settings`);
   }
   await setLanguage("en");
-  await click("tab-grants");
+  await click("settings-close");
   await script("document.querySelector('[data-testid=language]').value = 'zh-Hant'; document.querySelector('[data-testid=language]').dispatchEvent(new Event('change'))");
-  assert((await text("tab-grants")) === "我的授權", "language switch (zh-Hant)");
+  assert((await text("grants-heading")) === "撤銷授權", "language switch (zh-Hant)");
   await script("document.querySelector('[data-testid=theme]').value = 'dark'; document.querySelector('[data-testid=theme]').dispatchEvent(new Event('change'))");
   assert((await script("return document.documentElement.getAttribute('data-theme')")) === "dark", "theme switch (dark)");
   await shot("6-zh-Hant-dark");
@@ -278,8 +302,8 @@ try {
   await sleep(500);
   assert((await script("return document.documentElement.scrollWidth <= window.innerWidth + 1")) === true, "no horizontal scrolling at 390 px");
   await shot("7-phone-width-grants");
-  await click("tab-request");
-  await shot("8-phone-width-request");
+  await click("grants-close");
+  await shot("8-phone-width-idle");
   console.log("e2e ok");
 } finally {
   await wd("DELETE", s("")).catch(() => undefined);

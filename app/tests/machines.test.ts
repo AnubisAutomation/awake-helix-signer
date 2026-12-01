@@ -131,10 +131,11 @@ describe("grants machine", () => {
     ]);
     let state = grantsReducer(grants([{ type: "load" }]), { type: "listed", listing: rows });
     for (const grantId of ["0x0", "0x1", "0x2", "0x3"]) {
-      state = grantsReducer(state, { type: "select", grantId });
+      state = grantsReducer(state, { type: "toggle", grantId });
+      expect(state.selected, grantId).toEqual([]); // not revocable: cannot be ticked
       expect(grantsButtons(state).revokeSelected, grantId).toBe(false);
     }
-    state = grantsReducer(state, { type: "select", grantId: "0x4" });
+    state = grantsReducer(state, { type: "toggle", grantId: "0x4" });
     expect(grantsButtons(state)).toMatchObject({ revokeSelected: true, revokeAll: true });
     const none = grantsReducer(grants([{ type: "load" }]), { type: "listed", listing: listing([{ status: "inactive", revocable: false, active: false }]) });
     expect(grantsButtons(none).revokeAll).toBe(false);
@@ -147,10 +148,13 @@ describe("grants machine", () => {
     state = grantsReducer(state, { type: "listed", listing: list });
     expect(state).toMatchObject({ phase: "listed", message: { key: "grants.count", params: { count: 3 } } });
     expect(grantsButtons(state)).toMatchObject({ load: true, revokeSelected: false, revokeAll: true, confirm: false, cancel: false });
-    state = grantsReducer(state, { type: "select", grantId: "0x2" });
+    state = grantsReducer(state, { type: "toggle", grantId: "0x2" });
     expect(grantsButtons(state).revokeSelected).toBe(false); // already revoked
-    state = grantsReducer(state, { type: "select", grantId: "0x1" });
+    state = grantsReducer(state, { type: "toggle", grantId: "0x1" });
     expect(grantsButtons(state).revokeSelected).toBe(true); // expired but still on chain
+    // Ticked twice: unticked; several can be ticked.
+    expect(grantsReducer(state, { type: "toggle", grantId: "0x1" }).selected).toEqual([]);
+    expect(grantsReducer(state, { type: "toggle", grantId: "0x0" }).selected).toEqual(["0x1", "0x0"]);
     state = grantsReducer(state, { type: "prepare" });
     state = grantsReducer(state, { type: "prepared", pending: { count: 1, summaries: ["s"], summaryData: [] } });
     expect(state.phase).toBe("pending");
@@ -162,7 +166,7 @@ describe("grants machine", () => {
     const after = listing([{ status: "active" }, { status: "revoked", revocable: false, active: false }]);
     state = grantsReducer(state, { type: "finished", outcome: { done: 1, total: 1, cancelled: false, listing: after, lines: [] } });
     expect(state).toMatchObject({ phase: "listed", progress: null, message: { key: "grants.finished", params: { done: 1, total: 1 } } });
-    expect(state.selected).toBe("0x1");
+    expect(state.selected).toEqual([]); // the revoked grant can no longer be ticked
   });
 
   it("revoke all, then cancel while revoking stops after the current one", () => {
@@ -214,8 +218,8 @@ describe("grants machine", () => {
   });
 
   it("selection is frozen while a revocation is pending", () => {
-    const pending = grants([{ type: "load" }, { type: "listed", listing: list }, { type: "select", grantId: "0x0" }, { type: "prepare" }, { type: "prepared", pending: { count: 1, summaries: [], summaryData: [] } }]);
-    expect(grantsReducer(pending, { type: "select", grantId: "0x1" }).selected).toBe("0x0");
+    const pending = grants([{ type: "load" }, { type: "listed", listing: list }, { type: "toggle", grantId: "0x0" }, { type: "prepare" }, { type: "prepared", pending: { count: 1, summaries: [], summaryData: [] } }]);
+    expect(grantsReducer(pending, { type: "toggle", grantId: "0x1" }).selected).toEqual(["0x0"]);
     expect(grantsReducer(pending, { type: "forget" })).toEqual(initialGrants);
   });
 });

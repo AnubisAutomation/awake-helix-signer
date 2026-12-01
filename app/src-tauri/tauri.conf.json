@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "Anubis Automation Script Signer",
-        "width": 940,
-        "height": 800,
+        "width": 680,
+        "height": 820,
         "minWidth": 360,
         "minHeight": 520,
         "resizable": true

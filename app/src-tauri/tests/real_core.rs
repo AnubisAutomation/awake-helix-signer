@@ -1,7 +1,7 @@
 //! The command layer with the real core library against the fake website and
 //! chain of the signer test fakes (tests/py/fakes.py, served over
 //! HTTP by app/e2e/fake_server.py): open link -> load key -> verify -> edit ->
-//! authorize, and My grants -> revoke one -> revoke all.
+//! authorize, and the revoke-grants request -> revoke one -> revoke all.
 //!
 //! Needs a Python with eth-account: set HELIX_FAKES_PYTHON (the Linux build
 //! image has /opt/fakes/bin/python; `build.sh test` sets it). Skipped otherwise.
