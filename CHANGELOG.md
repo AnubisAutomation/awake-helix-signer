@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (test build, 2026-12-02; not a GitHub release)
 
 The app is three sections, always shown top to bottom; everything a request
 needs starts on the website. What it verifies and signs does not change.
