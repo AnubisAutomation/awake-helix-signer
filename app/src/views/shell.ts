@@ -1,8 +1,8 @@
-// The window: a slim top bar (name, settings gear), one card (the idle
-// screen, a request, or the revoke-grants request), the status line, the
-// settings sheet and the install-check overlay. No tabs: everything starts
-// on the website, this window only confirms and signs.
-import { closePing, openSettings, store, subscribe } from "../app";
+// The window: a slim top bar (name, settings gear) and three sections, always
+// shown top to bottom: Key, New grant (the plan code and its plan), Grant
+// management. The status line appears in the section it is about. Plus the
+// settings sheet, the camera overlay (phones) and the install-check overlay.
+import { cancelScan, closePing, openSettings, store, subscribe } from "../app";
 import { h } from "../dom";
 import { msgParts, onLanguage, t } from "../i18n";
 import { noteParts, partsNodes, show } from "./common";
@@ -48,18 +48,26 @@ export class Shell {
   private settingsButton = h("button", { type: "button", class: "icon-button", onclick: () => openSettings(true), "data-testid": "settings-open" }, gearIcon());
   private dev = h("p", { class: "banner warning" });
   readonly keys = new KeyPanel();
-  private request = new RequestView(this.keys);
-  private grants = new GrantsView(this.keys);
+  private request = new RequestView();
+  private grants = new GrantsView();
   private settings = new SettingsView();
+  /** The status line, shown in the section it is about ("app": above the sections). */
   private status = h("p", { class: "status", role: "status", "aria-live": "polite", "data-testid": "status" });
+  private appSlot = h("div", { class: "status-slot" });
+  private focused = 0;
+  private scan = h("div", { class: "scan-overlay", "data-testid": "scan-overlay" });
+  private scanHint = h("p", { class: "scan-hint" });
+  private scanCancel = h("button", { type: "button", class: "primary", onclick: () => void cancelScan(), "data-testid": "scan-cancel" });
   private ping = h("div", { class: "overlay", "data-testid": "ping" });
 
   constructor() {
+    this.scan.append(h("div", { class: "scan-frame", "aria-hidden": "true" }), this.scanHint, this.scanCancel);
     this.root.append(
       h("header", { class: "topbar" }, h("span", { class: "brand" }, h("span", { class: "brand-mark" }, markIcon()), this.title), h("span", { class: "spacer" }), this.settingsButton),
       this.dev,
-      h("main", { class: "card" }, this.request.root, this.grants.root, this.status),
+      h("main", { class: "sections" }, this.appSlot, this.keys.root, this.request.root, this.grants.root),
       this.settings.root,
+      this.scan,
       this.ping,
     );
     subscribe(() => this.update());
@@ -74,20 +82,38 @@ export class Shell {
     this.settingsButton.title = t("settings.title");
     this.dev.textContent = t("app.development");
     show(this.dev, !!info?.development);
-    show(this.request.root, store.screen === "request");
-    show(this.grants.root, store.screen === "grants");
     this.keys.update();
     this.request.update();
     this.grants.update();
     this.settings.update();
-    // Not repeated where the screen says it already (the done screen, a refused link on the idle screen).
-    const request = store.request;
+
+    // The status line goes into the section it is about.
+    const slot = { key: this.keys.statusSlot, plan: this.request.statusSlot, grants: this.grants.statusSlot, app: this.appSlot }[store.statusArea];
+    if (this.status.parentElement !== slot) slot.appendChild(this.status);
+    // Not repeated where the section says it already (the done screen, the REVOKE prompt).
     const said =
-      (store.screen === "request" && (request.phase === "done" || (request.phase === "empty" && store.status === request.message))) ||
-      (store.screen === "grants" && store.grants.phase === "pending" && store.status === store.grants.message);
+      (store.statusArea === "plan" && store.request.phase === "done") ||
+      (store.statusArea === "grants" && store.grants.phase === "pending" && store.status === store.grants.message);
     this.status.replaceChildren(...partsNodes(noteParts(store.status)));
     this.status.className = `status ${store.status?.tone ?? "info"}`;
     show(this.status, !!store.status && !said);
+
+    // A plan code or a grant-management request from the website brings its section into view.
+    const focus = store.focus;
+    if (focus && focus.serial !== this.focused) {
+      this.focused = focus.serial;
+      const section = { key: this.keys.root, plan: this.request.root, grants: this.grants.root, app: this.appSlot }[focus.area];
+      section.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      section.classList.remove("flash");
+      void section.offsetWidth;
+      section.classList.add("flash");
+    }
+
+    // Phones: the page turns transparent over the camera while it scans.
+    document.documentElement.classList.toggle("scanning", store.scanning);
+    show(this.scan, store.scanning);
+    this.scanHint.textContent = t("scan.hint");
+    this.scanCancel.textContent = t("common.cancel");
     this.updatePing();
   }
 

@@ -1,16 +1,22 @@
 // The whole page against a scripted backend (the Tauri invoke layer mocked):
-// open link -> load key -> verified summary -> edit -> apply -> authorize,
-// and the revoke-grants request -> revoke one, revoke all, cancel; plus link refusals and the
-// install check. The real backend is covered by the Rust tests and the
+// plan code -> verified summary (no key) -> load key -> edit -> apply ->
+// authorize, and Grant management -> revoke one, revoke all, cancel; plus
+// plan code refusals and the install check. The real backend is covered by the Rust tests and the
 // end-to-end test.
 import { setTransport } from "../src/api";
-import { handleUrl, REFRESH_POLL_MS, start, store } from "../src/app";
+import { changed, handleUrl, REFRESH_POLL_MS, start, store } from "../src/app";
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
 import { $, click, FakeBackend, listing, OWNER, settle, type } from "./fixtures";
 
 let backend: FakeBackend;
+
+async function loadPrivateKey(): Promise<void> {
+  $<HTMLInputElement>("key-source-privateKey").click();
+  type("key-private", "0x" + "11".repeat(32));
+  await click("key-load");
+}
 
 beforeEach(async () => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
@@ -20,7 +26,7 @@ beforeEach(async () => {
     this.removeAttribute("open");
   };
   setLanguage("en");
-  Object.assign(store, { screen: "request", settingsOpen: false, vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
+  Object.assign(store, { settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
   store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
@@ -29,21 +35,29 @@ beforeEach(async () => {
   await settle();
 });
 
-describe("Request: link -> key -> summary -> edit -> authorize", () => {
+describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
   it("runs the whole authorization", async () => {
+    // The plan code from the website fills the field and is checked at once, without a key.
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    expect($<HTMLInputElement>("plan-code").value).toBe(`anubisauto://sign?plan=${"A".repeat(32)}`);
     expect($("request-heading").textContent).toBe("Authorize a hosted bot");
-    expect($("request-load").hidden).toBe(false);
+    expect(store.request.phase).toBe("verified");
+    expect(backend.commands()).not.toContain("load_key");
+    expect($("summary").textContent).toContain("at most 256 bot operations");
+    expect($("request-log").textContent).toContain("Fetching plan");
+    // Sign waits for the key.
+    expect($("sign-needs-key").hidden).toBe(false);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
 
     // Private key: the secret leaves the field as soon as it is used.
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x" + "11".repeat(32));
-    await click("request-load");
+    await click("key-load");
     expect($<HTMLInputElement>("key-private").value).toBe("");
     expect($("key-address").textContent).toContain(OWNER);
-    expect($("summary").textContent).toContain("at most 256 bot operations");
-    expect($("request-log").textContent).toContain("Fetching plan");
-    expect(store.request.phase).toBe("verified");
+    expect($("sign-needs-key").hidden).toBe(true);
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
 
     // Editing disables signing until the website re-planned and it was re-verified.
     type("edit-calls", "200");
@@ -66,14 +80,15 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
     expect($("result").textContent).toContain("block 101");
     expect($("result").textContent).toContain("The website was notified.");
     expect(store.key).toBeNull(); // wiped after signing
-    expect(backend.commands()).toEqual(expect.arrayContaining(["open_link", "load_key", "prepare_request", "customize", "sign", "key_status"]));
+    expect(backend.commands()).toEqual(expect.arrayContaining(["open_link", "prepare_request", "load_key", "customize", "sign", "key_status"]));
+    // Close: the field empties for the next plan code.
+    await click("done-close");
+    expect($<HTMLInputElement>("plan-code").value).toBe("");
+    expect($("plan-empty").hidden).toBe(false);
   });
 
   it("names each rule with its contract and keeps a counted rule at one per call", async () => {
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
-    $<HTMLInputElement>("key-source-privateKey").click();
-    type("key-private", "0x" + "11".repeat(32));
-    await click("request-load");
     const names = [...document.querySelectorAll(".rule-name")].map((item) => item.textContent);
     expect(names).toEqual(["1. approve on DAI (DAI)", "2. claim on Burn Fixed (calls)"]);
     expect($<HTMLInputElement>("edit-call-1").readOnly).toBe(true);
@@ -102,7 +117,7 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x" + "11".repeat(32));
-    await click("request-load");
+    await click("key-load");
     type("edit-calls", "9999");
     expect($("edit-error").textContent).toContain("outside the range");
     await click("edit-apply");
@@ -118,21 +133,26 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
   });
 
-  it("refuses a wrong confirmation word and a bad key", async () => {
+  it("refuses a bad key in Key, a wrong confirmation word, and another account's key", async () => {
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x1234");
-    await click("request-load");
+    await click("key-load");
     expect($("status").textContent).toContain("Refused: A private key is 64 hexadecimal characters (optionally with 0x).");
-    expect(store.request.phase).toBe("ready");
+    expect($("section-key").contains($("status"))).toBe(true);
+    expect(store.request.phase).toBe("verified"); // the plan is not touched
     type("key-private", "0x" + "11".repeat(32));
-    await click("request-load");
+    // Enter in the secret field loads the key.
+    $<HTMLInputElement>("key-private").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(store.key?.address).toBe(OWNER);
     // A wrong word keeps Sign disabled; Enter says what to type and keeps the text.
     type("confirm-word", "AUTHORIZ");
     expect($<HTMLButtonElement>("sign").disabled).toBe(true);
     $<HTMLInputElement>("confirm-word").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await settle();
     expect($("status").textContent).toBe("Type AUTHORIZE exactly to sign.");
+    expect($("page-request").contains($("status"))).toBe(true);
     expect($<HTMLInputElement>("confirm-word").value).toBe("AUTHORIZ");
     expect(backend.commands()).not.toContain("sign");
     // The Enter that commits an input method's composition never submits.
@@ -140,26 +160,48 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
     $<HTMLInputElement>("confirm-word").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
     await settle();
     expect(backend.commands()).not.toContain("sign");
+    // Another account's key: said at once, Sign stays disabled.
+    store.key = { address: "0x0000000000000000000000000000000000000009", source: "privateKey", derivationPath: null };
+    changed();
+    type("confirm-word", "AUTHORIZE");
+    expect($("sign-wrong-key").hidden).toBe(false);
+    expect($("sign-wrong-key").textContent).toContain("0x0000000000000000000000000000000000000009");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    store.key = { address: OWNER, source: "privateKey", derivationPath: null };
+    changed();
     // Full-width or lower case: the word counts, and the canonical word is sent.
+    type("confirm-word", "ＡＵＴＨＯＲＩＺＥ");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
     expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE" });
   });
 
-  it("refuses foreign websites, unknown links and asks before discarding a verified plan", async () => {
-    await handleUrl("anubisauto://sign?plan=xxxxxxxxxxxxxxxxxxxxxxxx&api=https://evil.example");
-    expect($("status").textContent).toBe("Refused link: This link points to https://evil.example, which is not the official Anubis Automation website (https://anubis.sivilization.com). It was refused.");
-    await handleUrl("https://anubis.sivilization.com");
-    expect($("status").textContent).toBe("Only anubisauto:// links are accepted.");
+  it("keeps the verified plan when the key is forgotten", async () => {
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x" + "11".repeat(32));
-    await click("request-load");
+    await click("key-load");
+    const forgetting = click("key-forget");
+    await settle();
+    await click("confirm-yes");
+    await forgetting;
+    expect(store.key).toBeNull();
+    expect(store.request.phase).toBe("verified");
+    expect($("sign-needs-key").hidden).toBe(false);
+  });
+
+  it("refuses foreign websites and what is not a plan code, and asks before discarding a verified plan", async () => {
+    await handleUrl("anubisauto://sign?plan=xxxxxxxxxxxxxxxxxxxxxxxx&api=https://evil.example");
+    expect($("status").textContent).toBe("Plan code refused: This plan code points to https://evil.example, which is not the official Anubis Automation website (https://anubis.sivilization.com). It was refused.");
+    await handleUrl("https://anubis.sivilization.com");
+    expect($("status").textContent).toBe("This is not a plan code from Anubis Automation.");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     const opening = handleUrl(`anubisauto://revoke?plan=${"R".repeat(32)}`);
     await settle();
     await click("confirm-no");
     await opening;
     expect(store.request.phase).toBe("verified");
+    expect($("request-heading").textContent).toBe("Authorize a hosted bot");
     const again = handleUrl(`anubisauto://revoke?plan=${"R".repeat(32)}`);
     await settle();
     await click("confirm-yes");
@@ -167,33 +209,40 @@ describe("Request: link -> key -> summary -> edit -> authorize", () => {
     expect($("request-heading").textContent).toBe("Revoke a hosted-bot grant");
   });
 
-  it("still opens the awakehelix:// links of the signers before 0.7.0, and refuses look-alikes", async () => {
+  it("still opens the awakehelix:// plan codes of the signers before 0.7.0, and refuses look-alikes", async () => {
     await handleUrl(`awakehelix://revoke?plan=${"R".repeat(32)}`);
     expect(backend.calls.filter(([command]) => command === "open_link").at(-1)![1]).toEqual({ url: `awakehelix://revoke?plan=${"R".repeat(32)}` });
     expect($("request-heading").textContent).toBe("Revoke a hosted-bot grant");
     const opened = backend.calls.filter(([command]) => command === "open_link").length;
     for (const url of [`anubisautox://sign?plan=${"A".repeat(32)}`, `awake-helix://sign?plan=${"A".repeat(32)}`]) {
       await handleUrl(url);
-      expect($("status").textContent).toBe("Only anubisauto:// links are accepted.");
+      expect($("status").textContent).toBe("This is not a plan code from Anubis Automation.");
     }
     expect(backend.calls.filter(([command]) => command === "open_link").length).toBe(opened);
   });
 
-  it("opens a pasted plan token as a sign link", async () => {
-    type("paste-input", "T".repeat(30));
-    await click("paste-open");
+  it("opens a pasted bare plan code as a sign plan code", async () => {
+    expect($<HTMLButtonElement>("plan-open").disabled).toBe(true);
+    type("plan-code", "T".repeat(30));
+    expect($<HTMLButtonElement>("plan-open").disabled).toBe(false);
+    await click("plan-open");
     expect(backend.calls.find(([command]) => command === "open_link")![1]).toEqual({ url: `anubisauto://sign?plan=${"T".repeat(30)}` });
+    expect(store.request.phase).toBe("verified");
+  });
+
+  it("shows the scan button only on phones", () => {
+    expect($("plan-scan").hidden).toBe(true);
   });
 });
 
-describe("revoke-grants request (anubisauto://grants)", () => {
+describe("Grant management", () => {
   it("signs in, lists, revokes one after REVOKE, then revokes all", async () => {
-    await handleUrl("anubisauto://grants");
-    expect(store.screen).toBe("grants");
-    expect($("page-grants").hidden).toBe(false);
-    expect($("page-request").hidden).toBe(true);
-    $<HTMLInputElement>("key-source-privateKey").click();
-    type("key-private", "0x" + "11".repeat(32));
+    // Disabled until the key is loaded.
+    expect($<HTMLButtonElement>("grants-load").disabled).toBe(true);
+    expect($("grants-needs-key").hidden).toBe(false);
+    await loadPrivateKey();
+    expect($<HTMLButtonElement>("grants-load").disabled).toBe(false);
+    expect($("grants-needs-key").hidden).toBe(true);
     await click("grants-load");
     expect(document.querySelectorAll('[data-testid="grant-row"]')).toHaveLength(3);
     expect($("status").textContent).toContain("3 grant(s) on");
@@ -239,9 +288,7 @@ describe("revoke-grants request (anubisauto://grants)", () => {
       { ...base, grantId: "0xd5", status: "frozen_by_dao", revocable: false, active: false },
     ];
     backend.answers.grants_load = () => ({ ...listing(), rows });
-    await handleUrl("anubisauto://grants");
-    $<HTMLInputElement>("key-source-privateKey").click();
-    type("key-private", "0x" + "11".repeat(32));
+    await loadPrivateKey();
     await click("grants-load");
     const statusOf = (id: string) => document.querySelector(`[data-grant="${id}"] .pill`)!.textContent;
     expect([statusOf("0xd1"), statusOf("0xd2"), statusOf("0xd3"), statusOf("0xd4")]).toEqual(["inactive", "inactive", "temporarily unreadable", "not installed"]);
@@ -271,6 +318,7 @@ describe("revoke-grants request (anubisauto://grants)", () => {
   });
 
   it("shows the website's cached list and reads it again while the website refreshes it", async () => {
+    await loadPrivateKey();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const flush = async () => {
@@ -282,9 +330,6 @@ describe("revoke-grants request (anubisauto://grants)", () => {
         reads += 1;
         return { ...listing(), refreshing: reads < fresh };
       };
-      await handleUrl("anubisauto://grants");
-      $<HTMLInputElement>("key-source-privateKey").click();
-      type("key-private", "0x" + "11".repeat(32));
       $("grants-load").click();
       await flush();
       expect(reads).toBe(1);
@@ -336,25 +381,38 @@ describe("revoke-grants request (anubisauto://grants)", () => {
   });
 
   it("switches language everywhere", async () => {
-    await handleUrl("anubisauto://grants");
     $<HTMLSelectElement>("language").value = "ja";
     $<HTMLSelectElement>("language").dispatchEvent(new Event("change"));
-    expect($("grants-heading").textContent).toBe("権限の取り消し");
-    expect($("grants-load").textContent).toBe("鍵を解錠して権限を読み込む");
+    expect($("grants-heading").textContent).toBe("権限の管理");
+    expect($("grants-load").textContent).toBe("権限を読み込む");
   });
 
-  it("is a request of its own: closing it goes back to the idle screen", async () => {
+  it("opens from the website's grant-management plan code, and loads once the key is loaded", async () => {
     await handleUrl("anubisauto://grants");
-    await click("grants-close");
-    expect(store.screen).toBe("request");
-    expect($("idle").hidden).toBe(false);
+    expect(store.focus?.area).toBe("grants");
+    expect($("status").textContent).toBe("Load your key in Key above to manage its grants.");
+    expect(backend.commands()).not.toContain("grants_load");
+    await loadPrivateKey();
+    expect(backend.commands()).toContain("grants_load");
+    expect(document.querySelectorAll('[data-testid="grant-row"]')).toHaveLength(3);
+    // With the key already loaded, the next one loads the list at once.
+    await handleUrl("anubisauto://grants");
+    expect(backend.commands().filter((command) => command === "grants_load")).toHaveLength(2);
+  });
+
+  it("keeps an open plan while grants are managed", async () => {
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadPrivateKey();
+    await handleUrl("anubisauto://grants");
+    expect(store.request.phase).toBe("verified");
+    expect($("request-heading").textContent).toBe("Authorize a hosted bot");
   });
 });
 
 describe("install check", () => {
   it("answers a ping link in an overlay", async () => {
     await handleUrl(`anubisauto://ping?token=${"P".repeat(32)}`);
-    expect($("ping-text").textContent).toContain("installed and linked");
+    expect($("ping-text").textContent).toContain("installed and connected");
     await click("ping-close");
     expect($("ping").hidden).toBe(true);
   });

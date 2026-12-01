@@ -131,21 +131,35 @@ p { margin: 4px 0; }
 .page { min-width: 0; }
 
 /* ---------------------------------------------------------------- idle */
-.idle { text-align: center; padding: 18px 4px 6px; }
-.idle-mark {
-  width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 1.5rem;
-}
-.idle-mark::before { content: "↗"; }
-.idle .lead { max-width: 30em; margin: 6px auto 12px; }
-.idle .message { margin: 10px auto; max-width: 32em; }
 .paste-box { margin: 16px auto 0; max-width: 30em; text-align: left; }
 .paste-box > summary { text-align: center; }
 .paste { margin-top: 10px; }
 .paste input { flex: 1; }
 
 /* ------------------------------------------------------------- request */
-.request-head { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; }
+.request { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.request-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.request-heading { font-size: 1.05rem; margin: 0 0 4px; }
+.code-row { gap: 8px; }
+.code-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
+.code-row button { flex: none; }
+.section.disabled .section-title, .section.disabled > .hint:not(.warning) { color: var(--muted); }
+.section.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: var(--shadow); } }
+.status-slot:empty { display: none; }
+.status-slot .status { margin: 10px 0 0; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--panel-soft); }
+.status-slot .status.error { background: var(--danger-soft); }
+.status-slot .status.ok { background: var(--accent-soft); }
+
+/* Phones: scanning a QR code. The page turns transparent over the camera
+   (the scanner draws behind the webview); only the frame and Cancel show. */
+.scan-overlay { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; }
+.scan-overlay[hidden] { display: none; }
+.scan-frame { width: min(70vw, 280px); aspect-ratio: 1; border: 3px solid #fff; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); }
+.scan-hint { color: #fff; text-align: center; max-width: 22em; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); z-index: 1; }
+.scan-overlay button { z-index: 1; }
+:root.scanning, :root.scanning body { background: transparent !important; }
+:root.scanning .shell > :not(.scan-overlay) { visibility: hidden; }
 .origin {
   display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
   font-size: 0.82rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-soft);
@@ -157,13 +171,17 @@ p { margin: 4px 0; }
 .origin.unofficial .dot { background: var(--danger); }
 .origin.unofficial .origin-label { color: var(--danger); font-weight: 600; }
 
-.step { border-top: 1px solid var(--line); padding: 16px 0 6px; margin-top: 14px; }
-.request > h1 + .step, .page > .lead + .step { margin-top: 10px; }
-.step-title { display: flex; align-items: center; gap: 8px; font-size: 0.95rem; }
-.request, .page[data-testid="page-grants"] { counter-reset: step; }
-.step-title::before {
-  counter-increment: step;
-  content: counter(step);
+.step { border-top: 1px solid var(--line); padding: 14px 0 4px; margin-top: 14px; }
+.step-title { font-size: 0.92rem; margin: 0 0 8px; }
+
+/* The three sections, always shown: 1 Key, 2 New grant, 3 Grant management. */
+.sections { display: flex; flex-direction: column; gap: 14px; counter-reset: section; }
+.section { scroll-margin-top: 12px; }
+.section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.section-title { margin: 0; font-size: 1.08rem; }
+.section-number::before {
+  counter-increment: section;
+  content: counter(section);
   display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
   background: var(--accent-soft); color: var(--accent); font-size: 0.78rem; font-weight: 700; flex: none;
 }
@@ -361,6 +379,9 @@ dialog.modal::backdrop { background: var(--overlay); }
   .editor-top .field { flex: 1 1 45%; }
   .editor-top > button { margin-top: 0; flex: 1; }
   .facts { grid-template-columns: 1fr; gap: 2px; }
+  .code-row { flex-wrap: wrap; }
+  .code-row input { flex: 1 1 100%; }
+  .code-row button { flex: 1 1 0; }
   .fact dd { margin-bottom: 6px; }
   .actions button { flex: 1; }
   .overlay { padding: 0; align-items: stretch; }

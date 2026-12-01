@@ -55,7 +55,7 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
     case "open":
       if (requestBusy(state)) return state;
       if (event.link.action === "sign" || event.link.action === "revoke") {
-        return { phase: "ready", link: event.link, message: { key: "request.chooseKey" } };
+        return { phase: "ready", link: event.link, message: { key: "request.checking" } };
       }
       return { phase: "empty" };
     case "refusedLink":
@@ -89,7 +89,7 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
       if (state.phase === "empty") return { phase: "empty", message: refusal(event.message, event.kind) };
       return { phase: "ready", link: state.link, message: refusal(event.message, event.kind) };
     case "keyForgotten":
-      if (state.phase === "verified") return { phase: "ready", link: state.link, message: { key: "request.chooseKey" } };
+      // A plan is verified without the key: it stays, and waits for a key to sign.
       return state;
   }
 }

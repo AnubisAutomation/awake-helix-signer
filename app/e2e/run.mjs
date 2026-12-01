@@ -4,14 +4,16 @@
 // and chain of the signer test fakes (tests/py, served by
 // e2e/fake_server.py).
 //
-//   1. The app starts with an anubisauto://sign link (as the OS would start
-//      it): load a private key and remember it with a new password, verify the
-//      summary, edit calls/caps/expiry, apply (the website re-plans, the app
-//      re-verifies), type AUTHORIZE, sign.
-//   2. A second instance is started with a legacy awakehelix://grants link (an
-//      old link clicked while the app runs): single-instance hands it to the
-//      running window, which opens the revoke-grants request; unlock the
-//      remembered key with its password, sign in, list, revoke one, revoke all.
+//   1. The app starts with an anubisauto://sign plan code (as the OS would
+//      start it): it fills New grant and the plan is verified before any key
+//      is loaded (Sign disabled); load a private key in Key and remember it
+//      with a new password, edit calls/caps/expiry, apply (the website
+//      re-plans, the app re-verifies), type AUTHORIZE, sign.
+//   2. A second instance is started with a legacy awakehelix://grants plan
+//      code (clicked while the app runs): single-instance hands it to the
+//      running window, which brings Grant management into view and asks for
+//      the key; unlock the remembered key with its password: the grants load,
+//      revoke one, revoke all.
 //   3. Settings, languages, theme, phone width.
 //   The fake server's state is checked after each part (transactions,
 //   reports, customize requests, revoke confirmations). Screenshots go to
@@ -139,9 +141,9 @@ const setLanguage = (language) =>
   script(`const select = document.querySelector('[data-testid=language]'); select.value = arguments[0]; select.dispatchEvent(new Event('change'));`, [language]);
 // What a few screens must say in the languages the screenshots are taken in.
 const LOCALIZED = {
-  "zh-Hant": { calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "撤銷授權", settings: "設定" },
-  ja: { calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "権限の取り消し", settings: "設定" },
-  es: { calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Revocar permisos", settings: "Ajustes" },
+  "zh-Hant": { calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "授權管理", settings: "設定" },
+  ja: { calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "権限の管理", settings: "設定" },
+  es: { calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Gestión de permisos", settings: "Ajustes" },
 };
 const SHOT_LANGUAGES = Object.keys(LOCALIZED);
 // The adjust and technical sections are folded: open them to read or type in them.
@@ -154,18 +156,23 @@ function assert(condition, message) {
 
 try {
   // ------------------------------------------------------------ 1. authorize
-  console.log("1. anubisauto://sign link -> key -> summary -> edit -> authorize");
-  await waitFor("the request page", async () => (await text("request-heading")) === "Authorize a hosted bot");
-  assert((await text("origin")).includes(new URL(fake.api).host), "the window names the link's website");
+  console.log("1. anubisauto://sign plan code -> verified without a key -> key -> edit -> authorize");
+  await waitFor("the plan in New grant", async () => (await text("request-heading")) === "Authorize a hosted bot");
+  assert((await script("return document.querySelector('[data-testid=plan-code]').value")).includes(fake.signToken), "the plan code fills the field");
+  assert((await text("origin")).includes(new URL(fake.api).host), "the window names the plan's website");
   assert((await text("origin")).includes("NOT the official site"), "and warns it is not the official one");
+  await waitFor("the plan verified before any key", async () => (await text("plain-summary")).includes(fake.owner));
+  assert((await script("return document.querySelector('[data-testid=key-loaded]').hidden")) === true, "no key is loaded yet");
+  assert(!(await wd("GET", s(`/element/${await find("sign")}/enabled`))), "Sign is disabled without a key");
+  await shot("0-plan-before-key");
   await click("key-source-privateKey");
   await type("key-private", fake.privateKey);
   // Remember this key with a new password (the real backend exports an encrypted keystore).
   await click("key-remember");
   await type("key-new-password", "e2e remembered password");
   await type("key-repeat-password", "e2e remembered password");
-  await click("request-load");
-  await waitFor("the verified plan", async () => (await text("plain-summary")).includes(fake.owner));
+  await click("key-load");
+  await waitFor("the loaded key", async () => (await text("key-address")).includes(fake.owner));
   await unfold();
   const summary = await waitFor("the verified summary", async () => {
     const value = await text("summary");
@@ -237,17 +244,18 @@ try {
   await click("done-close");
 
   // ------------------------------------------------------------ 2. my grants
-  console.log("2. second instance with a legacy awakehelix://grants link -> remembered key -> sign in -> revoke one -> revoke all");
+  console.log("2. second instance with a legacy awakehelix://grants plan code -> remembered key -> grants load -> revoke one -> revoke all");
   const second = spawn(app, [`awakehelix://grants?api=${encodeURIComponent(fake.api)}`], { env, stdio: "ignore" });
   const code = await new Promise((done) => second.on("exit", done));
   assert(code === 0, "the second instance handed the link over and exited");
-  await waitFor("the grants page", async () => (await script("return document.querySelector('[data-testid=page-grants]').hidden")) === false);
+  await waitFor("grant management asking for the key", async () => (await status()).includes("Load your key"));
+  assert((await script("return document.querySelector('[data-testid=page-grants]').contains(document.querySelector('[data-testid=status]'))")) === true, "said in Grant management");
   assert((await script("return document.querySelector('[data-testid=key-remembered]').hidden")) === false, "the remembered key is offered");
   await type("key-remembered-password", "wrong password");
-  await click("grants-load");
+  await click("key-load");
   await waitFor("the wrong password refused", async () => (await status()).includes("password"));
   await type("key-remembered-password", "e2e remembered password");
-  await click("grants-load");
+  await click("key-load");
   await waitFor("the grant list", async () => (await status()).includes("4 grant(s) on"));
   const rows = await script("return [...document.querySelectorAll('[data-testid=grant-row]')].map((row) => row.dataset.grant + ' ' + row.className)");
   assert(rows.length === 4, `four grants listed (${rows.map((row) => row.split(" ").pop()).join(", ")})`);
@@ -293,7 +301,7 @@ try {
   await setLanguage("en");
   await click("settings-close");
   await script("document.querySelector('[data-testid=language]').value = 'zh-Hant'; document.querySelector('[data-testid=language]').dispatchEvent(new Event('change'))");
-  assert((await text("grants-heading")) === "撤銷授權", "language switch (zh-Hant)");
+  assert((await text("grants-heading")) === "授權管理", "language switch (zh-Hant)");
   await script("document.querySelector('[data-testid=theme]').value = 'dark'; document.querySelector('[data-testid=theme]').dispatchEvent(new Event('change'))");
   assert((await script("return document.documentElement.getAttribute('data-theme')")) === "dark", "theme switch (dark)");
   await shot("6-zh-Hant-dark");
@@ -302,8 +310,8 @@ try {
   await sleep(500);
   assert((await script("return document.documentElement.scrollWidth <= window.innerWidth + 1")) === true, "no horizontal scrolling at 390 px");
   await shot("7-phone-width-grants");
-  await click("grants-close");
-  await shot("8-phone-width-idle");
+  await script("window.scrollTo(0, 0)");
+  await shot("8-phone-width-top");
   console.log("e2e ok");
 } finally {
   await wd("DELETE", s("")).catch(() => undefined);

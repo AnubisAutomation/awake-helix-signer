@@ -1,16 +1,24 @@
-// The key, inline in a request: the remembered key (its password on desktop,
-// fingerprint / Face ID on phones), or a keystore file / private key /
-// mnemonic with an optional "remember this key". Secret fields are password
-// inputs read once at use and cleared at once; nothing secret enters `store`.
-import { changed, chooseRemembered, confirmForgetKey, rememberNeedsPassword, store, useSecrets, usingRemembered, type KeyKind } from "../app";
+// The Key section (always shown, first): the remembered key (its password on
+// desktop, fingerprint / Face ID on phones), or a keystore file / private key
+// / mnemonic with an optional "remember this key", and Load. Once loaded: the
+// address and Forget. Secret fields are password inputs read once at use and
+// cleared at once; nothing secret enters `store`.
+import { changed, chooseRemembered, confirmForgetKey, loadKey, rememberNeedsPassword, store, useSecrets, usingRemembered, type KeyKind } from "../app";
 import { field, h } from "../dom";
 import { pickKeystore } from "../files";
 import { t } from "../i18n";
 import { plainMsg } from "../api";
-import { show } from "./common";
+import { isComposingEnter } from "../machines";
+import { noteParts, partsNodes, show } from "./common";
 
 export class KeyPanel {
-  readonly root = h("div", { class: "key-panel", "data-testid": "key-panel" });
+  readonly root = h("section", { class: "card section", id: "section-key", "data-testid": "section-key" });
+  private title = h("h2", { class: "section-title" });
+  private panel = h("div", { class: "key-panel", "data-testid": "key-panel" });
+  private loadButton = h("button", { type: "button", class: "primary wide", onclick: () => void loadKey(), "data-testid": "key-load" });
+  private notice = h("p", { class: "notice", "data-testid": "notice" });
+  /** Where the shell puts the status line when it is about the key. */
+  readonly statusSlot = h("div", { class: "status-slot" });
 
   // The remembered key.
   private remembered = h("div", { class: "remembered", "data-testid": "key-remembered" });
@@ -74,6 +82,12 @@ export class KeyPanel {
         for (const input of [this.password, this.privateKey, this.mnemonic, this.newPassword, this.repeatPassword, this.rememberedPassword]) input.value = "";
       },
     });
+    // Enter in a secret field loads the key.
+    for (const input of [this.password, this.privateKey, this.rememberedPassword, this.repeatPassword]) {
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !isComposingEnter(event)) void loadKey();
+      });
+    }
     const radios = h("div", { class: "segmented", role: "radiogroup" });
     for (const kind of ["keystore", "privateKey", "mnemonic"] as const) {
       const input = h("input", {
@@ -127,7 +141,8 @@ export class KeyPanel {
     this.rememberedText.append(this.rememberedAddress);
     this.remembered.append(this.rememberedText, this.rememberedPasswordField, this.biometricHint, this.useAnother);
     this.loaded.append(h("span", { class: "check-mark", "aria-hidden": "true" }), this.loadedText, h("span", { class: "spacer" }), this.forgetButton);
-    this.root.append(this.remembered, this.form, this.loaded);
+    this.panel.append(this.remembered, this.form, this.loaded);
+    this.root.append(h("div", { class: "section-head" }, h("span", { class: "section-number", "aria-hidden": "true" }), this.title), this.panel, this.loadButton, this.notice, this.statusSlot);
     this.update();
   }
 
@@ -147,6 +162,14 @@ export class KeyPanel {
   }
 
   update(): void {
+    this.title.textContent = t("section.key");
+    show(this.loadButton, !store.key);
+    this.loadButton.disabled = store.keyBusy;
+    this.loadButton.textContent = store.keyBusy ? t("status.working") : t("key.load");
+    this.loadButton.setAttribute("aria-busy", String(store.keyBusy));
+    show(this.notice, !!store.notice);
+    this.notice.className = `notice ${store.notice?.tone ?? "info"}`;
+    this.notice.replaceChildren(...partsNodes(noteParts(store.notice)));
     const form = store.keyForm;
     const vault = store.vault;
     const key = store.key;

@@ -1,10 +1,11 @@
 // Packaging self-test (`anubisauto-signer-app --selftest`): the built app
-// loads its page in the real webview, renders every screen (idle, a request,
-// the revoke-grants request, settings) in every language and opens sample
-// links through the real backend and core link parser.
+// loads its page in the real webview, renders every state (empty, a plan code
+// opened, grant management asked for, settings) in every language and opens
+// sample plan codes through the real backend and core parser (without
+// fetching them).
 // Nothing is signed and nothing is sent anywhere.
 import { api } from "./api";
-import { closeGrants, closeRequest, handleUrl, openSettings, store } from "./app";
+import { closeRequest, handleUrl, openSettings, store } from "./app";
 import { en } from "./i18n/en";
 import { DICTIONARIES, LANGUAGES, getLanguage, placeholders, setLanguage } from "./i18n";
 import { audit } from "./i18n/audit";
@@ -26,8 +27,8 @@ export async function selftest(shell: Shell): Promise<{ ok: boolean; detail: str
   const original = getLanguage();
   // Each screen, in every language: nothing on it may come from another language.
   const screens: [string, () => Promise<void>, string][] = [
-    ["idle", async () => undefined, "idle"],
-    ["request", () => handleUrl(`anubisauto://sign?plan=${"I".repeat(32)}`), "request"],
+    ["empty", async () => undefined, "section-key"],
+    ["plan", () => handleUrl(`anubisauto://sign?plan=${"I".repeat(32)}`, { verify: false }), "request"],
     ["grants", () => handleUrl("anubisauto://grants"), "page-grants"],
     ["settings", async () => openSettings(true), "settings"],
   ];
@@ -39,23 +40,21 @@ export async function selftest(shell: Shell): Promise<{ ok: boolean; detail: str
       for (const leak of audit(document.body, language).slice(0, 3)) problems.push(`${language}: ${name}: ${leak.reason}: ${leak.text.slice(0, 80)}`);
     }
     if (name === "settings") openSettings(false);
-    if (name === "grants") await closeGrants();
-    if (name === "request") await closeRequest();
+    if (name === "plan") await closeRequest();
   }
   setLanguage(original);
   const token = "S".repeat(32);
-  await handleUrl(`anubisauto://sign?plan=${token}`);
+  await handleUrl(`anubisauto://sign?plan=${token}`, { verify: false });
   check(store.request.phase === "ready", `sign link: ${store.request.phase}`);
   check(store.link?.official === true, "sign link: official website");
-  await handleUrl(`anubisauto://revoke?plan=${"R".repeat(32)}`);
+  await handleUrl(`anubisauto://revoke?plan=${"R".repeat(32)}`, { verify: false });
   check(store.request.phase === "ready" && store.link?.action === "revoke", "revoke link");
   await handleUrl("anubisauto://grants");
-  check(store.screen === "grants" && store.link?.action === "grants", "grants link");
-  await closeGrants();
+  check(store.focus?.area === "grants" && store.link?.action === "grants", "grants link");
   // Links of the signers before 0.7.0 still open the app.
-  await handleUrl(`awakehelix://revoke?plan=${"L".repeat(32)}`);
+  await handleUrl(`awakehelix://revoke?plan=${"L".repeat(32)}`, { verify: false });
   check(store.request.phase === "ready" && store.link?.action === "revoke", "legacy revoke link");
-  await handleUrl("anubisauto://sign?plan=x&api=https://evil.example");
+  await handleUrl("anubisauto://sign?plan=x&api=https://evil.example", { verify: false });
   check(store.request.phase === "empty" && store.status?.key === "link.refused", "foreign website refused");
   await closeRequest();
   const setup = await api.setupStatus();

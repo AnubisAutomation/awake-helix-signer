@@ -2,32 +2,47 @@
 
 ## Unreleased
 
-The app becomes a single "confirm and sign" window; every request starts on
-the website. What it verifies and signs does not change.
+The app is three sections, always shown top to bottom; everything a request
+needs starts on the website. What it verifies and signs does not change.
 
-- **One card, no tabs.** Without a request the window says where to start
-  (the website's *Authorize with the signer*); a pasted link or plan token is
-  still accepted, folded away. A request shows the website (and whether it is
-  the official one), then 1. your key, 2. what you allow in plain words (bot,
-  account, expiry, operations, each call and its limits), with *Adjust this
-  grant* (expiry, calls, caps: unchanged) and *Technical details* (the full
-  summary decoded from the calldata, and the progress log) folded below,
-  3. type `AUTHORIZE` and sign, then a done screen.
-- **My grants is no longer a page of its own.** The website's *Revoke all*
-  link (`anubisauto://grants`) opens a revoke-grants request: unlock, see the
-  account's grants, tick one or several (new) or all active ones, type
-  `REVOKE`. Single revocations come from the website as before.
+- **1. Key.** The key source (keystore file, private key or mnemonic, or the
+  remembered key: its password on desktop, fingerprint / Face ID on phones)
+  and **Load**. Once loaded: the address and Forget. The key is loaded on its
+  own now; a refused plan code no longer wipes it (it was not used), while
+  signing still wipes it, signed or refused, and after 10 idle minutes.
+- **2. New grant.** A **plan code** field: a plan code opened from the website
+  fills it (deep link, second instance), or paste it, or on Android / iOS scan
+  its QR code with the camera (official `tauri-plugin-barcode-scanner`; iOS
+  declares `NSCameraUsageDescription`, Android gets the `CAMERA` permission from
+  the plugin; the button is hidden on desktop). The plan is fetched and verified
+  at once, **before** a key is loaded (the core checks the key against the
+  plan's account again when it signs); Sign stays disabled until the key is
+  loaded, and says so when the key belongs to another account. The plain
+  summary, *Adjust this grant*, *Technical details*, the typed `AUTHORIZE` /
+  `REVOKE` and the done screen are in this section. Revoke plan codes work the
+  same way.
+- **3. Grant management.** Enabled once the key is loaded: load the account's
+  grants, tick one or several (or all active ones), type `REVOKE`. The
+  website's grant-management plan code (`anubisauto://grants`) brings this
+  section into view and loads the grants as soon as the key is loaded; an open
+  plan in New grant stays.
+- **One name: plan code** (計畫代碼, 计划代码, プランコード, 플랜 코드, código del plan).
+  The app never says link, URL, token or `anubisauto://` to the user (texts,
+  errors, settings: "Open plan codes from the website in this app"); a test
+  keeps it that way. The field accepts the full code or the bare one, as before.
 - **Settings** (the gear) holds language, theme, the remembered key, the key
-  in memory, link registration, the terminal command, the install check and
-  the website / chain / RPC in use (formerly the *This computer* tab).
+  in memory, opening plan codes from the website, the terminal command, the
+  install check and the website / chain / RPC in use (formerly the *This
+  computer* tab).
 - **Remember this key (new, optional).** See the security model in the
   README: desktop asks only the password next time; Android and iOS unlock it
   with fingerprint or Face ID (biometrics only, invalidated by a new
   enrolment). New `tauri-plugin-keyvault` (Kotlin + Swift) in
   `app/src-tauri/plugins/keyvault`; iOS declares `NSFaceIDUsageDescription`.
-- **Removed:** *Save as encrypted keystore…* in the app (the command line
-  keeps its export), and with it the app's file-save and file-write
-  permissions; the window now reads only the keystore file you pick.
+- **Removed:** the idle screen and the separate revoke-grants screen; *Save as
+  encrypted keystore…* in the app (the command line keeps its export), and with
+  it the app's file-save and file-write permissions; the window reads only the
+  keystore file you pick.
 
 ## 0.7.0
 

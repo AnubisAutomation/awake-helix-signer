@@ -94,7 +94,7 @@ describe("request machine", () => {
 
   it("forgetting the key drops a verified plan", () => {
     const verified = run([{ type: "open", link }, { type: "verify" }, { type: "verified", session }]);
-    expect(requestReducer(verified, { type: "keyForgotten" }).phase).toBe("ready");
+    expect(requestReducer(verified, { type: "keyForgotten" }).phase).toBe("verified"); // verified without the key: it stays
   });
 
   it("matches the typed word whatever the input method", () => {

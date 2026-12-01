@@ -33,6 +33,24 @@ describe("dictionaries", () => {
     }
   });
 
+  it("calls it a plan code: never a link, URL, token or anubisauto:// to the user", () => {
+    const forbidden: Record<string, RegExp> = {
+      en: /\b(links?|linked|urls?|uris?|tokens?)\b|anubisauto:\/\//i,
+      "zh-Hant": /連結|網址|url|token|anubisauto:\/\//i,
+      "zh-Hans": /链接|网址|url|token|anubisauto:\/\//i,
+      ja: /リンク|トークン|url|token|anubisauto:\/\//i,
+      ko: /링크|토큰|url|token|anubisauto:\/\//i,
+      es: /\benlaces?\b|\burls?\b|\btokens?\b|anubisauto:\/\//i,
+    };
+    for (const language of LANGUAGES) {
+      const table = DICTIONARIES[language] as Record<string, string>;
+      const found = keys.filter((key) => forbidden[language].test(table[key]));
+      expect(found, `${language}: ${found.map((key) => `${key}: ${table[key]}`).join("\n")}`).toEqual([]);
+    }
+    const name: Record<string, string> = { en: "plan code", "zh-Hant": "計畫代碼", "zh-Hans": "计划代码", ja: "プランコード", ko: "플랜 코드", es: "código del plan" };
+    for (const language of LANGUAGES) expect(DICTIONARIES[language]["plan.label"].toLowerCase()).toBe(name[language]);
+  });
+
   it("names the website's own button in each language", () => {
     expect(DICTIONARIES["zh-Hant"]["grants.help"]).toContain("用簽署工具授權");
     expect(DICTIONARIES["zh-Hans"]["grants.help"]).toContain("用签名工具授权");

@@ -1,15 +1,13 @@
-// The revoke-grants request (anubisauto://grants from the website's "Revoke
-// all"): sign in by signing the login challenge locally, list the account's
-// grants, tick the ones to revoke (or all active ones), type REVOKE. Only
-// reachable from that link; new grants are always started on the website.
+// The Grant management section (always shown, third; enabled once the key is
+// loaded): sign in by signing the login challenge locally, list the account's
+// grants, tick the ones to revoke (or all active ones), type REVOKE. The
+// website's grant-management plan code brings it into view.
 import type { GrantRow } from "../api";
-import { cancelRevoke, closeGrants, confirmRevoke, loadGrants, prepareRevoke, store, toggleGrant } from "../app";
+import { cancelRevoke, confirmRevoke, loadGrants, prepareRevoke, store, toggleGrant } from "../app";
 import { h } from "../dom";
 import { formatDate, formatNumber, getLanguage, t } from "../i18n";
 import { short } from "../links";
-import { grantsBusy, grantsButtons, isComposingEnter, wordMatches } from "../machines";
-import type { KeyPanel } from "./key";
-import { originChip } from "./request";
+import { grantsButtons, isComposingEnter, wordMatches } from "../machines";
 import { show, syncLog } from "./common";
 
 // Statuses the website sends; a newer one renders with a neutral label.
@@ -57,17 +55,15 @@ export function statusNotes(rows: readonly GrantRow[]): string[] {
 }
 
 export class GrantsView {
-  readonly root = h("section", { class: "page", "data-testid": "page-grants" });
-  private origin = h("div", { class: "origin-row" });
-  private closeButton = h("button", { type: "button", class: "icon-button", onclick: () => void closeGrants(), "data-testid": "grants-close" }, "×");
-  private heading = h("h1", { "data-testid": "grants-heading" });
-  private help = h("p", { class: "lead" });
-  private keyStep = h("div", { class: "step" });
-  private keyTitle = h("h2", { class: "step-title" });
-  private keySlot = h("div", {});
+  readonly root = h("section", { class: "card section", id: "section-grants", "data-testid": "page-grants" });
+  /** Where the shell puts the status line when it is about the grants. */
+  readonly statusSlot = h("div", { class: "status-slot" });
+  private heading = h("h2", { class: "section-title", "data-testid": "grants-heading" });
+  private help = h("p", { class: "hint" });
+  private needKey = h("p", { class: "hint warning", "data-testid": "grants-needs-key" });
   private loadButton = h("button", { type: "button", class: "primary wide", onclick: () => void loadGrants(), "data-testid": "grants-load" });
   private listStep = h("div", { class: "step" });
-  private listTitle = h("h2", { class: "step-title" });
+  private listTitle = h("h4", { class: "step-title" });
   private refreshButton = h("button", { type: "button", class: "link-button", onclick: () => void loadGrants(), "data-testid": "grants-refresh" });
   private scan = h("p", { class: "hint", "data-testid": "grants-scan" });
   private table = h("div", { class: "grant-list", role: "list", "data-testid": "grants-table" });
@@ -78,7 +74,7 @@ export class GrantsView {
   private revokeButton = h("button", { type: "button", class: "secondary", onclick: () => void prepareRevoke(false), "data-testid": "grants-revoke-selected" });
   private revokeAllButton = h("button", { type: "button", class: "secondary", onclick: () => void prepareRevoke(true), "data-testid": "grants-revoke-all" });
   private confirmStep = h("div", { class: "step", "data-testid": "grants-confirm-step" });
-  private confirmTitle = h("h2", { class: "step-title" });
+  private confirmTitle = h("h4", { class: "step-title" });
   private confirmText = h("p", { class: "lead" });
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "grants-word" });
@@ -89,13 +85,12 @@ export class GrantsView {
   private technicalSummary = h("summary", {});
   private logBox = h("div", { class: "log", "data-testid": "grants-log" });
 
-  constructor(private keys: KeyPanel) {
+  constructor() {
     this.confirmButton.addEventListener("click", () => void this.confirm());
     this.word.addEventListener("input", () => this.update());
     this.word.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !isComposingEnter(event)) void this.confirm();
     });
-    this.keyStep.append(this.keyTitle, this.keySlot, this.loadButton);
     this.listStep.append(
       h("div", { class: "row" }, this.listTitle, h("span", { class: "spacer" }), this.refreshButton),
       this.scan,
@@ -114,10 +109,11 @@ export class GrantsView {
     );
     this.technical.append(this.technicalSummary, this.logBox);
     this.root.append(
-      h("div", { class: "request-head" }, this.origin, h("span", { class: "spacer" }), this.closeButton),
-      this.heading,
+      h("div", { class: "section-head" }, h("span", { class: "section-number", "aria-hidden": "true" }), this.heading),
       this.help,
-      this.keyStep,
+      this.needKey,
+      this.loadButton,
+      this.statusSlot,
       this.listStep,
       this.confirmStep,
       this.technical,
@@ -167,21 +163,17 @@ export class GrantsView {
   update(): void {
     const state = store.grants;
     const buttons = grantsButtons(state);
-    const active = store.screen === "grants";
     const listing = state.listing;
-    this.origin.replaceChildren(store.link ? originChip(store.link.api, store.link.official) : "");
-    this.closeButton.setAttribute("aria-label", t("common.close"));
-    this.closeButton.title = t("common.close");
-    show(this.closeButton, !grantsBusy(state));
-    this.heading.textContent = t("grants.title");
+    this.root.classList.toggle("disabled", !store.key);
+    this.heading.textContent = t("section.grants");
     this.help.textContent = t("grants.help");
+    this.needKey.textContent = t("grants.needKey");
+    show(this.needKey, !store.key);
 
-    // 1. The key (until the list is read).
-    this.keyTitle.textContent = t("step.key");
-    show(this.keyStep, !listing);
-    if (active && !listing && this.keys.root.parentElement !== this.keySlot) this.keySlot.appendChild(this.keys.root);
-    this.loadButton.textContent = state.phase === "loading" || store.keyBusy ? t("status.working") : t("grants.load");
-    this.loadButton.disabled = !buttons.load || store.keyBusy;
+    // Enabled once the key is loaded; the list is read once, then refreshed.
+    show(this.loadButton, !listing);
+    this.loadButton.textContent = state.phase === "loading" ? t("status.working") : t("grants.load");
+    this.loadButton.disabled = !store.key || !buttons.load || store.keyBusy;
 
     // 2. The list.
     show(this.listStep, !!listing);

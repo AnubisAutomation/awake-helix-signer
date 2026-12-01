@@ -5,7 +5,7 @@
 // summary, the editor, the logs, errors from the core and the website, the
 // grants list, dialogs and the window title).
 import { setTransport, type Msg } from "../src/api";
-import { handleUrl, start, store } from "../src/app";
+import { changed, closeRequest, handleUrl, start, store } from "../src/app";
 import { en } from "../src/i18n/en";
 import { audit, deniedWords, type Leak } from "../src/i18n/audit";
 import { DICTIONARIES, LANGUAGES, msgText, placeholders, setLanguage, type Language } from "../src/i18n";
@@ -44,15 +44,19 @@ function expectEveryLanguage(what: string): void {
   expect(leaks, `${what}:\n${leaks.map((leak) => `${leak.language} ${leak.reason}${leak.word ? ` (${leak.word})` : ""}: ${leak.text}`).join("\n")}`).toEqual([]);
 }
 
-async function unlockPrivateKey(): Promise<void> {
+function typePrivateKey(): void {
   $<HTMLInputElement>("key-source-privateKey").click();
   type("key-private", "0x" + "11".repeat(32));
+}
+
+async function unlockPrivateKey(): Promise<void> {
+  typePrivateKey();
+  await click("key-load");
 }
 
 async function verifiedRequest(): Promise<void> {
   await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
   await unlockPrivateKey();
-  await click("request-load");
 }
 
 describe("every screen follows the selected language", () => {
@@ -85,32 +89,34 @@ describe("every screen follows the selected language", () => {
   });
 
   it("request: refusals of the core and the backend, then the signed result", async () => {
-    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     $<HTMLInputElement>("key-source-privateKey").click();
     type("key-private", "0x1234");
-    await click("request-load");
+    await click("key-load");
     expect($("status").textContent).toContain("A private key is 64 hexadecimal characters");
     expectEveryLanguage("refused key");
 
-    backend.answers.prepare_request = () => {
-      throw { kind: "refused", message: "x", msg: m("flow.wrongKey", "Wrong key", { key: OWNER, owner: "0x0000000000000000000000000000000000000001" }) };
-    };
-    await unlockPrivateKey();
-    await click("request-load");
+    // The plan of another account: said in New grant, Sign stays disabled.
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    store.key = { address: "0x0000000000000000000000000000000000000001", source: "privateKey", derivationPath: null };
+    changed();
+    expect($("sign-wrong-key").hidden).toBe(false);
     expectEveryLanguage("wrong key");
+    store.key = null;
+    changed();
+    await closeRequest();
 
     backend.answers.prepare_request = () => {
       // A plain plan error: a translated headline, the English detail shown apart.
       throw { kind: "refused", message: "Grant has no bot ID.", msg: m("flow.grantFailed", "Grant 0x1: Grant has no bot ID.", { grant: "0x1", cause: m("plan", "Grant has no bot ID.") }) };
     };
-    await unlockPrivateKey();
-    await click("request-load");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     expect($("status").querySelector("[data-raw]")?.textContent).toBe("Grant has no bot ID.");
     expectEveryLanguage("generic plan error with English detail");
 
     backend.answers.prepare_request = new FakeBackend().answers.prepare_request;
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    expectEveryLanguage("verified without a key");
     await unlockPrivateKey();
-    await click("request-load");
     type("confirm-word", "AUTHORIZE");
     await click("sign");
     expect(store.request.phase).toBe("done");
@@ -145,7 +151,6 @@ describe("every screen follows the selected language", () => {
       grantRow("0xaa", "frozen_by_dao", { revocable: false }),
     ];
     backend.answers.grants_load = () => ({ ...listing(), rows, scanComplete: false, scanPercent: 40, truncated: true, refreshing: true });
-    await handleUrl("anubisauto://grants");
     await unlockPrivateKey();
     await click("grants-load");
     expect(document.querySelectorAll('[data-testid="grant-row"]')).toHaveLength(rows.length);
@@ -169,7 +174,6 @@ describe("every screen follows the selected language", () => {
     backend.answers.grants_load = () => {
       throw { kind: "refused", message: "x", msg: site("grants.unreadable", "無法讀取鏈上 Grant，請稍後再試。", "Cannot read the grants on chain; try again later.", {}, 503) };
     };
-    await handleUrl("anubisauto://grants");
     await unlockPrivateKey();
     await click("grants-load");
     for (const language of LANGUAGES) {
@@ -191,7 +195,6 @@ describe("every screen follows the selected language", () => {
       [m("login.failed", `Signing in to the website failed. ${unreachable.text}`, { cause: unreachable }), "core.login.failed", "core.website.unreachable"],
       [busy, "core.website.busy", "core.website.busy"],
     ];
-    await handleUrl("anubisauto://grants");
     await unlockPrivateKey();
     for (const [msg, outer, inner] of cases) {
       backend.answers.grants_load = () => {
@@ -216,7 +219,6 @@ describe("every screen follows the selected language", () => {
   });
 
   it("settings with a key, the remembered key and the forget dialogs", async () => {
-    await handleUrl("anubisauto://grants");
     await unlockPrivateKey();
     await click("grants-load");
     await click("settings-open");
@@ -245,23 +247,28 @@ describe("every screen follows the selected language", () => {
     expectEveryLanguage("remembered key deleted");
   });
 
-  it("idle, remember this key (desktop and phone) and the done screen", async () => {
-    expectEveryLanguage("idle");
+  it("empty start, remember this key (desktop and phone), scanning and the done screen", async () => {
+    expectEveryLanguage("empty start");
+    // Phones: the camera overlay while a QR code is scanned.
+    store.scanning = true;
+    changed();
+    expectEveryLanguage("scanning");
+    store.scanning = false;
+    changed();
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
-    await unlockPrivateKey();
+    typePrivateKey();
     const box = $<HTMLInputElement>("key-remember");
     box.checked = true;
     box.dispatchEvent(new Event("change"));
     expectEveryLanguage("remember with a new password");
     type("key-new-password", "correct horse");
     type("key-repeat-password", "correct horse");
-    await click("request-load");
+    await click("key-load");
     expectEveryLanguage("verified, key remembered");
     type("confirm-word", "AUTHORIZE");
     await click("sign");
     expectEveryLanguage("done");
     await click("done-close");
-    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     expectEveryLanguage("the remembered key (password)");
     backend.vault = { method: "biometric", biometry: "face", remembered: { address: OWNER, method: "biometric" } };
     await click("settings-open");

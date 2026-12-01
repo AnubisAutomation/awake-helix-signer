@@ -1,8 +1,8 @@
-// "Remember this key" against the scripted backend: off by default; on
-// desktop a new password (or the keystore's own) unlocks it next time; on a
-// phone the biometric prompt does, and no password field is shown; a phone
-// without biometrics never offers it; Settings forgets it. Plus the idle
-// screen and settings sheet that replace the former tabs.
+// The three sections and "remember this key" against the scripted backend:
+// Key, New grant and Grant management are always shown; remembering is off by
+// default; on desktop a new password (or the keystore's own) unlocks it next
+// time; on a phone the biometric prompt does, and no password field is shown;
+// a phone without biometrics never offers it; Settings forgets it.
 import { setTransport } from "../src/api";
 import { handleUrl, start, store } from "../src/app";
 import { setLanguage } from "../src/i18n";
@@ -20,7 +20,10 @@ async function boot(vault?: Partial<FakeBackend["vault"]>, mobile = false): Prom
     this.removeAttribute("open");
   };
   setLanguage("en");
-  Object.assign(store, { screen: "request", settingsOpen: false, vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
+  Object.assign(store, {
+    settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null,
+    link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null,
+  });
   store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
   backend = new FakeBackend();
   Object.assign(backend.vault, vault ?? {});
@@ -46,38 +49,43 @@ const tick = (id: string) => {
 };
 const callsOf = (command: string) => backend.calls.filter(([name]) => name === command).map(([, args]) => args);
 
-describe("idle screen and settings", () => {
+describe("the three sections and settings", () => {
   beforeEach(() => boot());
 
-  it("starts on the idle screen, with no tabs", async () => {
-    expect($("idle").hidden).toBe(false);
-    expect($("request").hidden).toBe(true);
+  it("always shows Key, New grant and Grant management, in that order, with no tabs", async () => {
+    const sections = [...document.querySelectorAll("main.sections > section")].map((section) => section.getAttribute("data-testid"));
+    expect(sections).toEqual(["section-key", "page-request", "page-grants"]);
+    for (const id of sections) expect($(id!).hidden, id!).toBe(false);
     expect(document.querySelector('[role="tablist"]')).toBeNull();
-    expect($("idle").textContent).toContain("Waiting for a request");
-    expect($("site-line").textContent).toContain("https://anubis.sivilization.com");
-    // The paste box is a fallback, folded away.
-    expect($("paste-input").closest("details")!.open).toBe(false);
-    type("paste-input", `anubisauto://sign?plan=${"A".repeat(32)}`);
-    await click("paste-open");
-    expect(store.request.phase).toBe("ready");
-    expect($("idle").hidden).toBe(true);
-    expect($("origin").textContent).toContain("anubis.sivilization.com");
-    expect($("origin").textContent).toContain("official website");
+    expect($("section-key").textContent).toContain("Key");
+    expect($("page-request").textContent).toContain("New grant");
+    expect($("page-grants").textContent).toContain("Grant management");
+    // Empty start: a plan code field, nothing to sign, grant management waits for the key.
+    expect($<HTMLInputElement>("plan-code").value).toBe("");
+    expect($("plan-empty").hidden).toBe(false);
+    expect($("request").hidden).toBe(true);
+    expect($<HTMLButtonElement>("grants-load").disabled).toBe(true);
+    expect($("key-load").hidden).toBe(false);
   });
 
-  it("shows a refused link on the idle screen", async () => {
+  it("never calls the plan code a link, a URL or a token", () => {
+    const text = document.body.textContent!.toLowerCase() + [...document.querySelectorAll("[placeholder]")].map((input) => input.getAttribute("placeholder")).join(" ").toLowerCase();
+    for (const word of ["link", "url", "token", "anubisauto://"]) expect(text, word).not.toContain(word);
+    expect($<HTMLInputElement>("plan-code").placeholder).toBe("Paste the plan code");
+  });
+
+  it("shows a refused plan code in New grant", async () => {
     await handleUrl("anubisauto://sign?plan=x&api=https://evil.example");
-    expect($("idle").hidden).toBe(false);
-    expect($("idle-message").textContent).toContain("Refused link");
-    expect($("status").hidden).toBe(true); // said once, not twice
+    expect($("page-request").contains($("status"))).toBe(true);
+    expect($("status").textContent).toContain("Plan code refused");
   });
 
   it("keeps language, theme, this computer and the key in Settings", async () => {
     expect($("settings-overlay").hidden).toBe(true);
     await click("settings-open");
     expect($("settings-overlay").hidden).toBe(false);
-    expect($("setup-links").textContent).toContain("anubisauto-signer-app-handler.desktop");
-    expect($("setup-register").hidden).toBe(false);
+    expect($("setup-links").textContent).toBe("Plan codes from the website open in this app (anubisauto-signer-app-handler.desktop).");
+    expect($("setup-register").textContent).toBe("Open plan codes from the website in this app");
     expect($("settings-remembered").textContent).toBe("No key is remembered on this device.");
     expect($("settings-key").textContent).toBe("No key is loaded.");
     expect($("setup-forget").hidden).toBe(true);
@@ -90,10 +98,11 @@ describe("idle screen and settings", () => {
     expect($("settings-overlay").hidden).toBe(true);
   });
 
-  it("closing a request goes back to the idle screen", async () => {
+  it("closing a plan empties the plan code field", async () => {
     await signLink();
     await click("request-close");
-    expect($("idle").hidden).toBe(false);
+    expect($("request").hidden).toBe(true);
+    expect($<HTMLInputElement>("plan-code").value).toBe("");
   });
 });
 
@@ -101,17 +110,15 @@ describe("remember this key: desktop", () => {
   beforeEach(() => boot());
 
   it("is off by default and saves nothing", async () => {
-    await signLink();
     privateKey();
     expect($<HTMLInputElement>("key-remember").checked).toBe(false);
     expect($("key-new-password").closest("[hidden]")).not.toBeNull();
-    await click("request-load");
-    expect(store.request.phase).toBe("verified");
+    await click("key-load");
+    expect(store.key?.address).toBe(OWNER);
     expect(callsOf("remember_key")).toEqual([]);
   });
 
   it("asks a new password for a private key, then unlocks with it", async () => {
-    await signLink();
     privateKey();
     tick("key-remember");
     expect($("key-new-password").closest("[hidden]")).toBeNull();
@@ -119,52 +126,50 @@ describe("remember this key: desktop", () => {
     // Too short, then different: refused before anything is loaded; the fields are cleared.
     type("key-new-password", "short");
     type("key-repeat-password", "short");
-    await click("request-load");
+    await click("key-load");
     expect($("status").textContent).toBe("Refused: Use a password of at least 8 characters.");
     expect(callsOf("load_key")).toEqual([]);
     expect($<HTMLInputElement>("key-private").value).toBe("");
     privateKey();
     type("key-new-password", "correct horse");
     type("key-repeat-password", "correct horsE");
-    await click("request-load");
+    await click("key-load");
     expect($("status").textContent).toBe("Refused: The two passwords differ.");
     privateKey();
     type("key-new-password", "correct horse");
     type("key-repeat-password", "correct horse");
-    await click("request-load");
-    expect(store.request.phase).toBe("verified");
+    await click("key-load");
+    expect(store.key?.address).toBe(OWNER);
     expect(callsOf("remember_key")).toEqual([{ password: "correct horse", prompt: { title: "Remember this key on this device", subtitle: "Anubis Automation Script Signer", cancel: "Cancel" } }]);
     expect($("notice").textContent).toBe(`This key is now remembered on this device (${OWNER}).`);
     for (const id of ["key-new-password", "key-repeat-password", "key-private"]) expect($<HTMLInputElement>(id).value, id).toBe("");
 
-    // Sign: the key is wiped as before; the next request offers the remembered key.
+    // Sign a plan: the key is wiped as before; the Key section offers the remembered key.
+    await signLink();
     type("confirm-word", "AUTHORIZE");
     await click("sign");
     expect(store.key).toBeNull();
-    await click("done-close");
-    await signLink();
     expect($("key-remembered").hidden).toBe(false);
     expect($("key-form").hidden).toBe(true);
     expect($("key-remembered-address").textContent).toBe(OWNER);
     type("key-remembered-password", "wrong password");
-    await click("request-load");
-    expect(store.request.phase).toBe("ready");
+    await click("key-load");
+    expect(store.key).toBeNull();
     expect($("status").textContent).toContain("Wrong keystore password");
     type("key-remembered-password", "correct horse");
-    await click("request-load");
-    expect(store.request.phase).toBe("verified");
+    await click("key-load");
+    expect(store.key?.address).toBe(OWNER);
     expect(callsOf("unlock_remembered").at(-1)).toMatchObject({ password: "correct horse" });
     expect($<HTMLInputElement>("key-remembered-password").value).toBe("");
   });
 
   it("saves a keystore as it is: no new password, its own password unlocks it", async () => {
     store.keyForm = { ...store.keyForm, path: "/home/u/UTC--key.json", fileName: "UTC--key.json" };
-    await signLink();
     tick("key-remember");
     expect($("key-new-password").closest("[hidden]")).not.toBeNull();
     expect($("key-remember-box").textContent).toContain("next time only its password is asked");
     type("key-password", "keystore pw");
-    await click("request-load");
+    await click("key-load");
     expect(callsOf("remember_key")).toEqual([expect.objectContaining({ password: null })]);
     expect(backend.rememberedPassword).toBe("keystore pw");
   });
@@ -172,7 +177,6 @@ describe("remember this key: desktop", () => {
   it("can use another key, and replace the remembered one", async () => {
     backend.vault.remembered = { address: "0x0000000000000000000000000000000000000001", method: "password" };
     await boot(backend.vault);
-    await signLink();
     expect($("key-remembered").hidden).toBe(false);
     await click("key-use-another");
     expect($("key-form").hidden).toBe(false);
@@ -182,17 +186,16 @@ describe("remember this key: desktop", () => {
     expect($("key-remembered").hidden).toBe(false);
   });
 
-  it("goes on with the request when remembering fails", async () => {
+  it("loads the key even when remembering fails", async () => {
     backend.answers.remember_key = () => {
       throw { kind: "error", message: "Could not save the remembered key: disk full", msg: { code: "vault.saveFailed", params: {}, text: "Could not save the remembered key: disk full" } };
     };
-    await signLink();
     privateKey();
     tick("key-remember");
     type("key-new-password", "correct horse");
     type("key-repeat-password", "correct horse");
-    await click("request-load");
-    expect(store.request.phase).toBe("verified");
+    await click("key-load");
+    expect(store.key?.address).toBe(OWNER);
     expect($("notice").textContent).toBe("Error: Could not save the remembered key.");
     expect($("notice").className).toContain("error");
   });
@@ -216,31 +219,34 @@ describe("remember this key: desktop", () => {
 describe("remember this key: phones", () => {
   it("uses the biometric prompt and never a password", async () => {
     await boot({ method: "biometric", biometry: "face" }, true);
-    await signLink();
     privateKey();
     tick("key-remember");
     expect($("key-new-password").closest("[hidden]")).not.toBeNull();
     expect($("key-remember-box").textContent).toContain("fingerprint or Face ID unlocks it");
-    await click("request-load");
+    await click("key-load");
     expect(callsOf("remember_key")).toEqual([expect.objectContaining({ password: null })]);
     expect(backend.prompts.map((prompt) => prompt.title)).toEqual(["Remember this key on this device"]);
+    await signLink();
     type("confirm-word", "AUTHORIZE");
     await click("sign");
-    await click("done-close");
 
-    await signLink();
     expect($("key-remembered").hidden).toBe(false);
     expect($("key-remembered-password").closest("[hidden]")).not.toBeNull();
     expect($("key-remembered").textContent).toContain("Your fingerprint or Face ID unlocks it");
-    await click("request-load");
-    expect(store.request.phase).toBe("verified");
+    await click("key-load");
+    expect(store.key?.address).toBe(OWNER);
     expect(callsOf("unlock_remembered").at(-1)).toMatchObject({ password: null, prompt: { title: "Unlock your remembered key", cancel: "Cancel" } });
     expect(backend.prompts).toHaveLength(2);
   });
 
+  it("shows the QR code button next to the plan code", async () => {
+    await boot({ method: "biometric", biometry: "face" }, true);
+    expect($("plan-scan").hidden).toBe(false);
+    expect($("plan-scan").textContent).toBe("Scan QR code");
+  });
+
   it("is not offered without biometrics", async () => {
     await boot({ method: null }, true);
-    await signLink();
     expect($("key-remember-box").hidden).toBe(true);
     await click("settings-open");
     expect($("settings").textContent).toContain("Set up a fingerprint or Face ID on this device to remember a key.");
@@ -252,9 +258,9 @@ describe("remember this key: phones", () => {
       backend.vault.remembered = null;
       throw { kind: "refused", message: "gone", msg: { code: "vault.invalidated", params: {}, text: "gone" } };
     };
-    await signLink();
-    await click("request-load");
-    expect(store.request.phase).toBe("ready");
+    await click("key-load");
+    expect(store.key).toBeNull();
     expect($("status").textContent).toContain("The remembered key is no longer available");
+    expect($("key-form").hidden).toBe(false);
   });
 });

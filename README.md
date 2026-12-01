@@ -54,7 +54,7 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   `installPolicyGrant` self-call; a wallet on the version 1 Diamond moves to
   version 2 the same way and keeps its grants) or a plain self-call when
   already delegated to version 2, revocations (`revokePolicyGrant` / `revokeGrant`), and a
-  `personal_sign` login message for the website's revoke-grants request. Each
+  `personal_sign` login message for listing the account's grants (Grant management). Each
   authorization shows a summary decoded from the calldata and needs you to
   type `AUTHORIZE` (`REVOKE` for revocations).
 - **Wrong chain or RPC is refused** (`eth_chainId`, delegate code hash), remote

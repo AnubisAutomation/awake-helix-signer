@@ -43,9 +43,9 @@ import { en } from "./i18n/en";
 import { onLanguage, t } from "./i18n";
 import { msgNote, type LogEntry } from "./views/common";
 
-/** What the window shows: a sign/revoke request (or, without one, the idle
- * screen), or the website's revoke-grants request (anubisauto://grants). */
-export type Screen = "request" | "grants";
+/** The window's three sections (top to bottom), and "app" for the rest
+ * (settings, install check): where a status line is shown. */
+export type Area = "key" | "plan" | "grants" | "app";
 export type KeyKind = KeySource["kind"];
 
 export interface KeyForm {
@@ -72,8 +72,15 @@ export interface PingState {
 
 export interface Store {
   info: AppInfo | null;
-  screen: Screen;
   settingsOpen: boolean;
+  /** The plan code field (filled by a link from the website, a paste or a QR code). */
+  planCode: string;
+  /** The camera is scanning a QR code (phones). */
+  scanning: boolean;
+  /** The website asked for grant management: load the grants once the key is loaded. */
+  grantsWanted: boolean;
+  /** A section to bring into view (a counter so the same one can be asked again). */
+  focus: { area: Area; serial: number } | null;
   /** The remembered key and what this device offers (null until read). */
   vault: VaultView | null;
   link: LinkView | null;
@@ -85,7 +92,9 @@ export interface Store {
   editor: { fields: Fields | null; zone: string; error: Note | null; refused: CustomizeRequest | null };
   logs: { request: LogEntry[]; grants: LogEntry[] };
   status: Note | null;
-  /** A note shown in the request itself (whether the key was remembered). */
+  /** The section the status line belongs to. */
+  statusArea: Area;
+  /** A note in the key section (whether the key was remembered). */
   notice: Note | null;
   setup: SetupView | null;
   ping: PingState | null;
@@ -98,8 +107,11 @@ export const PING_CLOSE_SECONDS = 5;
 
 export const store: Store = {
   info: null,
-  screen: "request",
   settingsOpen: false,
+  planCode: "",
+  scanning: false,
+  grantsWanted: false,
+  focus: null,
   vault: null,
   link: null,
   key: null,
@@ -110,6 +122,7 @@ export const store: Store = {
   editor: { fields: null, zone: LOCAL, error: null, refused: null },
   logs: { request: [], grants: [] },
   status: null,
+  statusArea: "app",
   notice: null,
   setup: null,
   ping: null,
@@ -159,20 +172,25 @@ export function uiError(key: keyof typeof en): CommandError {
   return { kind: "nokey", message: en[key], msg: { code: `ui:${key}`, params: {}, text: en[key] } };
 }
 
+/** Show a status line in a section. */
+export function say(status: Note | null, area: Area): void {
+  store.status = status;
+  store.statusArea = area;
+}
+
+function focus(area: Area): void {
+  store.focus = { area, serial: (store.focus?.serial ?? 0) + 1 };
+}
+
 function dispatchRequest(event: RequestEvent): void {
   store.request = requestReducer(store.request, event);
-  if ("message" in store.request && store.request.message) store.status = store.request.message;
+  if ("message" in store.request && store.request.message) say(store.request.message, "plan");
   changed();
 }
 
 function dispatchGrants(event: GrantsEvent): void {
   store.grants = grantsReducer(store.grants, event);
-  if (store.grants.message) store.status = store.grants.message;
-  changed();
-}
-
-export function setScreen(screen: Screen): void {
-  store.screen = screen;
+  if (store.grants.message) say(store.grants.message, "grants");
   changed();
 }
 
@@ -190,13 +208,17 @@ export function log(scope: "request" | "grants", entry: LogEntry): void {
   changed();
 }
 
-// ------------------------------------------------------------------ links
+// ------------------------------------------------------------- plan codes
 
-/** Handle a link from the OS (deep link, second instance) or the paste box. */
-export async function handleUrl(url: string): Promise<void> {
+/** A plan code from the OS (a link from the website, a second instance), the
+ * field or a QR code: a sign or revoke plan opens in New grant and is fetched
+ * and verified at once (no key needed); a grant-management code brings Grant
+ * management into view; an install check answers in an overlay. */
+export async function handleUrl(url: string, options: { verify?: boolean } = {}): Promise<void> {
   const input = classify(url);
   if (input.kind === "invalid") {
-    store.status = note(`link.invalid.${input.reason}`, {}, "error");
+    say(note(`link.invalid.${input.reason}`, {}, "error"), "plan");
+    focus("plan");
     changed();
     return;
   }
@@ -207,8 +229,8 @@ export async function handleUrl(url: string): Promise<void> {
     return;
   }
   if (action !== "grants") {
-    if (requestBusy(store.request) || grantsBusy(store.grants)) {
-      store.status = note("request.busy", {}, "error");
+    if (requestBusy(store.request)) {
+      say(note("request.busy", {}, "error"), "plan");
       changed();
       return;
     }
@@ -218,36 +240,83 @@ export async function handleUrl(url: string): Promise<void> {
     const link = await api.openLink(target);
     store.link = link;
     if (link.action === "grants") {
-      store.screen = "grants";
-      store.status = note("grants.help");
+      store.grantsWanted = true;
+      focus("grants");
+      if (store.key) await loadGrants();
+      else {
+        say(note("grants.needKey"), "grants");
+        changed();
+      }
+      return;
+    }
+    store.planCode = url.trim();
+    store.logs.request = [];
+    resetEditor();
+    focus("plan");
+    dispatchRequest({ type: "open", link });
+  } catch (error) {
+    dispatchRequest({ type: "refusedLink", message: errorMsg(error as CommandError) });
+    return;
+  }
+  // The selftest opens sample plan codes without fetching them.
+  if (options.verify !== false) await verify();
+}
+
+/** The plan code field changed (typed or pasted; nothing is opened yet). */
+export function setPlanCode(value: string): void {
+  store.planCode = value;
+}
+
+/** Open what the plan code field holds. */
+export async function openPlanCode(): Promise<void> {
+  await handleUrl(store.planCode);
+}
+
+/** Phones: scan a plan code's QR code with the camera (the page turns
+ * transparent over the camera; Cancel stops). */
+export async function scanPlanCode(): Promise<void> {
+  if (store.scanning) return;
+  const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+  try {
+    let permission = await scanner.checkPermissions();
+    if (permission !== "granted") permission = await scanner.requestPermissions();
+    if (permission !== "granted") {
+      say(note("scan.denied", {}, "error"), "plan");
       changed();
       return;
     }
-    store.logs.request = [];
-    store.notice = null;
-    resetEditor();
-    store.screen = "request";
-    dispatchRequest({ type: "open", link });
+    store.scanning = true;
+    changed();
+    const result = await scanner.scan({ windowed: true, formats: [scanner.Format.QRCode] });
+    store.scanning = false;
+    changed();
+    store.planCode = result.content.trim();
+    await handleUrl(store.planCode);
   } catch (error) {
-    store.screen = "request";
-    dispatchRequest({ type: "refusedLink", message: errorMsg(error as CommandError) });
+    const cancelled = /cancel/i.test(String((error as Error)?.message ?? error));
+    if (!cancelled) say(note("scan.failed", { message: plainMsg("io", String((error as Error)?.message ?? error)) }, "error"), "plan");
+  } finally {
+    store.scanning = false;
+    changed();
   }
 }
 
-/** Leave the revoke-grants screen (back to the idle screen or the open request). */
-export async function closeGrants(): Promise<void> {
-  if (grantsBusy(store.grants)) return;
-  if (store.grants.phase === "pending") await cancelRevoke();
-  store.screen = "request";
-  store.status = null;
+export async function cancelScan(): Promise<void> {
+  const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+  await scanner.cancel().catch(() => undefined);
+  store.scanning = false;
   changed();
 }
 
+/** Close the plan in New grant (and empty the field). */
 export async function closeRequest(): Promise<void> {
   if (requestBusy(store.request)) return;
   await api.closeRequest().catch(() => undefined);
   resetEditor();
+  store.planCode = "";
   dispatchRequest({ type: "close" });
+  if (store.statusArea === "plan") say(null, "plan");
+  changed();
 }
 
 // -------------------------------------------------------------------- key
@@ -290,8 +359,31 @@ export function rememberNeedsPassword(): boolean {
   return rememberRequested() && store.vault?.method === "password" && store.keyForm.source !== "keystore";
 }
 
+/** Load the key (Key section): from the form, or the remembered key. Once
+ * loaded, a verified plan can be signed and the grants can be managed. */
+export async function loadKey(): Promise<void> {
+  if (store.key || store.keyBusy) return;
+  try {
+    await unlock("request");
+  } catch (error) {
+    say(errorNote(error as CommandError), "key");
+    changed();
+    return;
+  }
+  say(null, "key");
+  changed();
+  if (store.grantsWanted) await loadGrants();
+}
+
+/** Whether the loaded key is the account of the verified plan (the core checks it again when it signs). */
+export function keyMatchesPlan(): boolean {
+  const state = store.request;
+  if (!store.key || !("session" in state)) return true;
+  return store.key.address.toLowerCase() === state.session.summaryData.owner.toLowerCase();
+}
+
 /** The loaded key, unlocking it from the form (or the remembered key) when needed. */
-async function ensureKey(scope: "request" | "grants"): Promise<KeyView> {
+async function unlock(scope: "request" | "grants"): Promise<KeyView> {
   if (store.key) return store.key;
   // The secrets are read once and leave the page at once.
   const typed = secrets.read();
@@ -377,9 +469,9 @@ export async function forgetRemembered(): Promise<void> {
   if (!(await confirmDialog(() => t("settings.forgetConfirm"), () => t("common.yes"), () => t("common.no")))) return;
   try {
     await api.forgetRemembered();
-    store.status = note("settings.forgotten", {}, "ok");
+    say(note("settings.forgotten", {}, "ok"), "app");
   } catch (error) {
-    store.status = errorNote(error as CommandError);
+    say(errorNote(error as CommandError), "app");
   }
   await refreshVault();
 }
@@ -411,9 +503,7 @@ export async function forgetKey(): Promise<void> {
   secrets.clear();
   stopPolling();
   store.grants = grantsReducer(store.grants, { type: "forget" });
-  store.request = requestReducer(store.request, { type: "keyForgotten" });
-  if (store.request.phase === "ready") resetEditor();
-  store.status = note("key.forgotten");
+  say(note("key.forgotten"), "key");
   changed();
 }
 
@@ -421,8 +511,7 @@ export function keyWiped(): void {
   store.key = null;
   stopPolling();
   store.grants = grantsReducer(store.grants, { type: "forget" });
-  store.request = requestReducer(store.request, { type: "keyForgotten" });
-  store.status = note("key.wiped");
+  say(note("key.wiped"), "key");
   changed();
 }
 
@@ -440,12 +529,12 @@ function showSession(session: SessionView): void {
 
 export async function verify(): Promise<void> {
   const state = store.request;
-  if (state.phase !== "ready" && state.phase !== "done") return;
+  if (state.phase !== "ready") return;
   dispatchRequest({ type: "verify" });
-  store.status = note("status.working");
+  say(note("status.working"), "plan");
   changed();
   try {
-    await ensureKey("request");
+    // Fetched and verified without the key; the key is checked when it signs.
     const session = await api.prepareRequest();
     store.editor.refused = null;
     showSession(session);
@@ -501,7 +590,7 @@ export async function editorDefaults(): Promise<void> {
 
 async function customize(request: CustomizeRequest | Record<string, never>): Promise<void> {
   dispatchRequest({ type: "apply" });
-  store.status = note("editor.applying");
+  say(note("editor.applying"), "plan");
   changed();
   try {
     const session = await api.customize(request);
@@ -526,13 +615,24 @@ async function customize(request: CustomizeRequest | Record<string, never>): Pro
 export async function sign(word: string): Promise<boolean> {
   const state = store.request;
   if (state.phase !== "verified" || editorDirty()) return false;
+  if (!store.key) {
+    say(note("sign.needKey", {}, "error"), "plan");
+    focus("key");
+    changed();
+    return false;
+  }
+  if (!keyMatchesPlan()) {
+    say(note("core.flow.wrongKey", { key: store.key.address, owner: state.session.summaryData.owner }, "error"), "plan");
+    changed();
+    return false;
+  }
   if (!wordMatches(word, state.session.confirmWord)) {
-    store.status = note("sign.mustType", { word: state.session.confirmWord }, "error");
+    say(note("sign.mustType", { word: state.session.confirmWord }, "error"), "plan");
     changed();
     return false;
   }
   dispatchRequest({ type: "sign" });
-  store.status = note("sign.signing");
+  say(note("sign.signing"), "plan");
   changed();
   try {
     // The canonical word: the typed one may be full-width or lower case.
@@ -541,7 +641,7 @@ export async function sign(word: string): Promise<boolean> {
     resetEditor();
     log("request", note("result.done", { tx: result.txHash, block: result.block }, "ok"));
     log("request", note(result.reported ? "result.reported" : "result.onChain"));
-    store.status = { key: "result.done", params: { tx: result.txHash, block: result.block }, tone: "ok" };
+    say({ key: "result.done", params: { tx: result.txHash, block: result.block }, tone: "ok" }, "plan");
     await syncKey();
     return true;
   } catch (error) {
@@ -582,11 +682,18 @@ function schedulePoll(fresh = false): void {
   }, reason === "scan" ? SCAN_POLL_MS : REFRESH_POLL_MS);
 }
 
+/** Grant management: list the account's grants (needs the loaded key). */
 export async function loadGrants(): Promise<void> {
   if (grantsBusy(store.grants)) return;
+  if (!store.key) {
+    say(note("grants.needKey"), "grants");
+    focus("key");
+    changed();
+    return;
+  }
+  store.grantsWanted = false;
   dispatchGrants({ type: "load" });
   try {
-    await ensureKey("grants");
     dispatchGrants({ type: "listed", listing: await api.grantsLoad() });
     schedulePoll(true);
   } catch (error) {
@@ -623,7 +730,7 @@ export async function prepareRevoke(all: boolean): Promise<void> {
 export async function confirmRevoke(word: string): Promise<boolean> {
   if (store.grants.phase !== "pending") return false;
   if (!wordMatches(word, "REVOKE")) {
-    store.status = note("grants.mustType", {}, "error");
+    say(note("grants.mustType", {}, "error"), "grants");
     changed();
     return false;
   }
@@ -666,9 +773,9 @@ export async function refreshSetup(): Promise<void> {
 
 export async function registerLinks(): Promise<void> {
   try {
-    store.status = msgNote(await api.registerLinks(), "ok");
+    say(msgNote(await api.registerLinks(), "ok"), "app");
   } catch (error) {
-    store.status = errorNote(error as CommandError);
+    say(errorNote(error as CommandError), "app");
   }
   await refreshSetup();
 }
@@ -677,9 +784,9 @@ export async function installCli(): Promise<void> {
   const places = store.setup?.cliPlaces.join(" / ") ?? "~/.local/bin";
   if (!(await confirmDialog(() => t("computer.installCliConfirm", { places }), () => t("common.yes"), () => t("common.no")))) return;
   try {
-    store.status = msgNote(await api.installCli(), "ok");
+    say(msgNote(await api.installCli(), "ok"), "app");
   } catch (error) {
-    store.status = errorNote(error as CommandError);
+    say(errorNote(error as CommandError), "app");
   }
   await refreshSetup();
 }
@@ -693,9 +800,9 @@ export async function firstRun(): Promise<void> {
   await registerLinks();
   if (store.setup?.canInstallCli) {
     try {
-      store.status = msgNote(await api.installCli(), "ok");
+      say(msgNote(await api.installCli(), "ok"), "app");
     } catch (error) {
-      store.status = errorNote(error as CommandError);
+      say(errorNote(error as CommandError), "app");
     }
     await refreshSetup();
   }

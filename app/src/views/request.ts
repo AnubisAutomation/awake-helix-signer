@@ -1,17 +1,28 @@
-// The request screen. Without a request: the idle screen (start from the
-// website; a pasted link or plan code as a fallback). With one: a single card
-// that goes 1. your key -> 2. review (plain words first; adjust the grant;
-// the full decoded summary under "technical details") -> 3. type the word and
-// sign -> done.
+// The New grant section (always shown, second): the plan code field (filled
+// by a plan code opened from the website, pasted, or scanned as a QR code on a
+// phone). A plan is fetched and verified without the key: plain words first,
+// "Adjust this grant" and the full decoded summary folded below; signing needs
+// the loaded key (the plan's account) and the typed word. Then: done.
 import type { Summary } from "../api";
-import { applyEdit, closeRequest, editorChanged, editorDefaults, editorDirty, handleUrl, sign, store, verify } from "../app";
+import {
+  applyEdit,
+  closeRequest,
+  editorChanged,
+  editorDefaults,
+  editorDirty,
+  keyMatchesPlan,
+  openPlanCode,
+  scanPlanCode,
+  setPlanCode,
+  sign,
+  store,
+} from "../app";
 import { field, h } from "../dom";
 import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZone, LOCAL, outOfRange, ZONES, type EditorPlan, type Fields } from "../editor";
 import { formatDate, formatNumber, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
 import { canSign, isComposingEnter, requestBusy, wordMatches } from "../machines";
 import { plainSummary } from "../summary";
 import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
-import type { KeyPanel } from "./key";
 
 /** The website a request comes from, and whether it is the official one. */
 export function originChip(api: string, official: boolean): HTMLElement {
@@ -54,30 +65,25 @@ export function renderPlain(box: HTMLElement, summary: Summary): void {
 }
 
 export class RequestView {
-  readonly root = h("section", { class: "page", "data-testid": "page-request" });
+  readonly root = h("section", { class: "card section", id: "section-plan", "data-testid": "page-request" });
+  private title = h("h2", { class: "section-title" });
+  /** Where the shell puts the status line when it is about the plan. */
+  readonly statusSlot = h("div", { class: "status-slot" });
 
-  // Idle: no request.
-  private idle = h("div", { class: "idle", "data-testid": "idle" });
-  private idleTitle = h("h1", {});
-  private idleBody = h("p", { class: "lead" });
-  private idleSite = h("p", { class: "muted small", "data-testid": "site-line" });
-  private idleMessage = h("p", { class: "message error-text", "data-testid": "idle-message" });
-  private pasteBox = h("details", { class: "paste-box" });
-  private pasteSummary = h("summary", {});
-  private pasteInput = h("input", { type: "text", spellcheck: false, autocomplete: "off", "data-testid": "paste-input" });
-  private pasteButton = h("button", { type: "button", class: "secondary", "data-testid": "paste-open" });
+  // The plan code.
+  private codeLabel = h("span", { class: "field-label" });
+  private codeInput = h("input", { type: "text", spellcheck: false, autocomplete: "off", autocapitalize: "off", "data-testid": "plan-code" });
+  private scanButton = h("button", { type: "button", class: "secondary", onclick: () => void scanPlanCode(), "data-testid": "plan-scan" });
+  private openButton = h("button", { type: "button", class: "primary", onclick: () => void openPlanCode(), "data-testid": "plan-open" });
+  private emptyHelp = h("p", { class: "hint", "data-testid": "plan-empty" });
 
-  // A request.
+  // The plan.
   private request = h("div", { class: "request", "data-testid": "request" });
   private origin = h("div", { class: "origin-row" });
   private closeButton = h("button", { type: "button", class: "icon-button", onclick: () => void closeRequest(), "data-testid": "request-close" }, "×");
-  private heading = h("h1", { "data-testid": "request-heading" });
-  private keyStep = h("div", { class: "step" });
-  private keyTitle = h("h2", { class: "step-title" });
-  private keySlot = h("div", {});
-  private loadButton = h("button", { type: "button", class: "primary wide", onclick: () => void verify(), "data-testid": "request-load" });
+  private heading = h("h3", { class: "request-heading", "data-testid": "request-heading" });
   private reviewStep = h("div", { class: "step" });
-  private reviewTitle = h("h2", { class: "step-title" });
+  private reviewTitle = h("h4", { class: "step-title" });
   private plain = h("div", { class: "plain", "data-testid": "plain-summary" });
   private editorDetails = h("details", { class: "section", "data-testid": "editor-section" });
   private editorSummary = h("summary", {});
@@ -89,65 +95,58 @@ export class RequestView {
   private technicalSummary = h("summary", {});
   private summary = h("div", { class: "summary", "data-testid": "summary" });
   private summaryFor: unknown = null;
-  private logTitle = h("h3", { class: "small-title" });
+  private logTitle = h("h4", { class: "small-title" });
   private logBox = h("div", { class: "log", "data-testid": "request-log" });
   private confirmStep = h("div", { class: "step" });
-  private confirmTitle = h("h2", { class: "step-title" });
+  private confirmTitle = h("h4", { class: "step-title" });
+  private needKey = h("p", { class: "hint warning", "data-testid": "sign-needs-key" });
+  private wrongKey = h("p", { class: "alert", "data-testid": "sign-wrong-key" });
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
   private signButton = h("button", { type: "button", class: "primary wide", "data-testid": "sign" });
   private dirtyNote = h("p", { class: "hint warning" });
-  private notice = h("p", { class: "notice", "data-testid": "notice" });
 
   // Done.
   private done = h("div", { class: "done", "data-testid": "done" });
-  private doneTitle = h("h1", {});
+  private doneTitle = h("h3", {});
   private result = h("p", { class: "result", "data-testid": "result" });
   private doneBack = h("p", { class: "lead" });
   private doneClose = h("button", { type: "button", class: "primary", onclick: () => void closeRequest(), "data-testid": "done-close" });
 
-  constructor(private keys: KeyPanel) {
-    this.pasteButton.addEventListener("click", () => this.paste());
-    this.pasteInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !isComposingEnter(event)) this.paste();
+  constructor() {
+    this.codeInput.addEventListener("input", () => {
+      setPlanCode(this.codeInput.value);
+      this.updateOpen();
+    });
+    this.codeInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !isComposingEnter(event)) void openPlanCode();
     });
     this.signButton.addEventListener("click", () => void this.sign());
     this.word.addEventListener("input", () => this.updateSign());
     this.word.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !isComposingEnter(event)) void this.sign();
     });
-    this.pasteBox.append(this.pasteSummary, h("div", { class: "row paste" }, this.pasteInput, this.pasteButton));
-    this.idle.append(
-      h("div", { class: "idle-mark", "aria-hidden": "true" }),
-      this.idleTitle,
-      this.idleBody,
-      this.idleMessage,
-      this.idleSite,
-      this.pasteBox,
-    );
-    this.keyStep.append(this.keyTitle, this.keySlot, this.loadButton);
     this.editorBox.append(this.editorTitle, this.editorBody);
     this.editorDetails.append(this.editorSummary, this.editorBox);
     this.technical.append(this.technicalSummary, this.summary, this.logTitle, this.logBox);
     this.reviewStep.append(this.reviewTitle, this.plain, this.editorDetails, this.technical);
-    this.confirmStep.append(this.confirmTitle, h("label", { class: "field" }, this.wordLabel, this.word), this.dirtyNote, this.signButton);
+    this.confirmStep.append(this.confirmTitle, this.needKey, this.wrongKey, h("label", { class: "field" }, this.wordLabel, this.word), this.dirtyNote, this.signButton);
     this.request.append(
       h("div", { class: "request-head" }, this.origin, h("span", { class: "spacer" }), this.closeButton),
       this.heading,
-      this.keyStep,
       this.reviewStep,
-      this.notice,
       this.confirmStep,
     );
     this.done.append(h("div", { class: "done-mark", "aria-hidden": "true" }), this.doneTitle, this.result, this.doneBack, this.doneClose);
-    this.root.append(this.idle, this.request, this.done);
+    this.root.append(
+      h("div", { class: "section-head" }, h("span", { class: "section-number", "aria-hidden": "true" }), this.title),
+      h("label", { class: "field" }, this.codeLabel, h("div", { class: "row code-row" }, this.codeInput, this.scanButton, this.openButton)),
+      this.emptyHelp,
+      this.statusSlot,
+      this.request,
+      this.done,
+    );
     this.update();
-  }
-
-  private paste(): void {
-    const value = this.pasteInput.value;
-    this.pasteInput.value = "";
-    void handleUrl(value);
   }
 
   private async sign(): Promise<void> {
@@ -155,12 +154,16 @@ export class RequestView {
     if (await sign(typed)) this.word.value = "";
   }
 
+  private updateOpen(): void {
+    this.openButton.disabled = requestBusy(store.request) || !store.planCode.trim();
+  }
+
   private updateSign(): void {
     const state = store.request;
     const dirty = editorDirty();
-    // Enabled once the typed word matches (full-width, case and spaces aside).
+    // Enabled once a key is loaded (the plan's account) and the typed word matches.
     const word = state.phase === "verified" ? state.session.confirmWord : "";
-    this.signButton.disabled = !canSign(state, dirty) || !word || !wordMatches(this.word.value, word);
+    this.signButton.disabled = !canSign(state, dirty) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
     show(this.dirtyNote, state.phase === "verified" && dirty);
     if (dirty) this.editorDetails.open = true;
   }
@@ -169,37 +172,31 @@ export class RequestView {
     const state = store.request;
     const link = "link" in state ? state.link : null;
     const busy = requestBusy(state);
-    const active = store.screen === "request";
-    show(this.idle, state.phase === "empty");
+    this.title.textContent = t("section.plan");
     show(this.request, state.phase !== "empty" && state.phase !== "done");
     show(this.done, state.phase === "done");
 
-    // Idle.
-    this.idleTitle.textContent = t("idle.title");
-    this.idleBody.textContent = t("idle.body");
-    const api = store.link?.api ?? store.info?.defaultApi ?? "";
-    this.idleSite.textContent = api ? t("app.website", { api }) : "";
-    const message = state.phase === "empty" ? state.message : undefined;
-    show(this.idleMessage, !!message);
-    this.idleMessage.replaceChildren(...partsNodes(noteParts(message)));
-    this.pasteSummary.textContent = t("idle.paste");
-    this.pasteInput.placeholder = t("request.paste");
-    this.pasteButton.textContent = t("request.open");
+    // The plan code.
+    this.codeLabel.textContent = t("plan.label");
+    if (document.activeElement !== this.codeInput || this.codeInput.value !== store.planCode) this.codeInput.value = store.planCode;
+    this.codeInput.placeholder = t("request.paste");
+    this.codeInput.disabled = busy;
+    this.scanButton.textContent = t("plan.scan");
+    show(this.scanButton, !!store.info?.mobile);
+    this.scanButton.disabled = busy || store.scanning;
+    this.openButton.textContent = state.phase === "verifying" ? t("status.working") : t("plan.open");
+    this.openButton.setAttribute("aria-busy", String(state.phase === "verifying"));
+    this.updateOpen();
+    this.emptyHelp.textContent = t("plan.empty");
+    show(this.emptyHelp, state.phase === "empty");
 
-    // The request.
+    // The plan.
     this.origin.replaceChildren(link ? originChip(link.api, link.official) : "");
     this.closeButton.setAttribute("aria-label", t("request.close"));
     this.closeButton.title = t("request.close");
     show(this.closeButton, !busy);
     this.heading.textContent = link?.action === "revoke" ? t("request.headingRevoke") : t("request.headingSign");
     const session = "session" in state ? state.session : null;
-
-    this.keyTitle.textContent = t("step.key");
-    if (active && state.phase !== "empty" && state.phase !== "done" && this.keys.root.parentElement !== this.keySlot) this.keySlot.appendChild(this.keys.root);
-    show(this.loadButton, state.phase === "ready" || state.phase === "verifying");
-    this.loadButton.disabled = state.phase === "verifying" || store.keyBusy;
-    this.loadButton.textContent = state.phase === "verifying" || store.keyBusy ? t("status.working") : store.key ? t("request.verify") : t("request.load");
-    this.loadButton.setAttribute("aria-busy", String(state.phase === "verifying"));
 
     show(this.reviewStep, !!session);
     this.reviewTitle.textContent = session?.kind === "revoke" ? t("step.reviewRevoke") : t("step.reviewGrant");
@@ -218,14 +215,16 @@ export class RequestView {
 
     show(this.confirmStep, !!session);
     this.confirmTitle.textContent = t("step.confirm");
+    this.needKey.textContent = t("sign.needKey");
+    show(this.needKey, !!session && !store.key);
+    const mismatch = !!session && !!store.key && !keyMatchesPlan();
+    show(this.wrongKey, mismatch);
+    this.wrongKey.textContent = mismatch ? t("core.flow.wrongKey", { key: store.key!.address, owner: session!.summaryData.owner }) : "";
     if (session) this.wordLabel.textContent = t("sign.type", { word: session.confirmWord });
     this.word.disabled = state.phase !== "verified";
     this.signButton.textContent = state.phase === "signing" ? t("sign.signing") : t("sign.button");
     this.signButton.setAttribute("aria-busy", String(state.phase === "signing"));
     this.dirtyNote.textContent = t("editor.dirty");
-    show(this.notice, !!store.notice);
-    this.notice.className = `notice ${store.notice?.tone ?? "info"}`;
-    this.notice.replaceChildren(...partsNodes(noteParts(store.notice)));
 
     const plan = session?.editor ?? null;
     show(this.editorDetails, !!plan);
