@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.3 (test build, 2026-12-02; not a GitHub release)
+
+Owners are not technical: how long to authorize is a number of days, and
+every other value follows it.
+
+- **How long to authorize.** A grant plan from a website that sends its clock
+  and recommendations (`bounds.now`, `validUntil.defaultDays` /
+  `fullCallsUntil`, `remainingCalls.default`, `runsPerDay`, `oneRun`) opens with
+  one always-visible block: the days in large type (「授權 30 天」) over a slider
+  that is easy to drag on a phone, until when the bot runs (UTC and local),
+  about how often it runs (or, for a one-run bot, that the days are how long it
+  may keep trying), a warning when the days are longer than the recommended
+  call count covers, and what happens at the expiry (the website notifies 7, 3
+  and 1 days before). Days count from the website's clock, not the device's.
+  Moving the slider re-plans the grant 400 ms after it rests (the website sets
+  the recommended call count for the new expiry); Sign stays disabled until
+  the new plan is verified, so what is signed is what is shown. Every
+  confirmation (the typed word, the other platform's box) stays.
+- **The detailed values stay editable, in the same block.** Exact expiry,
+  operation limit and each rule's per-call and per-day caps, one
+  "name: value" line each, with the website's ranges and messages as before.
+  A typed expiry moves the slider, the slider moves the expiry. A call count
+  set by hand stays when the days change (lowered to the new maximum if
+  needed, and said so) and returns to automatic with 「恢復建議值」; caps set by
+  hand never change with the days. 「已自訂」 marks each value the website says
+  differs from its recommendation; 「全部恢復建議值」 puts them all back. A
+  website without the new fields gets the former folded editor.
+- **Up to 65536 calls per grant** (was 4096), like the website: the call count
+  is rules x runs per day x days, so a long hourly grant fits (the contract
+  stores a uint32). Per-call and per-day caps and the 90-day expiry limit are
+  unchanged.
+
 ## 0.7.2 (test build, 2026-12-02; not a GitHub release)
 
 For owners whose wallet another platform took over (for example a "gasless
