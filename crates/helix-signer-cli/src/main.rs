@@ -1,4 +1,4 @@
-//! ``anubisauto-signer``: sign | revoke | grants | ping | open | serve |
+//! ``anubisauto-signer``: sign | revoke | restore | grants | ping | open | serve |
 //! keystore | register | unregister | install-cli | uninstall-cli | status | gui.
 //!
 //! The same commands, options, prompts, messages and exit codes as the Python
@@ -91,6 +91,10 @@ enum Command {
         /// when names repeat, e.g. claim@18), e.g. 1=15,40. Repeatable.
         #[arg(long, value_name = "RULE=PER_CALL,PER_DAY")]
         cap: Vec<String>,
+        /// If this wallet is delegated (EIP-7702) to another platform's contract, replace that delegation
+        /// (that platform's features on Anubis Chain stop working for this wallet). Off by default: refused.
+        #[arg(long)]
+        replace_other_delegation: bool,
         #[command(flatten)]
         key: KeyOptions,
     },
@@ -114,6 +118,21 @@ enum Command {
         #[command(flatten)]
         key: KeyOptions,
     },
+    /// Re-connect the wallet to Anubis Automation (EIP-7702 re-delegation to the reviewed Diamond; no funds move).
+    Restore {
+        /// One-time restore token from the dashboard.
+        #[arg(long, value_name = "TOKEN")]
+        plan: String,
+        /// Website API (default https://anubis.sivilization.com).
+        #[arg(long, value_name = "URL", default_value = c::DEFAULT_API, hide_default_value = true)]
+        api: String,
+        /// If this wallet is delegated (EIP-7702) to another platform's contract, replace that delegation
+        /// (that platform's features on Anubis Chain stop working for this wallet). Off by default: refused.
+        #[arg(long)]
+        replace_other_delegation: bool,
+        #[command(flatten)]
+        key: KeyOptions,
+    },
     /// List and revoke every grant on your account (signs in to the website with a signature).
     Grants {
         #[command(subcommand)]
@@ -130,11 +149,14 @@ enum Command {
     },
     /// Handle an anubisauto:// link in the terminal.
     Open {
-        /// anubisauto://sign?plan=..., anubisauto://revoke?plan=..., anubisauto://grants or anubisauto://ping?token=...
+        /// anubisauto://sign?plan=..., anubisauto://revoke?plan=..., anubisauto://restore?plan=..., anubisauto://grants or anubisauto://ping?token=...
         link: String,
         /// Also trust this website origin.
         #[arg(long, value_name = "ORIGIN")]
         allow_api: Vec<String>,
+        /// sign and restore links: replace another platform's EIP-7702 delegation of this wallet (off by default: refused).
+        #[arg(long)]
+        replace_other_delegation: bool,
         #[command(flatten)]
         key: KeyOptions,
     },
@@ -284,6 +306,23 @@ fn banner(console: &Console, session: &Session) {
     console.out(&"=".repeat(72));
 }
 
+/// Apply ``--replace-other-delegation`` to a prepared grant or restore: without
+/// it, another platform's delegation is refused (as before); with it, the
+/// owner confirmed replacing it, and the terminal says what that means.
+fn foreign_choice(session: &mut Session, replace: bool, console: &Console) -> Result<()> {
+    let Some(foreign) = session.foreign_delegation().map(str::to_string) else { return Ok(()) };
+    if !replace {
+        return session.require_replace_confirmation();
+    }
+    session.confirm_replace_foreign();
+    console.out("");
+    console.out(&format!("WARNING: this wallet is connected (EIP-7702) to another platform's contract {foreign}."));
+    console.out("Signing replaces that connection with Anubis Automation's reviewed contract (--replace-other-delegation).");
+    console.out("That platform's features on Anubis Chain (for example gas-free swaps) then stop working for this wallet;");
+    console.out("if you use that platform again later, it may switch the connection back and your bots stop.");
+    Ok(())
+}
+
 fn confirm(session: &Session, console: &Console) -> Result<bool> {
     banner(console, session);
     let word = session.confirm_word();
@@ -382,6 +421,7 @@ struct SignArgs<'a> {
     expires: Option<&'a str>,
     calls: Option<&'a str>,
     cap: &'a [String],
+    replace_foreign: bool,
     key: &'a KeyOptions,
 }
 
@@ -402,6 +442,7 @@ fn run_sign(args: SignArgs, console: &Console, transport: &Transport) -> Result<
     let log = |line: &helix_signer_core::Message| console.out(&line.text);
     let result = (|| -> Result<Option<flow::Outcome>> {
         let mut session = flow::prepare_sign(args.plan, args.api, &args.key.rpc, &constants, Some(&material), transport, &log)?;
+        foreign_choice(&mut session, args.replace_foreign, console)?;
         if let Some(request) = flag_changes(&args, &session)? {
             // A refused value stops here: signing other limits than were asked is never right.
             session = flow::customize(&session, &request, &log)?;
@@ -421,6 +462,44 @@ fn run_sign(args: SignArgs, console: &Console, transport: &Transport) -> Result<
         "The dashboard detects the transaction on chain and continues; keep it open."
     });
     Ok(0)
+}
+
+fn run_restore(plan: &str, api: &str, replace_foreign: bool, key: &KeyOptions, console: &Console, transport: &Transport) -> Result<u8> {
+    let constants = flow::load_constants(key.dev_constants.as_deref(), &key.rpc)?;
+    let mut material = load(key, console)?;
+    let log = |line: &helix_signer_core::Message| console.out(&line.text);
+    let result = (|| -> Result<Option<Option<flow::Outcome>>> {
+        let mut session = flow::prepare_restore(plan, api, &key.rpc, &constants, Some(&material), transport, &log)?;
+        if session.nothing_to_sign() {
+            banner(console, &session);
+            return Ok(Some(None));
+        }
+        foreign_choice(&mut session, replace_foreign, console)?;
+        if !confirm(&session, console)? {
+            return Ok(None);
+        }
+        flow::execute_restore(&session, material.clone(), &log).map(|outcome| Some(Some(outcome)))
+    })();
+    material.wipe();
+    match result? {
+        None => {
+            console.out("Cancelled; nothing was signed.");
+            Ok(1)
+        }
+        Some(None) => {
+            console.out("This wallet is already connected to Anubis Automation; nothing was signed.");
+            Ok(0)
+        }
+        Some(Some(outcome)) => {
+            console.out(&format!("Done. The wallet is connected to Anubis Automation again: transaction {} (block {}).", outcome.tx_hash, outcome.block));
+            console.out(if outcome.reported {
+                "The website was notified; your bots run again at their next scheduled time."
+            } else {
+                "The dashboard detects the transaction on chain; your bots run again at their next scheduled time."
+            });
+            Ok(0)
+        }
+    }
 }
 
 struct RevokeArgs<'a> {
@@ -598,12 +677,17 @@ fn run_ping(api: &str, token: &str, console: &Console, transport: &Transport) ->
     }
 }
 
-fn run_open(link: &str, allow_api: &[String], key: &KeyOptions, console: &Console, transport: &Transport) -> Result<u8> {
+fn run_open(link: &str, allow_api: &[String], replace_foreign: bool, key: &KeyOptions, console: &Console, transport: &Transport) -> Result<u8> {
     let link = helix_signer_core::parse_link(link, allow_api, key.dev_constants.is_some())?;
     match link.action {
         LinkAction::Ping => Ok(run_ping(&link.api, &link.token, console, transport)),
         LinkAction::Grants => run_grants(true, None, false, &link.api, key, console, transport),
-        LinkAction::Sign => run_sign(SignArgs { plan: &link.token, api: &link.api, expires: None, calls: None, cap: &[], key }, console, transport),
+        LinkAction::Sign => run_sign(
+            SignArgs { plan: &link.token, api: &link.api, expires: None, calls: None, cap: &[], replace_foreign, key },
+            console,
+            transport,
+        ),
+        LinkAction::Restore => run_restore(&link.token, &link.api, replace_foreign, key, console, transport),
         LinkAction::Revoke => run_revoke(
             RevokeArgs { plan: Some(&link.token), api: &link.api, grant: None, owner: None, kind: None, key },
             console,
@@ -715,11 +799,20 @@ fn registrar() -> Box<dyn UrlSchemeRegistrar> {
 
 fn run(cli: Cli, console: &Console, transport: &Transport) -> Result<u8> {
     match cli.command {
-        Command::Sign { plan, api, expires, calls, cap, key } => run_sign(
-            SignArgs { plan: &plan, api: &api, expires: expires.as_deref(), calls: calls.as_deref(), cap: &cap, key: &key },
+        Command::Sign { plan, api, expires, calls, cap, replace_other_delegation, key } => run_sign(
+            SignArgs {
+                plan: &plan,
+                api: &api,
+                expires: expires.as_deref(),
+                calls: calls.as_deref(),
+                cap: &cap,
+                replace_foreign: replace_other_delegation,
+                key: &key,
+            },
             console,
             transport,
         ),
+        Command::Restore { plan, api, replace_other_delegation, key } => run_restore(&plan, &api, replace_other_delegation, &key, console, transport),
         Command::Revoke { plan, api, grant, owner, kind, key } => run_revoke(
             RevokeArgs { plan: plan.as_deref(), api: &api, grant: grant.as_deref(), owner: owner.as_deref(), kind: kind.as_deref(), key: &key },
             console,
@@ -731,7 +824,7 @@ fn run(cli: Cli, console: &Console, transport: &Transport) -> Result<u8> {
             run_grants(false, grant.as_deref(), all, &api, &key, console, transport)
         }
         Command::Ping { token, api } => Ok(run_ping(&api, &token, console, transport)),
-        Command::Open { link, allow_api, key } => run_open(&link, &allow_api, &key, console, transport),
+        Command::Open { link, allow_api, replace_other_delegation, key } => run_open(&link, &allow_api, replace_other_delegation, &key, console, transport),
         Command::Keystore { command: KeystoreCommand::Create { out } } => run_keystore(&out, console),
         Command::Serve { port, auto_confirm_revoke, allow_origin, api, idle_timeout, pairing_file, key } => run_serve(
             port,
@@ -892,6 +985,36 @@ mod tests {
         )
         .unwrap();
         (last, fetched, lines, slept)
+    }
+
+    #[test]
+    fn replacing_another_platforms_delegation_is_an_explicit_flag_off_by_default() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+        let token = "tok_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        match parse(&["anubisauto-signer", "sign", "--plan", token]) {
+            Command::Sign { replace_other_delegation, .. } => assert!(!replace_other_delegation),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["anubisauto-signer", "sign", "--plan", token, "--replace-other-delegation"]) {
+            Command::Sign { replace_other_delegation, .. } => assert!(replace_other_delegation),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["anubisauto-signer", "restore", "--plan", token, "--api", "https://anubis.sivilization.com"]) {
+            Command::Restore { plan, api, replace_other_delegation, .. } => {
+                assert_eq!((plan.as_str(), api.as_str(), replace_other_delegation), (token, "https://anubis.sivilization.com", false))
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse(&["anubisauto-signer", "restore", "--plan", token, "--replace-other-delegation"]) {
+            Command::Restore { replace_other_delegation, api, .. } => assert!(replace_other_delegation && api == c::DEFAULT_API),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["anubisauto-signer", "open", "anubisauto://restore?plan=x"]) {
+            Command::Open { replace_other_delegation, .. } => assert!(!replace_other_delegation),
+            other => panic!("{other:?}"),
+        }
+        // A revocation never replaces it: the flag does not exist there.
+        assert!(Cli::try_parse_from(["anubisauto-signer", "revoke", "--plan", token, "--replace-other-delegation"]).is_err());
     }
 
     #[test]

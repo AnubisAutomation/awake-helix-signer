@@ -186,7 +186,7 @@ class SignTests(CliCase):
 
     def test_refusals_sign_nothing(self) -> None:
         cases = [
-            (lambda: self.chain.delegate(self.owner, "0x" + "99" * 20), "already delegated"),
+            (lambda: self.chain.delegate(self.owner, "0x" + "99" * 20), "add --replace-other-delegation on the command line"),
             (lambda: self.chain.code.__setitem__(self.owner.lower(), b"\x60\x80"), "is a contract"),
             (lambda: setattr(self.chain, "chain_id", 1), "not Anubis Chain 6714"),
             (lambda: self.chain.code.__setitem__(c.IMPLEMENTATION.lower(), b"\x00malicious"), "code hash"),
@@ -356,6 +356,112 @@ class SignTests(CliCase):
         self.assertEqual(result.code, 2, result)
         self.assertNotIn(secret, result.text)
         self.assertIn("A private key is 64 hexadecimal characters", result.stdout)
+
+
+class ForeignDelegationTests(CliCase):
+    """A wallet delegated to another platform's contract (a "gasless swap" app)."""
+
+    FOREIGN = "0xd3135d98a7036605c1dd0117524f22d689b6852a"
+
+    def test_sign_replaces_it_only_with_the_flag(self) -> None:
+        self.chain.delegate(self.owner, self.FOREIGN)
+        self.site.plans[fakes.TOKEN] = fakes.grant_plan(self.owner)
+        result = self.sign(*self.keystore(), lines=[self.world.password, "AUTHORIZE"])
+        self.assertEqual(result.code, 2, result)
+        self.assertIn(f"delegated (EIP-7702) to another platform's contract, {self.FOREIGN}", result.stdout)
+        self.assertNotIn("Type AUTHORIZE", result.stdout)
+        self.assertEqual(self.chain.sent, [])
+        token = "tok_" + "F" * 40
+        self.site.plans[token] = fakes.grant_plan(self.owner)
+        result = self.sign(*self.keystore(), "--replace-other-delegation", lines=[self.world.password, "AUTHORIZE"], token=token)
+        self.assertEqual(result.code, 0, result)
+        for expected in (f"WARNING: this wallet is connected (EIP-7702) to another platform's contract {self.FOREIGN}",
+                         f"Replaces:    {self.FOREIGN} (another platform's contract",
+                         "replace another platform's delegation with the version 2 Helix Diamond and install the grant",
+                         f"the other platform's delegation ({self.FOREIGN}) was replaced"):
+            self.assertIn(expected, result.stdout)
+        sent = self.chain.sent[-1]
+        self.assertEqual((sent["type"], sent["tx"]["nonce"]), (4, 3))
+        self.assertEqual(sent["authorities"], [{"authority": self.owner.lower(), "nonce": 4, "address": c.IMPLEMENTATION.lower()}])
+        self.assertEqual(self.chain.code[self.owner.lower()], fakes.delegation(c.IMPLEMENTATION))
+
+    def test_cancel_with_the_flag_signs_nothing(self) -> None:
+        self.chain.delegate(self.owner, self.FOREIGN)
+        self.site.plans[fakes.TOKEN] = fakes.grant_plan(self.owner)
+        result = self.sign(*self.keystore(), "--replace-other-delegation", lines=[self.world.password, "no"])
+        self.assertEqual(result.code, 1, result)
+        self.assertEqual(self.chain.sent, [])
+        self.assertEqual(self.chain.code[self.owner.lower()], fakes.delegation(self.FOREIGN))
+
+
+class RestoreTests(CliCase):
+    """``restore --plan``: re-delegate the wallet to the version 2 Diamond."""
+
+    FOREIGN = "0xd3135d98a7036605c1dd0117524f22d689b6852a"
+
+    def restore(self, *extra: str, lines: list[str], token: str = fakes.TOKEN) -> harness.Run:
+        return self.cli(["restore", "--plan", token, *self.world.api, *self.world.network, *self.keystore(), *extra], lines)
+
+    def test_restore_sends_one_empty_type4_self_call_and_reports_it(self) -> None:
+        owner = self.owner.lower()
+        self.chain.policy[owner] = {"0x" + "0b" * 32: fakes.SESSION_KEY.lower()}
+        self.site.plans[fakes.TOKEN] = fakes.restore_plan(self.owner)
+        result = self.restore(lines=[self.world.password, "RESTORE"])
+        self.assertEqual(result.code, 0, result)
+        sent = self.chain.sent[-1]
+        self.assertEqual((sent["type"], sent["tx"]["nonce"], bytes(sent["tx"]["data"]), sent["tx"]["value"]), (4, 3, b"", 0))
+        self.assertEqual("0x" + bytes(sent["tx"]["to"]).hex(), owner)
+        self.assertEqual(sent["authorities"], [{"authority": owner, "nonce": 4, "address": c.IMPLEMENTATION.lower()}])
+        self.assertEqual(self.chain.code[owner], fakes.delegation(c.IMPLEMENTATION))
+        self.assertEqual(self.site.reports, [(fakes.TOKEN, list(self.chain.receipts)[-1])])
+        for expected in ("Type RESTORE to sign and broadcast", "Call:        none (no data): only the delegation changes",
+                         "No funds move.", "Done. The wallet is connected to Anubis Automation again"):
+            self.assertIn(expected, result.stdout)
+
+    def test_restore_of_another_platforms_wallet_needs_the_flag(self) -> None:
+        self.chain.delegate(self.owner, self.FOREIGN)
+        self.site.plans[fakes.TOKEN] = fakes.restore_plan(self.owner)
+        result = self.restore(lines=[self.world.password, "RESTORE"])
+        self.assertEqual(result.code, 2, result)
+        self.assertIn("--replace-other-delegation", result.stdout)
+        self.assertEqual(self.chain.sent, [])
+        token = "tok_" + "R" * 40
+        self.site.plans[token] = fakes.restore_plan(self.owner)
+        result = self.restore("--replace-other-delegation", lines=[self.world.password, "RESTORE"], token=token)
+        self.assertEqual(result.code, 0, result)
+        self.assertIn("WARNING: this wallet is connected (EIP-7702) to another platform's contract", result.stdout)
+        self.assertEqual(self.chain.code[self.owner.lower()], fakes.delegation(c.IMPLEMENTATION))
+
+    def test_restore_of_a_connected_wallet_signs_nothing(self) -> None:
+        self.chain.delegate(self.owner)
+        self.site.plans[fakes.TOKEN] = fakes.restore_plan(self.owner)
+        result = self.restore(lines=[self.world.password])
+        self.assertEqual(result.code, 0, result)
+        self.assertIn("already connected to Anubis Automation; nothing was signed", result.stdout)
+        self.assertEqual(self.chain.sent, [])
+
+    def test_refused_restore_plans(self) -> None:
+        cases = [
+            ({"implementation": c.IMPLEMENTATION_V1}, "version 1 Diamond"),
+            ({"data": "0x00"}, "exactly 0x"),
+            ({"expiresAt": "2026-01-01T00:00:00+00:00"}, "has expired"),
+            ({"kind": "revoke"}, "not a 'restore' plan"),
+        ]
+        for index, (change, fragment) in enumerate(cases):
+            with self.subTest(fragment=fragment):
+                token = "tok_" + "KLMN"[index] * 40
+                self.site.plans[token] = {**fakes.restore_plan(self.owner), **change}
+                result = self.restore(lines=[self.world.password], token=token)
+                self.assertEqual(result.code, 2, result)
+                self.assertIn(fragment, result.stdout)
+        self.assertEqual(self.chain.sent, [])
+
+    def test_open_restore_link(self) -> None:
+        self.site.plans[fakes.TOKEN] = fakes.restore_plan(self.owner)
+        api = self.world.fake.url.replace(":", "%3A").replace("/", "%2F")
+        result = self.cli(["open", f"anubisauto://restore?plan={fakes.TOKEN}&api={api}", *self.world.network, *self.keystore()], [self.world.password, "RESTORE"])
+        self.assertEqual(result.code, 0, result)
+        self.assertEqual(self.chain.code[self.owner.lower()], fakes.delegation(c.IMPLEMENTATION))
 
 
 class EditTests(CliCase):

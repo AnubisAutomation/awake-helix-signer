@@ -300,6 +300,9 @@ pub const REVOKE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/1";
 pub const LEGACY_REVOKE_PLAN_SCHEMAS: [&str; 2] = ["awake-helix-signer-plan/1", "awake-helix-signer-plan/2"];
 /// Revocation plan schemas (no attestation needed).
 pub const REVOKE_PLAN_SCHEMAS: [&str; 4] = [REVOKE_PLAN_SCHEMA, PLAN_SCHEMA, LEGACY_REVOKE_PLAN_SCHEMAS[0], LEGACY_REVOKE_PLAN_SCHEMAS[1]];
+/// Restore plan schema (app 0.7.2): re-delegate a wallet another platform
+/// took over to the version 2 Diamond; the only one a restore plan may name.
+pub const RESTORE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/restore-1";
 
 /// Session key attestation document version.
 pub const ATTESTATION_VERSION: u64 = 1;

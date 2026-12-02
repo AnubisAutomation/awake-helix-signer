@@ -50,7 +50,9 @@ fn start(auto_confirm_revoke: bool, answers: Vec<bool>) -> Running {
     fake.state.lock().unwrap().balances.insert(owner, U256::from(10u64).pow(U256::from(18)));
     let loader_key = key.clone();
     let holder = KeyHolder::new(Box::new(move || Ok(loader_key.clone())), Duration::from_secs(900), None);
-    let folder = std::env::temp_dir().join(format!("helix-companion-{}-{}", std::process::id(), auto_confirm_revoke));
+    static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let serial = STARTED.fetch_add(1, Ordering::SeqCst);
+    let folder = std::env::temp_dir().join(format!("helix-companion-{}-{}-{serial}", std::process::id(), auto_confirm_revoke));
     let pairings = Pairings::load(Some(folder.join("pairings.json")));
     let config = CompanionConfig { api: API.into(), rpc_url: RPC.into(), constants: constants(), origins: vec![DEV.into()], auto_confirm_revoke, port: 0, transport: fake.transport() };
     let answers = Arc::new(Answers(Mutex::new(answers), Mutex::new(Vec::new())));
@@ -202,4 +204,51 @@ fn dev_origins_must_be_loopback() {
         let answers = Arc::new(Answers(Mutex::new(vec![]), Mutex::new(vec![])));
         assert!(Companion::new(config, holder, Pairings::load(None), Arc::new(|_| {}), answers).is_err());
     }
+}
+
+#[test]
+fn restore_needs_restore_typed_signs_nothing_when_connected_and_refuses_another_platform() {
+    let running = start(false, vec![true]);
+    let pairing = running.pair();
+    let token = "tok_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
+    running.fake.state.lock().unwrap().plans.insert(token.into(), restore_plan(&running.owner));
+    let (status, _, job) = running.call("POST", "/restore", Some(json!({"restoreToken": token})), Some(SITE), None, Some(&pairing));
+    assert_eq!(status, 202, "{job}");
+    assert_eq!(job["kind"], json!("restore"));
+    let done = running.wait(job["jobId"].as_str().unwrap(), &pairing);
+    assert_eq!(done["state"], json!("done"), "{done}");
+    assert_eq!(done["message"], json!("Reported to the website."));
+    assert_eq!(*running.answers.1.lock().unwrap(), vec!["RESTORE".to_string()]);
+    {
+        let state = running.fake.state.lock().unwrap();
+        assert_eq!((state.sent.len(), state.sent[0].tx_type), (1, 4));
+        assert!(state.sent[0].data.is_empty());
+        assert_eq!(state.code[&running.owner], delegation(helix_signer_core::constants::IMPLEMENTATION));
+    }
+    // Connected already: done, nothing asked or sent.
+    let again = "tok_FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
+    running.fake.state.lock().unwrap().plans.insert(again.into(), restore_plan(&running.owner));
+    let (_, _, job) = running.call("POST", "/restore", Some(json!({"restoreToken": again})), Some(SITE), None, Some(&pairing));
+    let done = running.wait(job["jobId"].as_str().unwrap(), &pairing);
+    assert_eq!(done["state"], json!("done"), "{done}");
+    assert!(done["message"].as_str().unwrap().contains("nothing was signed"));
+    assert_eq!(running.answers.1.lock().unwrap().len(), 1);
+    assert_eq!(running.fake.state.lock().unwrap().sent.len(), 1);
+    // Another platform's delegation: the terminal has no confirmation for replacing it.
+    running.fake.delegate(&running.owner, "0xd3135d98a7036605c1dd0117524f22d689b6852a");
+    let foreign = "tok_GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG";
+    running.fake.state.lock().unwrap().plans.insert(foreign.into(), restore_plan(&running.owner));
+    let (_, _, job) = running.call("POST", "/restore", Some(json!({"restoreToken": foreign})), Some(SITE), None, Some(&pairing));
+    let failed = running.wait(job["jobId"].as_str().unwrap(), &pairing);
+    assert_eq!(failed["state"], json!("failed"), "{failed}");
+    assert!(failed["message"].as_str().unwrap().contains("another platform's contract"), "{failed}");
+    let grant = "tok_HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH";
+    running.fake.state.lock().unwrap().plans.insert(grant.into(), grant_plan(&running.owner, dai_power(), 7 * 86400, 256));
+    let (_, _, job) = running.call("POST", "/sign", Some(json!({"planToken": grant})), Some(SITE), None, Some(&pairing));
+    assert_eq!(running.wait(job["jobId"].as_str().unwrap(), &pairing)["state"], json!("failed"));
+    assert_eq!(running.answers.1.lock().unwrap().len(), 1);
+    assert_eq!(running.fake.state.lock().unwrap().sent.len(), 1);
+    // A restore token is required.
+    let (status, _, _) = running.call("POST", "/restore", Some(json!({"planToken": token})), Some(SITE), None, Some(&pairing));
+    assert_eq!(status, 400);
 }

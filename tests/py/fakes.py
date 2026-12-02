@@ -153,6 +153,26 @@ def revoke_plan(owner: str, grant_id: str, kind: str = "policy", implementation:
     }
 
 
+def restore_plan(owner: str, *, expires_at: str | None = None, implementation: str = c.IMPLEMENTATION) -> dict[str, Any]:
+    """A restore plan as the website serves it: re-delegate the wallet to the version 2 Diamond."""
+    from datetime import datetime, timedelta, timezone
+
+    expires = expires_at or (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+    return {
+        "schema": c.RESTORE_PLAN_SCHEMA,
+        "kind": "restore",
+        "chainId": 6714,
+        "owner": owner,
+        "implementation": implementation,
+        "to": owner,
+        "data": "0x",
+        "value": "0x0",
+        "expiresAt": expires,
+        "apiBase": API,
+        "reportUrl": f"{API}/api/signer/plans/{TOKEN}/report",
+    }
+
+
 def authority(entry: dict[str, Any]) -> str:
     """Recover an EIP-7702 authorization's signer."""
     message = b"\x05" + rlp.encode([entry["chainId"], bytes(entry["address"]), entry["nonce"]])

@@ -1,7 +1,9 @@
 //! Parse ``anubisauto://`` links opened from the website.
 //!
 //! ``anubisauto://sign?plan=<token>&api=<website API>``,
-//! ``anubisauto://revoke?plan=<token>&api=<website API>``, the install check
+//! ``anubisauto://revoke?plan=<token>&api=<website API>``,
+//! ``anubisauto://restore?plan=<token>&api=<website API>`` (re-delegate a
+//! wallet another platform took over, app 0.7.2), the install check
 //! ``anubisauto://ping?token=<token>&api=<website API>`` and
 //! ``anubisauto://grants?api=<website API>`` (opens the grants view, no
 //! token). Any web page can open such a link, so the API origin is accepted
@@ -43,6 +45,8 @@ pub enum LinkAction {
     Sign,
     /// Revoke one grant.
     Revoke,
+    /// Re-delegate the wallet to the version 2 Diamond.
+    Restore,
     /// Answer the install check.
     Ping,
     /// Open the grants view.
@@ -50,11 +54,12 @@ pub enum LinkAction {
 }
 
 impl LinkAction {
-    /// ``sign``, ``revoke``, ``ping`` or ``grants``.
+    /// ``sign``, ``revoke``, ``restore``, ``ping`` or ``grants``.
     pub fn as_str(&self) -> &'static str {
         match self {
             LinkAction::Sign => "sign",
             LinkAction::Revoke => "revoke",
+            LinkAction::Restore => "restore",
             LinkAction::Ping => "ping",
             LinkAction::Grants => "grants",
         }
@@ -82,6 +87,7 @@ pub fn parse_link(url: &str, allowed_apis: &[String], development: bool) -> Resu
     let action = match name.as_str() {
         "sign" => LinkAction::Sign,
         "revoke" => LinkAction::Revoke,
+        "restore" => LinkAction::Restore,
         "ping" => LinkAction::Ping,
         "grants" => LinkAction::Grants,
         _ => return Err(Error::coded(ErrorKind::Plan, crate::msg!("link.unknownAction", "Unknown link action {action}.", action = str_repr(&name)))),
@@ -152,6 +158,14 @@ mod tests {
             assert_eq!(parse_link(&format!("{scheme}://grants"), &[], false).unwrap().action, LinkAction::Grants);
             assert_eq!(parse_link(&format!("{scheme}:grants"), &[], false).unwrap().action, LinkAction::Grants);
             assert!(parse_link(&format!("{scheme}://grants?api=https://evil.example"), &[], false).is_err());
+            // A restore link is parsed like a revoke link: a plan token and the official website.
+            let restore = parse_link(&format!("{scheme}://restore?plan={TOKEN}&api=https%3A%2F%2Fanubis.sivilization.com"), &[], false).unwrap();
+            assert_eq!((restore.action, restore.token.as_str(), restore.api.as_str()), (LinkAction::Restore, TOKEN, DEFAULT_API));
+            assert_eq!(restore.action.as_str(), "restore");
+            assert_eq!(parse_link(&format!("{scheme}:RESTORE?plan={TOKEN}"), &[], false).unwrap().action, LinkAction::Restore);
+            for bad in [format!("{scheme}://restore"), format!("{scheme}://restore?plan=short"), format!("{scheme}://restore?token={TOKEN}"), format!("{scheme}://restore?plan={TOKEN}&api=https%3A%2F%2Fevil.example")] {
+                assert!(parse_link(&bad, &[], false).is_err(), "{bad}");
+            }
             let shouted = format!("{}://PING?token={PING}", scheme.to_uppercase());
             assert_eq!(parse_link(&shouted, &[], false).unwrap().action, LinkAction::Ping);
             for api in ["https%3A%2F%2Fanubis.sivilization.com.evil.example", "http%3A%2F%2Fanubis.sivilization.com", "https%3A%2F%2Fu%3Ap%40anubis.sivilization.com"] {

@@ -43,8 +43,8 @@ pub use constants::{production, Constants, GrantKind, CHAIN_ID, DEFAULT_API, DEF
 pub use custom::{CustomizeRequest, RuleChange};
 pub use error::{Error, ErrorKind, Result};
 pub use flow::{
-    customize, execute_grant_revoke, execute_revoke, execute_sign, load_constants, prepare_grant_revoke, prepare_revoke,
-    prepare_sign, Confirmer, Outcome, RevokeSource, Session, VerifiedPlan,
+    customize, execute_grant_revoke, execute_restore, execute_revoke, execute_sign, load_constants, prepare_grant_revoke,
+    prepare_restore, prepare_revoke, prepare_sign, Confirmer, Outcome, RevokeSource, Session, VerifiedPlan,
 };
 pub use keys::{create_keystore, derivation_path, keystore_json, load_key, Kdf, KeyMaterial, KeySource, Prompter, MNEMONIC_WARNING};
 pub use links::{parse_link, Link, LinkAction};
@@ -52,8 +52,8 @@ pub use message::{Message, Param, SiteText};
 pub use net::{HttpClient, HttpRequest, HttpResponse, Transport, TransportError};
 pub use ping::{send_ping, PingResult};
 pub use plan::{
-    amount, attestation_digest, check_token, offline_revoke, verify_attestation, verify_grant_plan, verify_revoke_plan,
-    GrantPlan, RevokePlan, Rule,
+    amount, attestation_digest, check_token, offline_revoke, verify_attestation, verify_grant_plan, verify_restore_plan,
+    verify_revoke_plan, GrantPlan, RestorePlan, RevokePlan, Rule,
 };
 pub use ruint::aliases::U256;
 pub use summary::{when, PlanKind, Summary};

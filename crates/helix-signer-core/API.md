@@ -87,7 +87,7 @@ any case (like `eth_utils.is_address`), `to_checksum()`/`Display` give EIP-55,
 ## Links (`anubisauto://`)
 
 ```rust
-pub enum LinkAction { Sign, Revoke, Ping, Grants }   // as_str(); serializes "sign" | ...
+pub enum LinkAction { Sign, Revoke, Restore, Ping, Grants }   // as_str(); serializes "sign" | ...
 pub struct Link { pub action: LinkAction, pub token: String, pub api: String }
 pub fn parse_link(url: &str, allowed_apis: &[String], development: bool) -> Result<Link>;
 pub mod links { pub const SCHEME: &str;              // "anubisauto": every link made uses it
@@ -253,14 +253,20 @@ pub mod custom {
 ## Flows
 
 ```rust
-pub enum VerifiedPlan { Grant(GrantPlan), Revoke(RevokePlan) }  // owner(), grant_id(), data()
+pub enum VerifiedPlan { Grant(GrantPlan), Revoke(RevokePlan), Restore(RestorePlan) }  // owner(), grant_id(), data()
 pub struct Session {                             // Clone; nothing is signed yet
     pub kind: PlanKind, pub plan: VerifiedPlan, pub rpc: net::Rpc, pub constants: Constants,
     pub state: AccountState, pub summary: Summary, pub api: Option<String>, pub token: Option<String>,
     pub transport: Transport, pub polling: chain::Polling /* receipt wait */, pub report_delay: Duration,
+    pub replace_foreign: Option<String>,         // the other platform's delegation the owner confirmed replacing
 }
-impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "REVOKE"
+impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "REVOKE" | "RESTORE"
                pub fn owner(&self) -> Address; pub fn grant(&self) -> Option<&GrantPlan>;
+               pub fn restore(&self) -> Option<&RestorePlan>;
+               pub fn foreign_delegation(&self) -> Option<&str>;   // grant/restore over another platform's contract
+               pub fn confirm_replace_foreign(&mut self);          // the owner's explicit confirmation
+               pub fn require_replace_confirmation(&self) -> Result<()>;  // Err(Flow, chain.otherDelegationReplace) without it
+               pub fn nothing_to_sign(&self) -> bool;              // a restore of a wallet already on v2
                pub fn summary_text(&self) -> String; }
 pub struct Outcome { pub tx_hash: String, pub tx_type: u8, pub block: u64, pub reported: bool,
                      pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value> }
@@ -274,14 +280,26 @@ pub enum RevokeSource { Plan { token: String, api: String },
                         Offline { owner: String, grant_id: String, kind: Option<GrantKind> /* None: detect */ } }
 pub fn prepare_revoke(rpc_url: &str, constants: &Constants, source: RevokeSource,
                       material: Option<&KeyMaterial>, transport: &Transport, log: Log) -> Result<Session>;
+pub fn prepare_restore(token: &str, api: &str, rpc_url: &str, constants: &Constants,
+                       material: Option<&KeyMaterial>, transport: &Transport, log: Log) -> Result<Session>;
+        // anubisauto-signer-plan/restore-1: kind "restore", chainId, owner, implementation = the pinned v2
+        // Diamond, to = owner, data = "0x", value 0, expiresAt (ISO 8601) not passed; v2 code hash checked
 pub fn execute_sign(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
 pub fn execute_revoke(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
+pub fn execute_restore(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
+        // restore: one type-4 self-call with no data authorizing the v2 Diamond (plain, v1, or another
+        // platform's delegation the owner confirmed replacing); on v2 already: Err(flow.alreadyConnected),
+        // nothing sent; then code = 0xef0100||v2 is checked and the hash reported like the other kinds.
         // consume and wipe the key. Plain EOA: one type-4 tx (authorization nonce = account nonce + 1),
         // for an install and for revoking a dormant grant still stored in an un-delegated account (the
         // grant is found with eth_getStorageAt at Helix7702Account's slots; the tx re-delegates, then
         // revokes), always authorizing the version 2 Diamond; delegated to the version 1 Diamond: an install
         // is the same type-4 tx moving the wallet to v2 (grants kept), a revocation a type-2 self-call on v1
-        // (whose code hash is checked); delegated to v2: type-2 self-call; elsewhere / contract: refused.
+        // (whose code hash is checked); delegated to v2: type-2 self-call; a contract: refused; delegated
+        // to another platform's contract: prepare_sign/prepare_restore show it (summary "Replaces:"), and
+        // signing refuses it unless session.confirm_replace_foreign() was called for that very delegation
+        // (read again when signing): then it is a plain account (type 4, authorization nonce + 1). A
+        // revocation never replaces it.
         // Gas: eth_estimateGas with authorizationList, else with a delegation state override, else a
         // fixed fallback; the DAI balance must cover gas x maxFeePerGas. Then receipt, on-chain checks
         // (code = 0xef0100||v2 after installs, v1 or v2 after revocations, PolicyGrantInstalled, policyGrants /

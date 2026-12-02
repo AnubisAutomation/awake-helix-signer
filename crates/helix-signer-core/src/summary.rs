@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::address::Address;
 use crate::chain::{AccountKind, AccountState};
 use crate::constants::{self as c, Constants, GrantKind};
-use crate::plan::{amount, GrantPlan, RevokePlan, Rule};
+use crate::plan::{amount, GrantPlan, RestorePlan, RevokePlan, Rule};
 use crate::pyfmt::{py_str, shifted_plain, truthy};
 
 /// Whether a session installs a grant or revokes one.
@@ -24,6 +24,8 @@ pub enum PlanKind {
     Grant,
     /// revokePolicyGrant / revokeGrant (REVOKE).
     Revoke,
+    /// Re-delegate the account to the version 2 Diamond (RESTORE).
+    Restore,
 }
 
 impl PlanKind {
@@ -32,6 +34,7 @@ impl PlanKind {
         match self {
             PlanKind::Grant => "grant",
             PlanKind::Revoke => "revoke",
+            PlanKind::Restore => "restore",
         }
     }
 }
@@ -227,6 +230,10 @@ pub struct GrantSummary {
     /// The version 1 Diamond the account moves from in the same transaction
     /// (its stored grants are kept), or None.
     pub moves_from: Option<Address>,
+    /// Another platform's contract (lowercase) the account is delegated to
+    /// now: this transaction replaces that delegation, after the owner
+    /// confirmed it. None for a plain or Helix account.
+    pub replaces: Option<String>,
     /// Whether a rule is of an Origin kind (version 2 only).
     pub origin_rules: bool,
     /// Whether the delegate's code hash was checked against the pinned one.
@@ -277,6 +284,25 @@ pub struct RevokeSummary {
     pub delegate_name: String,
 }
 
+/// What a restore does: delegate the account to the version 2 Diamond again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreSummary {
+    /// The pinned version 2 Diamond.
+    pub delegate: Address,
+    /// Whether its code hash was checked against the pinned one.
+    pub code_hash_verified: bool,
+    /// The account's delegation now: ``plain``, ``v1``, ``v2`` or ``other``.
+    pub from: AccountKind,
+    /// Its lowercase target ("" for a plain account).
+    pub previous: String,
+    /// True when it is another platform's contract: the transaction replaces
+    /// that delegation, after the owner confirmed it.
+    pub replaces_foreign: bool,
+    /// Already on the version 2 Diamond: nothing to sign.
+    pub already_connected: bool,
+}
+
 /// Everything the owner confirms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -305,6 +331,8 @@ pub struct Summary {
     pub grant: Option<GrantSummary>,
     /// Revocation details.
     pub revoke: Option<RevokeSummary>,
+    /// Restore details.
+    pub restore: Option<RestoreSummary>,
 }
 
 fn is_official(api: &str) -> bool {
@@ -344,6 +372,11 @@ impl Summary {
             if let Some(from) = &grant.moves_from {
                 lines.push(format!(
                     "Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"
+                ));
+            }
+            if let Some(foreign) = &grant.replaces {
+                lines.push(format!(
+                    "Replaces:    {foreign} (another platform's contract; its features on Anubis Chain stop for this wallet)"
                 ));
             }
             lines.push(format!("Session key: {} (this bot's own key, attested by the platform)", grant.session_key));
@@ -388,6 +421,26 @@ impl Summary {
             lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, self.balance));
             lines.push("After this the session key can no longer act for this grant.".into());
         }
+        if let Some(restore) = &self.restore {
+            lines.push(format!(
+                "Delegate:    {} (Helix7702 implementation, pinned{}",
+                restore.delegate,
+                if restore.code_hash_verified { ", code hash verified)" } else { ")" }
+            ));
+            lines.push(match restore.from {
+                AccountKind::Plain => "Delegation:  none now".to_string(),
+                AccountKind::V1 => format!("Delegation:  {} now (the version 1 Diamond; the grants stored in the account are kept)", restore.previous),
+                AccountKind::V2 => format!("Delegation:  {} now (already the version 2 Diamond: nothing to sign)", restore.previous),
+                _ => format!(
+                    "Replaces:    {} (another platform's contract; its features on Anubis Chain stop for this wallet)",
+                    restore.previous
+                ),
+            });
+            lines.push("Call:        none (no data): only the delegation changes".into());
+            lines.push("Value:       0 (no native value is sent)".into());
+            lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, self.balance));
+            lines.push("No funds move. The grants stored in the account act again.".into());
+        }
         lines
     }
 }
@@ -407,6 +460,7 @@ fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>,
         balance: dai(&state.balance),
         grant: None,
         revoke: None,
+        restore: None,
     }
 }
 
@@ -415,7 +469,10 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
     let mut summary = base(PlanKind::Grant, plan.owner, state, api, rpc_url, constants);
     let delegates = state.needs_authorization(true);
     let moves_from = (state.kind == AccountKind::V1).then_some(constants.implementation_v1);
-    summary.transaction = if moves_from.is_some() {
+    let replaces = state.foreign().map(str::to_string);
+    summary.transaction = if replaces.is_some() {
+        "ONE EIP-7702 type-4 transaction from the owner to itself: replace another platform's delegation with the version 2 Helix Diamond and install the grant".into()
+    } else if moves_from.is_some() {
         "ONE EIP-7702 type-4 transaction from the owner to itself: move the account from the version 1 to the version 2 Helix Diamond and install the grant".into()
     } else if delegates {
         "ONE EIP-7702 type-4 transaction from the owner to itself: delegate the account and install the grant".into()
@@ -441,6 +498,7 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
         delegates,
         delegate: plan.implementation,
         moves_from,
+        replaces,
         origin_rules: plan.rules.iter().any(Rule::is_origin),
         code_hash_verified: constants.implementation_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
         session_key: plan.session_key,
@@ -476,6 +534,29 @@ pub fn revoke_summary(plan: &RevokePlan, state: &AccountState, api: Option<&str>
         redelegates,
         delegate: state.delegate(constants, false),
         delegate_name: c::contract_name(&state.delegate(constants, false).to_checksum()).to_string(),
+    });
+    summary
+}
+
+/// Summarize a verified restore.
+pub fn restore_summary(plan: &RestorePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
+    let mut summary = base(PlanKind::Restore, plan.owner, state, api, rpc_url, constants);
+    let replaces_foreign = state.kind == AccountKind::Other;
+    let already_connected = state.kind == AccountKind::V2;
+    summary.transaction = if already_connected {
+        "none: the account is already delegated to the version 2 Helix Diamond".into()
+    } else if replaces_foreign {
+        "ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: replace another platform's delegation with the version 2 Helix Diamond".into()
+    } else {
+        "ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: delegate the account to the version 2 Helix Diamond again".into()
+    };
+    summary.restore = Some(RestoreSummary {
+        delegate: plan.implementation,
+        code_hash_verified: constants.implementation_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
+        from: state.kind,
+        previous: state.target.clone(),
+        replaces_foreign,
+        already_connected,
     });
     summary
 }

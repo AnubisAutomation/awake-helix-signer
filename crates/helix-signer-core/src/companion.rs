@@ -15,10 +15,14 @@
 //!   ``pairings.json`` (mode 0600 on POSIX).
 //! * **Local confirmation.** The key is unlocked once and wiped after the idle
 //!   timeout and on exit. Every authorization needs ``AUTHORIZE`` confirmed
-//!   locally; revocations need ``REVOKE`` unless ``--auto-confirm-revoke``.
+//!   locally; revocations need ``REVOKE`` unless ``--auto-confirm-revoke``;
+//!   restores need ``RESTORE``. An account delegated to another platform's
+//!   contract is refused here (replacing it needs the app's confirmation or
+//!   ``--replace-other-delegation`` on the command line).
 //!
 //! Endpoints: ``GET /health``, ``POST /pair {code}``, ``POST /sign
-//! {planToken}``, ``POST /revoke {revokeToken}``, ``GET /jobs/<id>``.
+//! {planToken}``, ``POST /revoke {revokeToken}``, ``POST /restore
+//! {restoreToken}``, ``GET /jobs/<id>``.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
@@ -566,7 +570,7 @@ impl Companion {
         }
     }
 
-    /// ``POST /sign`` and ``POST /revoke``: queue a job.
+    /// ``POST /sign``, ``POST /revoke`` and ``POST /restore``: queue a job.
     pub fn submit(&self, kind: &str, token: Option<&Value>, pairing: &Pairing) -> (u16, Value) {
         let Some(Value::String(token)) = token else { return (400, json!({"error": "Missing plan token."})) };
         let Ok(mut jobs) = self.jobs.lock() else { return (500, json!({"error": "Jobs are unavailable."})) };
@@ -626,17 +630,31 @@ impl Companion {
         let Some(job) = self.job_state(id) else { return };
         let log = |line: &str| (self.out)(line);
         let progress = |line: &crate::message::Message| (self.out)(&line.text);
-        let outcome = (|| -> Result<Option<flow::Outcome>> {
+        /// How a job ended without an error.
+        enum Ended {
+            Signed(flow::Outcome),
+            Cancelled,
+            /// A restore of a wallet already connected: nothing to sign.
+            Nothing,
+        }
+        let outcome = (|| -> Result<Ended> {
             if !self.keys.loaded() {
                 self.update(id, "unlocking", None, None);
                 log("A website request needs the key: unlock it below.");
             }
             let material = self.keys.unlock()?;
             self.update(id, "queued", None, None);
-            log(&format!("\nRequest from the website: {}", if job.kind == "grant" { "AUTHORIZE a hosted bot" } else { "REVOKE a grant" }));
+            let what = match job.kind.as_str() {
+                "grant" => "AUTHORIZE a hosted bot",
+                "restore" => "RESTORE the wallet's connection to Anubis Automation",
+                _ => "REVOKE a grant",
+            };
+            log(&format!("\nRequest from the website: {what}"));
             let config = &self.config;
             let session = if job.kind == "grant" {
                 flow::prepare_sign(&job.token, &config.api, &config.rpc_url, &config.constants, Some(&material), &config.transport, &progress)?
+            } else if job.kind == "restore" {
+                flow::prepare_restore(&job.token, &config.api, &config.rpc_url, &config.constants, Some(&material), &config.transport, &progress)?
             } else {
                 flow::prepare_revoke(
                     &config.rpc_url,
@@ -650,30 +668,40 @@ impl Companion {
             log(&"=".repeat(72));
             log(&session.summary_text());
             log(&"=".repeat(72));
+            // No confirmation for replacing another platform's delegation here.
+            session.require_replace_confirmation()?;
+            if session.nothing_to_sign() {
+                return Ok(Ended::Nothing);
+            }
             if job.kind == "revoke" && config.auto_confirm_revoke {
                 log("Auto-confirmed (--auto-confirm-revoke): a revocation only removes permissions.");
             } else {
                 self.update(id, "awaiting-confirmation", None, None);
                 if !self.confirmer.confirm(&session, session.confirm_word())? {
-                    return Ok(None);
+                    return Ok(Ended::Cancelled);
                 }
             }
             self.update(id, "broadcasting", None, None);
-            let outcome = if job.kind == "grant" {
-                flow::execute_sign(&session, material, &progress)?
-            } else {
-                flow::execute_revoke(&session, material, &progress)?
+            let outcome = match job.kind.as_str() {
+                "grant" => flow::execute_sign(&session, material, &progress)?,
+                "restore" => flow::execute_restore(&session, material, &progress)?,
+                _ => flow::execute_revoke(&session, material, &progress)?,
             };
             let _ = self.keys.unlock();
-            Ok(Some(outcome))
+            Ok(Ended::Signed(outcome))
         })();
         match outcome {
-            Ok(Some(outcome)) => {
+            Ok(Ended::Nothing) => {
+                let message = "Already connected to Anubis Automation; nothing was signed.";
+                self.update(id, "done", Some(message), None);
+                log(message);
+            }
+            Ok(Ended::Signed(outcome)) => {
                 let message = if outcome.reported { "Reported to the website." } else { "The dashboard detects it on chain." };
                 self.update(id, "done", Some(message), Some(&outcome.tx_hash));
                 log(&format!("Done: transaction {} (type {}, block {}).", outcome.tx_hash, outcome.tx_type, outcome.block));
             }
-            Ok(None) => {
+            Ok(Ended::Cancelled) => {
                 let message = "Cancelled in the terminal; nothing was signed.";
                 self.update(id, "cancelled", Some(message), None);
                 log(message);
@@ -773,16 +801,16 @@ impl Companion {
                     let (status, body) = self.pair(&site, &parsed);
                     return answer(status, body, Some(&site));
                 }
-                if path != "/sign" && path != "/revoke" {
+                if path != "/sign" && path != "/revoke" && path != "/restore" {
                     return answer(404, json!({"error": "Not found."}), Some(&site));
                 }
                 let Some(pairing) = self.verify(&site, "POST", &path, header, raw) else {
                     return answer(401, json!({"error": "Not paired or bad signature."}), Some(&site));
                 };
-                let (status, body) = if path == "/sign" {
-                    self.submit("grant", parsed.get("planToken"), &pairing)
-                } else {
-                    self.submit("revoke", parsed.get("revokeToken"), &pairing)
+                let (status, body) = match path.as_str() {
+                    "/sign" => self.submit("grant", parsed.get("planToken"), &pairing),
+                    "/restore" => self.submit("restore", parsed.get("restoreToken"), &pairing),
+                    _ => self.submit("revoke", parsed.get("revokeToken"), &pairing),
                 };
                 answer(status, body, Some(&site))
             }

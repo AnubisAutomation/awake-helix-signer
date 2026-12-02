@@ -102,7 +102,6 @@ fn delegated_account_uses_a_type2_self_call() {
 fn account_states_and_chains_that_are_refused() {
     type Setup = Box<dyn Fn(&World)>;
     let cases: Vec<(Setup, &str)> = vec![
-        (Box::new(|w: &World| w.fake.delegate(&w.owner, "0x9999999999999999999999999999999999999999")), "already delegated"),
         (Box::new(|w: &World| {
             w.fake.state.lock().unwrap().code.insert(w.owner, vec![0x60, 0x80]);
         }), "is a contract"),
@@ -757,4 +756,216 @@ fn revocations_must_name_the_wallets_own_diamond_and_its_code_is_checked() {
     world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
     world.prepare().unwrap();
     assert!(world.sent().is_empty());
+}
+
+// ------------------------------------------- another platform's delegation
+
+/// The contract of a "gasless swap" platform that delegated customers' wallets.
+const FOREIGN: &str = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
+const FOREIGN_B: &str = "0x9999999999999999999999999999999999999999";
+
+fn lines() -> (std::sync::Arc<std::sync::Mutex<Vec<helix_signer_core::Message>>>, impl Fn(&helix_signer_core::Message)) {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&lines);
+    (lines, move |line: &helix_signer_core::Message| sink.lock().unwrap().push(line.clone()))
+}
+
+#[test]
+fn a_grant_over_another_platforms_delegation_is_signed_only_after_the_owner_confirms_replacing_it() {
+    let world = world();
+    world.fake.delegate(&world.owner, FOREIGN);
+    let plan = grant_plan(&world.owner, dai_power(), 7 * 86400, 256);
+    world.serve(plan.clone());
+    // The plan is verified and the replacement is shown, not refused.
+    let mut session = world.prepare().unwrap();
+    assert_eq!(session.foreign_delegation(), Some(FOREIGN));
+    assert_eq!(session.summary.grant.as_ref().unwrap().replaces.as_deref(), Some(FOREIGN));
+    assert!(session.summary.grant.as_ref().unwrap().delegates);
+    let text = session.summary_text();
+    assert!(text.contains("replace another platform's delegation with the version 2 Helix Diamond and install the grant"), "{text}");
+    assert!(text.contains(&format!("Replaces:    {FOREIGN} (another platform's contract")), "{text}");
+    assert_eq!(serde_json::to_value(&session.summary).unwrap()["grant"]["replaces"], FOREIGN);
+    // Without the confirmation: the refusal of before, and nothing is sent.
+    let refused = session.require_replace_confirmation().unwrap_err();
+    assert_eq!((refused.kind(), refused.msg().code), (ErrorKind::Flow, "chain.otherDelegationReplace"));
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!((error.kind(), error.msg().code), (ErrorKind::Flow, "chain.otherDelegationReplace"), "{error}");
+    assert!(world.sent().is_empty());
+    // Confirmed: one type-4 transaction with the owner's authorization for the
+    // version 2 Diamond at nonce + 1 (the sender is the authority), like a plain account.
+    session.confirm_replace_foreign();
+    assert!(session.require_replace_confirmation().is_ok());
+    let (lines, log) = lines();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &log).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    assert!(outcome.reported);
+    let sent = world.sent();
+    assert_eq!((sent.len(), sent[0].nonce, sent[0].to), (1, 3, world.owner));
+    assert_eq!(sent[0].authorities, vec![(world.owner, 4, Address::constant(c::IMPLEMENTATION))]);
+    assert_eq!(hex::encode(&sent[0].data), plan["data"].as_str().unwrap()[2..]);
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+    assert_eq!(state.policy[&world.owner][plan["grantId"].as_str().unwrap()], session_key());
+    drop(state);
+    let lines = lines.lock().unwrap();
+    let confirmed = lines.iter().find(|line| line.code == "log.confirmedReplacedGrant").expect("replaced line");
+    assert_eq!(confirmed.param("foreign"), Some(FOREIGN));
+}
+
+#[test]
+fn only_the_delegation_the_owner_saw_is_replaced_and_a_wallet_taken_after_the_check_is_refused() {
+    // Confirmed for one platform; another one took the wallet before signing.
+    let world = world();
+    world.fake.delegate(&world.owner, FOREIGN);
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let mut session = world.prepare().unwrap();
+    session.confirm_replace_foreign();
+    world.fake.delegate(&world.owner, FOREIGN_B);
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!(error.msg().code, "chain.otherDelegationReplace");
+    assert_eq!(error.msg().param("target"), Some(FOREIGN_B));
+    assert!(world.sent().is_empty());
+    // Plain when checked (nothing confirmed), delegated elsewhere when signed.
+    let world = self::world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    assert_eq!(session.foreign_delegation(), None);
+    world.fake.delegate(&world.owner, FOREIGN);
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!(error.msg().code, "chain.otherDelegationReplace");
+    assert!(world.sent().is_empty());
+    // The confirmation never applies to a revocation, nor to a contract.
+    let world = self::world();
+    let grant = format!("0x{}", "cd".repeat(32));
+    world.fake.delegate(&world.owner, FOREIGN);
+    world.fake.state.lock().unwrap().policy.entry(world.owner).or_default().insert(grant.clone(), session_key());
+    world.serve(revoke_plan(&world.owner, &grant, GrantKind::Policy));
+    let source = RevokeSource::Plan { token: TOKEN.into(), api: API.into() };
+    let error = flow::prepare_revoke(RPC, &constants(), source, Some(&world.key), &world.fake.transport(), &quiet).unwrap_err();
+    assert_eq!(error.msg().code, "chain.otherDelegation");
+    let world = self::world();
+    world.fake.state.lock().unwrap().code.insert(world.owner, vec![0x60, 0x80]);
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    assert_eq!(world.prepare().unwrap_err().msg().code, "chain.contractAccount");
+}
+
+// ----------------------------------------------------------------- restore
+
+fn prepare_restore(world: &World) -> helix_signer_core::Result<Session> {
+    flow::prepare_restore(TOKEN, API, RPC, &constants(), Some(&world.key), &world.fake.transport(), &quiet).map(fast)
+}
+
+#[test]
+fn restore_redelegates_a_plain_version_1_or_confirmed_foreign_wallet_with_an_empty_type4_self_call() {
+    let grant = format!("0x{}", "0b".repeat(32));
+    for previous in [None, Some(c::IMPLEMENTATION_V1), Some(FOREIGN)] {
+        let world = world();
+        if let Some(target) = previous {
+            world.fake.delegate(&world.owner, target);
+        }
+        // The bot's grant is still stored in the account.
+        world.fake.state.lock().unwrap().policy.entry(world.owner).or_default().insert(grant.clone(), session_key());
+        world.serve(restore_plan(&world.owner));
+        let mut session = prepare_restore(&world).unwrap();
+        assert_eq!(session.confirm_word(), "RESTORE");
+        assert!(!session.nothing_to_sign());
+        let restore = session.summary.restore.clone().unwrap();
+        assert_eq!(restore.delegate, Address::constant(c::IMPLEMENTATION));
+        assert!(restore.code_hash_verified && !restore.already_connected);
+        let text = session.summary_text();
+        assert!(text.contains("Call:        none (no data): only the delegation changes"), "{text}");
+        assert!(text.contains("No funds move."), "{text}");
+        assert_eq!(serde_json::to_value(&session.summary).unwrap()["kind"], "restore");
+        if previous == Some(FOREIGN) {
+            assert!(restore.replaces_foreign);
+            assert_eq!(session.foreign_delegation(), Some(FOREIGN));
+            assert!(text.contains("replace another platform's delegation with the version 2 Helix Diamond"), "{text}");
+            assert_eq!(flow::execute_restore(&session, world.key.clone(), &quiet).unwrap_err().msg().code, "chain.otherDelegationReplace");
+            assert!(world.sent().is_empty());
+            session.confirm_replace_foreign();
+        } else {
+            assert!(!restore.replaces_foreign);
+            assert_eq!(session.foreign_delegation(), None);
+            assert!(text.contains("delegate the account to the version 2 Helix Diamond again"), "{text}");
+        }
+        let (lines, log) = lines();
+        let outcome = flow::execute_restore(&session, world.key.clone(), &log).unwrap();
+        assert_eq!(outcome.tx_type, 4);
+        assert!(outcome.reported);
+        let sent = world.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].sender, sent[0].to, sent[0].nonce), (world.owner, world.owner, 3));
+        assert!(sent[0].data.is_empty(), "a restore sends no call data");
+        assert_eq!(sent[0].authorities, vec![(world.owner, 4, Address::constant(c::IMPLEMENTATION))]);
+        let state = world.fake.state.lock().unwrap();
+        assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+        // Reported like the other kinds: POST reportUrl {"txHash": ...}.
+        assert_eq!(state.reports, vec![(TOKEN.to_string(), outcome.tx_hash.clone())]);
+        drop(state);
+        // The stored grant acts again (read through the Diamond's getter).
+        let rpc = helix_signer_core::net::Rpc::new(RPC, world.fake.transport().rpc.clone()).unwrap();
+        assert_eq!(helix_signer_core::chain::read_grant_key(&rpc, &world.owner, &grant, GrantKind::Policy).unwrap(), session_key());
+        assert!(lines.lock().unwrap().iter().any(|line| line.code == "log.confirmedRestore"));
+    }
+}
+
+#[test]
+fn restore_of_a_wallet_already_connected_signs_nothing() {
+    let world = world();
+    world.fake.delegate(&world.owner, c::IMPLEMENTATION);
+    world.serve(restore_plan(&world.owner));
+    let (lines, log) = lines();
+    let session = fast(flow::prepare_restore(TOKEN, API, RPC, &constants(), None, &world.fake.transport(), &log).unwrap());
+    assert!(session.nothing_to_sign());
+    assert!(session.summary.restore.as_ref().unwrap().already_connected);
+    assert!(session.summary_text().contains("already the version 2 Diamond: nothing to sign"));
+    assert!(lines.lock().unwrap().iter().any(|line| line.code == "flow.alreadyConnected"));
+    let error = flow::execute_restore(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!(error.msg().code, "flow.alreadyConnected");
+    assert!(world.sent().is_empty());
+    assert!(world.fake.state.lock().unwrap().reports.is_empty());
+}
+
+#[test]
+fn restore_plans_are_checked_like_the_others() {
+    // Another owner's key, a contract, a wrong or tampered Diamond, an expired plan.
+    let world = world();
+    world.serve(restore_plan(&world.owner));
+    let other = key("another owner");
+    let error = flow::prepare_restore(TOKEN, API, RPC, &constants(), Some(&other), &world.fake.transport(), &quiet).unwrap_err();
+    assert_eq!(error.msg().code, "flow.wrongKey");
+    // The key is checked again when it signs.
+    let world = self::world();
+    world.serve(restore_plan(&world.owner));
+    let session = fast(flow::prepare_restore(TOKEN, API, RPC, &constants(), None, &world.fake.transport(), &quiet).unwrap());
+    assert_eq!(flow::execute_restore(&session, other.clone(), &quiet).unwrap_err().msg().code, "flow.wrongKey");
+    assert!(world.sent().is_empty());
+    type Change = Box<dyn Fn(&World, &mut Value)>;
+    let cases: Vec<(Change, &str)> = vec![
+        (Box::new(|w: &World, _: &mut Value| { w.fake.state.lock().unwrap().code.insert(w.owner, vec![0x60, 0x80]); }), "is a contract"),
+        (Box::new(|_: &World, plan: &mut Value| plan["implementation"] = json!(c::IMPLEMENTATION_V1)), "version 1 Diamond"),
+        (Box::new(|_: &World, plan: &mut Value| plan["data"] = json!("0x12345678")), "exactly 0x"),
+        (Box::new(|_: &World, plan: &mut Value| plan["expiresAt"] = json!("2026-01-01T00:00:00+00:00")), "has expired"),
+        (Box::new(|_: &World, plan: &mut Value| plan["schema"] = json!(c::REVOKE_PLAN_SCHEMA)), "Unsupported plan schema"),
+        (Box::new(|w: &World, _: &mut Value| {
+            w.fake.state.lock().unwrap().code.insert(Address::constant(c::IMPLEMENTATION), b"\x00malicious".to_vec());
+        }), "code hash"),
+    ];
+    for (change, fragment) in cases {
+        let world = self::world();
+        let mut plan = restore_plan(&world.owner);
+        change(&world, &mut plan);
+        world.serve(plan);
+        let error = prepare_restore(&world).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Flow);
+        assert!(error.message().contains(fragment), "{fragment}: {error}");
+        assert!(world.sent().is_empty());
+    }
+    // A grant plan opened as a restore (and the other way round) is refused.
+    let world = self::world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    assert!(prepare_restore(&world).unwrap_err().message().contains("not a 'restore' plan"));
+    let world = self::world();
+    world.serve(restore_plan(&world.owner));
+    assert!(world.prepare().unwrap_err().message().contains("not a 'grant' plan"));
 }

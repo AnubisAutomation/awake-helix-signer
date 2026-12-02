@@ -170,6 +170,25 @@ pub struct RevokePlan {
     pub plan: Value,
 }
 
+/// A verified restore plan: re-delegate the owner's account to the pinned
+/// version 2 Diamond with a type-4 self-call that has no data and no value
+/// (the Diamond's ``receive`` accepts it). Only the delegation changes: the
+/// grants stored in the account act again.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePlan {
+    /// Owner EOA (also the call target).
+    pub owner: Address,
+    /// The pinned version 2 Diamond (the plan must name exactly it).
+    pub implementation: Address,
+    /// The call data: always ``0x``.
+    pub data: String,
+    /// When the website stops accepting the plan (Unix seconds).
+    pub expires_at: u64,
+    /// Raw plan.
+    pub plan: Value,
+}
+
 /// Python ``value == number`` for a JSON value (``True == 1``, ``6714.0 == 6714``).
 pub fn py_int_eq(value: &Value, number: u64) -> bool {
     match value {
@@ -608,6 +627,80 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
     })
 }
 
+/// Unix seconds of an ISO 8601 / RFC 3339 time (``2026-12-02T08:15:00.123456+00:00``,
+/// ``...Z``); a time without an offset is read as UTC.
+pub fn iso_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let moment = match text.parse::<jiff::Timestamp>() {
+        Ok(moment) => moment,
+        Err(_) => text.parse::<jiff::civil::DateTime>().ok()?.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp(),
+    };
+    u64::try_from(moment.as_second()).ok()
+}
+
+/// Verify a website restore plan completely: schema and kind, chain, the
+/// owner calls itself (``to`` is the owner) with no data and no value, the
+/// delegate is exactly the pinned version 2 Diamond, and the plan has not
+/// expired (``now``: chain time when known, otherwise this computer's clock).
+pub fn verify_restore_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<RestorePlan> {
+    let map = plan.as_object().ok_or_else(|| Error::plan("Plan is not a JSON object."))?;
+    let shown = get(map, "kind");
+    if shown.as_str() != Some("restore") {
+        return Err(Error::plan(format!("This is a {} plan, not a 'restore' plan.", py_repr(shown))));
+    }
+    let schema = get(map, "schema");
+    if schema.as_str() != Some(c::RESTORE_PLAN_SCHEMA) {
+        return Err(Error::plan(format!(
+            "Unsupported plan schema {}; update the signer from the website and create a new plan on the dashboard.",
+            py_repr(schema)
+        )));
+    }
+    let chain = get(map, "chainId");
+    if !py_int_eq(chain, constants.chain_id) || chain.is_boolean() {
+        return Err(Error::plan(format!("Wrong chain {}: only Anubis Chain {} is supported.", py_repr(chain), constants.chain_id)));
+    }
+    let owner = field_address(map.get("owner"), "owner")?;
+    if field_address(map.get("to"), "to")? != owner {
+        return Err(Error::plan("The call target is not the owner's own address."));
+    }
+    let value_ok = match map.get("value") {
+        None => true,
+        Some(Value::String(text)) => ["0x0", "0x", "0"].contains(&text.as_str()),
+        Some(Value::Number(n)) => n.as_u64() == Some(0),
+        Some(_) => false,
+    };
+    if !value_ok {
+        return Err(Error::plan("The plan moves native value; Anubis transactions must have value 0."));
+    }
+    if map.get("data").and_then(Value::as_str) != Some("0x") {
+        return Err(Error::plan("A restore sends no call data: the plan's data must be exactly 0x."));
+    }
+    let implementation = get(map, "implementation");
+    if implementation.is_null() {
+        return Err(Error::plan("Plan names no delegate implementation."));
+    }
+    let named = field_address(Some(implementation), "implementation")?;
+    if named != constants.implementation {
+        let why = if named == constants.implementation_v1 { " (that is the version 1 Diamond)" } else { "" };
+        return Err(Error::plan(format!(
+            "Wrong delegate {}{why}: a restore delegates only to the version 2 Helix7702 Diamond {}.",
+            py_str(implementation),
+            constants.implementation
+        )));
+    }
+    let expires_at = match map.get("expiresAt") {
+        Some(Value::String(text)) => iso_seconds(text),
+        _ => None,
+    }
+    .ok_or_else(|| Error::plan("The restore plan has no valid expiry (expiresAt)."))?;
+    if expires_at <= now.unwrap_or_else(unix_now) {
+        return Err(Error::plan(
+            "This restore plan has expired. Nothing was signed. Press the button on the website again to get a new one.",
+        ));
+    }
+    Ok(RestorePlan { owner, implementation: named, data: "0x".to_string(), expires_at, plan: plan.clone() })
+}
+
 /// Encode the owner's revocation call.
 pub fn revoke_calldata(grant_id: &str, grant_kind: &str) -> Result<String> {
     let kind = GrantKind::parse(grant_kind)
@@ -702,5 +795,89 @@ pub fn check_token(token: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::coded(ErrorKind::Plan, crate::msg!("plan.badToken", "The plan token is malformed; copy the whole command again.")))
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use serde_json::json;
+
+    const OWNER: &str = "0x814CEceE4ab7a2c37ED2F2C67bef5B325Ac53bDF";
+    const NOW: u64 = 1_796_200_000; // 2026-12-02T08:26:40Z
+
+    fn plan() -> Value {
+        json!({
+            "schema": "anubisauto-signer-plan/restore-1", "kind": "restore", "chainId": 6714, "owner": OWNER,
+            "implementation": c::IMPLEMENTATION, "to": OWNER, "data": "0x", "value": "0x0",
+            "expiresAt": "2026-12-02T08:41:40.123456+00:00", "apiBase": "https://anubis.sivilization.com",
+            "reportUrl": "https://anubis.sivilization.com/api/signer/plans/tok/report",
+        })
+    }
+
+    fn changed(key: &str, value: Value) -> Value {
+        let mut plan = plan();
+        if value.is_null() {
+            plan.as_object_mut().unwrap().remove(key);
+        } else {
+            plan[key] = value;
+        }
+        plan
+    }
+
+    #[test]
+    fn a_restore_plan_names_the_owner_the_version_2_diamond_and_nothing_else() {
+        let constants = c::production();
+        let verified = verify_restore_plan(&plan(), &constants, Some(NOW)).unwrap();
+        assert_eq!(verified.owner, Address::constant(OWNER));
+        assert_eq!(verified.implementation, constants.implementation);
+        assert_eq!(verified.data, "0x");
+        assert_eq!(verified.expires_at, NOW + 900);
+        // A missing value is 0, like the other plans; Z and a naive UTC time are read too.
+        assert!(verify_restore_plan(&changed("value", Value::Null), &constants, Some(NOW)).is_ok());
+        assert!(verify_restore_plan(&changed("expiresAt", json!("2026-12-02T08:41:40Z")), &constants, Some(NOW)).is_ok());
+        assert!(verify_restore_plan(&changed("expiresAt", json!("2026-12-02T08:41:40")), &constants, Some(NOW)).is_ok());
+        assert!(verify_restore_plan(&changed("owner", json!(OWNER.to_lowercase())), &constants, Some(NOW)).is_ok());
+    }
+
+    #[test]
+    fn everything_else_is_refused() {
+        let constants = c::production();
+        let other = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
+        let cases: Vec<(Value, &str)> = vec![
+            (changed("kind", json!("grant")), "not a 'restore' plan"),
+            (changed("kind", Value::Null), "not a 'restore' plan"),
+            (changed("schema", json!("anubisauto-signer-plan/2")), "Unsupported plan schema"),
+            (changed("schema", json!("anubisauto-signer-plan/restore-2")), "Unsupported plan schema"),
+            (changed("chainId", json!(1)), "Wrong chain"),
+            (changed("chainId", json!(true)), "Wrong chain"),
+            (changed("owner", json!("0x1234")), "owner is not an address"),
+            (changed("to", json!(other)), "not the owner's own address"),
+            (changed("to", Value::Null), "to is not an address"),
+            (changed("data", json!("0x00")), "exactly 0x"),
+            (changed("data", json!("0x12345678")), "exactly 0x"),
+            (changed("data", json!("")), "exactly 0x"),
+            (changed("data", Value::Null), "exactly 0x"),
+            (changed("value", json!("0x1")), "moves native value"),
+            (changed("value", json!(1)), "moves native value"),
+            (changed("value", json!(true)), "moves native value"),
+            (changed("implementation", Value::Null), "names no delegate"),
+            (changed("implementation", json!(c::IMPLEMENTATION_V1)), "version 1 Diamond"),
+            (changed("implementation", json!(other)), "Wrong delegate"),
+            (changed("expiresAt", Value::Null), "no valid expiry"),
+            (changed("expiresAt", json!("tomorrow")), "no valid expiry"),
+            (changed("expiresAt", json!(NOW + 900)), "no valid expiry"),
+            (changed("expiresAt", json!("2026-12-02T08:26:40Z")), "has expired"),
+            (changed("expiresAt", json!("2026-12-01T08:00:00+00:00")), "has expired"),
+            (json!([plan()]), "not a JSON object"),
+        ];
+        for (plan, fragment) in cases {
+            let error = verify_restore_plan(&plan, &constants, Some(NOW)).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Plan);
+            assert!(error.message().contains(fragment), "{fragment}: {}", error.message());
+        }
+        // A grant or revoke verifier refuses a restore plan.
+        assert!(verify_grant_plan(&plan(), &constants, Some(NOW)).unwrap_err().message().contains("not a 'grant' plan"));
+        assert!(verify_revoke_plan(&plan(), &constants).unwrap_err().message().contains("not a 'revoke' plan"));
     }
 }

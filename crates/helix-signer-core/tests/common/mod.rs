@@ -153,6 +153,17 @@ pub fn revoke_plan_naming(owner: &Address, grant_id: &str, kind: GrantKind, impl
     })
 }
 
+/// A restore plan as the website serves it (``anubisauto-signer-plan/restore-1``).
+pub fn restore_plan(owner: &Address) -> Value {
+    let expires = jiff::Timestamp::from_second((now() + 900) as i64).unwrap();
+    json!({
+        "schema": c::RESTORE_PLAN_SCHEMA, "kind": "restore", "chainId": 6714, "owner": owner.to_checksum(),
+        "implementation": c::IMPLEMENTATION, "to": owner.to_checksum(), "data": "0x", "value": "0x0",
+        "expiresAt": expires.to_string(), "apiBase": API,
+        "reportUrl": format!("{API}/api/signer/plans/{TOKEN}/report"),
+    })
+}
+
 /// The EIP-7702 delegation code of an account delegated to ``target``.
 pub fn delegation(target: &str) -> Vec<u8> {
     let mut code = hex::decode("ef0100").unwrap();

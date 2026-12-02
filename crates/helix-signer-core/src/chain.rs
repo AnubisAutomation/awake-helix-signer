@@ -15,7 +15,19 @@
 //!   storage layout is the same, so its grants are kept); a revocation is an
 //!   ordinary EIP-1559 self-call and leaves the delegation as it is;
 //! * delegated to the version 2 Diamond: an ordinary EIP-1559 self-call;
-//! * delegated to anything else, or a contract: refused.
+//! * delegated to another platform's contract: refused, except for a grant or
+//!   a restore that the owner explicitly confirmed replacing that delegation
+//!   for (the app's checkbox, ``--replace-other-delegation``). Then it is
+//!   handled like a plain account: one type-4 transaction carrying the
+//!   owner's authorization for the version 2 Diamond, authorization nonce
+//!   **plus one** (the sender is the authority whatever its code is). A
+//!   revocation never replaces it;
+//! * a contract: refused.
+//!
+//! A restore is a type-4 self-call with no data (the Diamond's ``receive``
+//! accepts it) whose only effect is the authorization: the account is
+//! delegated to the version 2 Diamond again, so the grants stored in it act
+//! again.
 //!
 //! Gas is paid in DAI (Anubis's native gas token).
 
@@ -42,6 +54,8 @@ pub const FALLBACK_GAS_BASE: u64 = 400_000;
 pub const FALLBACK_GAS_PER_RULE: u64 = 220_000;
 /// Revocation fallback.
 pub const REVOKE_FALLBACK_GAS: u64 = 120_000;
+/// Restore fallback (an empty self-call), on top of [`AUTHORIZATION_GAS`].
+pub const RESTORE_FALLBACK_GAS: u64 = 60_000;
 /// EIP-7702 PER_EMPTY_ACCOUNT_COST.
 pub const AUTHORIZATION_GAS: u64 = 25_000;
 
@@ -56,7 +70,8 @@ pub enum AccountKind {
     V1,
     /// Delegated to the pinned version 2 Diamond (the current one).
     V2,
-    /// Delegated elsewhere (refused).
+    /// Delegated to another platform's contract: refused, unless the owner
+    /// confirmed replacing it for a grant or a restore.
     Other,
     /// A contract (refused).
     Contract,
@@ -91,15 +106,22 @@ fn u256_string<S: serde::Serializer>(value: &U256, serializer: S) -> std::result
 impl AccountState {
     /// Whether a transaction for this account needs the owner's EIP-7702
     /// authorization for the version 2 Diamond: a plain account always (it is
-    /// delegated by the transaction), a version 1 account for a grant (it moves
-    /// to version 2); never for an account already on version 2, and never to
-    /// revoke on version 1.
+    /// delegated by the transaction), a version 1 account for a grant or a
+    /// restore (it moves to version 2), an account delegated to another
+    /// platform for a grant or a restore whose replacement the owner
+    /// confirmed ([`refuse_state`] refuses it otherwise); never for an
+    /// account already on version 2, and never to revoke on version 1.
     pub fn needs_authorization(&self, install: bool) -> bool {
         match self.kind {
             AccountKind::Plain => true,
-            AccountKind::V1 => install,
-            _ => false,
+            AccountKind::V1 | AccountKind::Other => install,
+            AccountKind::V2 | AccountKind::Contract => false,
         }
+    }
+
+    /// The other platform's contract this account is delegated to, if any.
+    pub fn foreign(&self) -> Option<&str> {
+        (self.kind == AccountKind::Other).then_some(self.target.as_str())
     }
 
     /// The reviewed Diamond the account uses for this transaction and after
@@ -196,11 +218,11 @@ fn check_delegate_code(rpc: &Rpc, delegate: &Address, expected: Option<&str>) ->
     Ok(())
 }
 
-/// Classify the owner's code and read its nonce and gas balance.
-pub fn account_state(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<AccountState> {
-    let owner_text = owner.to_checksum();
-    let code = py_str(&rpc.call("eth_getCode", json!([owner_text, "latest"]))?).to_lowercase();
-    let (kind, target) = if ["0x", "0x0", ""].contains(&code.as_str()) {
+/// Classify an account's code: its kind and the lowercase delegation target
+/// (for ``v1``/``v2``/``other``, else "").
+pub fn classify_code(code: &str, constants: &Constants) -> (AccountKind, String) {
+    let code = code.to_lowercase();
+    if ["0x", "0x0", ""].contains(&code.as_str()) {
         (AccountKind::Plain, String::new())
     } else if code.starts_with(DELEGATION_PREFIX) && code.chars().count() == 48 {
         let target = format!("0x{}", &code[8..]);
@@ -214,18 +236,38 @@ pub fn account_state(rpc: &Rpc, owner: &Address, constants: &Constants) -> Resul
         (kind, target)
     } else {
         (AccountKind::Contract, String::new())
-    };
+    }
+}
+
+/// Read an account's code and classify it ([`classify_code`]).
+pub fn delegation_of(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<(AccountKind, String)> {
+    let code = py_str(&rpc.call("eth_getCode", json!([owner.to_checksum(), "latest"]))?);
+    Ok(classify_code(&code, constants))
+}
+
+/// Classify the owner's code and read its nonce and gas balance.
+pub fn account_state(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<AccountState> {
+    let owner_text = owner.to_checksum();
+    let (kind, target) = delegation_of(rpc, owner, constants)?;
     let nonce = quantity_u64(&rpc.call("eth_getTransactionCount", json!([owner_text, "pending"]))?)?;
     let balance = quantity(&rpc.call("eth_getBalance", json!([owner_text, "latest"]))?)?;
     Ok(AccountState { kind, target, nonce, balance })
 }
 
-/// Why the account state forbids signing, or None. Installs and revocations
-/// follow the same rule (``_install`` is kept for callers): a plain account is
-/// delegated by the transaction itself, a foreign delegation or a contract is
-/// refused.
-pub fn refuse_state(state: &AccountState, _install: bool) -> Option<Message> {
+/// Why the account state forbids signing, or None. A plain account is
+/// delegated by the transaction itself; a contract is refused. An account
+/// delegated to another platform's contract is refused, except for a grant
+/// or a restore (``install``) whose replacement of that delegation the owner
+/// explicitly confirmed (``replace_foreign``): it is then handled like a
+/// plain account. A revocation never replaces it.
+pub fn refuse_state(state: &AccountState, install: bool, replace_foreign: bool) -> Option<Message> {
     match state.kind {
+        AccountKind::Other if install && replace_foreign => None,
+        AccountKind::Other if install => Some(crate::msg!(
+            "chain.otherDelegationReplace",
+            "This account is delegated (EIP-7702) to another platform's contract, {target}. Signing here replaces that delegation with Anubis Automation's reviewed contract, and the other platform's features on Anubis Chain then stop working for this wallet. The signer does this only after you confirm it: tick the box in the app, or add --replace-other-delegation on the command line.",
+            target = state.target.as_str()
+        )),
         AccountKind::Other => Some(crate::msg!(
             "chain.otherDelegation",
             "This account is already delegated (EIP-7702) to another contract, {target}. The signer never overwrites someone else's delegation: that contract may hold your wallet's settings or funds logic. Remove that delegation with the wallet that set it, or use a different (dedicated) account.",
@@ -461,7 +503,8 @@ pub fn detect_stored_grant_kind(rpc: &Rpc, state: &AccountState, owner: &Address
     Ok(None)
 }
 
-fn delegation_code(delegate: &Address) -> String {
+/// The code of an account delegated (EIP-7702) to ``delegate``, lowercase.
+pub fn delegation_code(delegate: &Address) -> String {
     format!("{DELEGATION_PREFIX}{}", &delegate.to_lower()[2..])
 }
 
@@ -476,6 +519,19 @@ pub fn verify_revoke(rpc: &Rpc, owner: &Address, grant_id: &str, kind: GrantKind
     }
     if !read_grant_key(rpc, owner, grant_id, kind)?.is_zero() {
         return Err(Error::chain("The grant still has a session key after the transaction."));
+    }
+    Ok(())
+}
+
+/// After a restore: the account is delegated to the version 2 Diamond.
+pub fn verify_restore(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<()> {
+    let code = py_str(&rpc.call("eth_getCode", json!([owner.to_checksum(), "latest"]))?).to_lowercase();
+    if code != delegation_code(&constants.implementation) {
+        let shown: String = code.chars().take(60).collect();
+        return Err(Error::chain(format!(
+            "After the transaction the account code is {shown}, not the Helix delegation (version 2 Diamond {}).",
+            constants.implementation
+        )));
     }
     Ok(())
 }
@@ -520,4 +576,79 @@ pub fn detect_grant_kind(rpc: &Rpc, owner: &Address, grant_id: &str) -> Result<O
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::{IMPLEMENTATION, IMPLEMENTATION_V1};
+
+    const FOREIGN: &str = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
+
+    fn state(kind: AccountKind, target: &str) -> AccountState {
+        AccountState { kind, target: target.to_string(), nonce: 7, balance: U256::from(1u64) }
+    }
+
+    #[test]
+    fn classifies_codes() {
+        let constants = c::production();
+        let delegated = |target: &str| format!("0xef0100{}", &target.to_lowercase()[2..]);
+        assert_eq!(classify_code("0x", &constants), (AccountKind::Plain, String::new()));
+        assert_eq!(classify_code("", &constants).0, AccountKind::Plain);
+        assert_eq!(classify_code(&delegated(IMPLEMENTATION), &constants).0, AccountKind::V2);
+        assert_eq!(classify_code(&delegated(IMPLEMENTATION_V1).to_uppercase().replace("0XEF", "0xef"), &constants).0, AccountKind::V1);
+        assert_eq!(classify_code(&delegated(FOREIGN), &constants), (AccountKind::Other, FOREIGN.to_string()));
+        assert_eq!(classify_code("0x6080604052", &constants).0, AccountKind::Contract);
+        assert_eq!(delegation_code(&Address::constant(IMPLEMENTATION)), delegated(IMPLEMENTATION));
+    }
+
+    #[test]
+    fn a_foreign_delegation_is_replaced_only_for_a_confirmed_grant_or_restore() {
+        let other = state(AccountKind::Other, FOREIGN);
+        // Without the owner's confirmation: refused, with the replace explanation for a grant.
+        let refused = refuse_state(&other, true, false).unwrap();
+        assert_eq!(refused.code, "chain.otherDelegationReplace");
+        assert!(refused.text.contains(FOREIGN) && refused.text.contains("--replace-other-delegation"), "{}", refused.text);
+        // Confirmed: like a plain account.
+        assert_eq!(refuse_state(&other, true, true), None);
+        // A revocation never replaces it, confirmed or not.
+        assert_eq!(refuse_state(&other, false, false).unwrap().code, "chain.otherDelegation");
+        assert_eq!(refuse_state(&other, false, true).unwrap().code, "chain.otherDelegation");
+        // A contract stays refused; the reviewed states are signed.
+        for (install, replace) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(refuse_state(&state(AccountKind::Contract, ""), install, replace).unwrap().code, "chain.contractAccount");
+            for kind in [AccountKind::Plain, AccountKind::V1, AccountKind::V2] {
+                assert_eq!(refuse_state(&state(kind, ""), install, replace), None, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_replaced_foreign_delegation_is_authorized_and_delegated_like_a_plain_account() {
+        let constants = c::production();
+        let other = state(AccountKind::Other, FOREIGN);
+        assert!(other.needs_authorization(true));
+        assert!(!other.needs_authorization(false));
+        assert_eq!(other.delegate(&constants, true), constants.implementation);
+        assert_eq!(other.foreign(), Some(FOREIGN));
+        assert_eq!(state(AccountKind::Plain, "").foreign(), None);
+        for (kind, install, needs) in [
+            (AccountKind::Plain, true, true),
+            (AccountKind::Plain, false, true),
+            (AccountKind::V1, true, true),
+            (AccountKind::V1, false, false),
+            (AccountKind::V2, true, false),
+            (AccountKind::Contract, true, false),
+        ] {
+            assert_eq!(state(kind, "").needs_authorization(install), needs, "{kind:?} {install}");
+        }
+        // The owner sends the transaction itself: its nonce is used by the
+        // transaction first, so the authorization carries nonce + 1, whatever
+        // the account was delegated to.
+        let key = KeyMaterial::from_private_key(&"42".repeat(32)).unwrap();
+        let authorization = sign_authorization(&key, &constants, other.nonce).unwrap();
+        assert_eq!(authorization.nonce, 8);
+        assert_eq!(authorization.address, constants.implementation);
+        assert_eq!(authorization.chain_id, constants.chain_id);
+    }
 }
