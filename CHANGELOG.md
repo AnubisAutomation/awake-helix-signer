@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.7.2 (test build, 2026-12-02; not a GitHub release)
+
+For owners whose wallet another platform took over (for example a "gasless
+swap" app on Anubis Chain that delegated it with EIP-7702): the bots stopped,
+and the signer refused to touch that delegation.
+
+- **Replace another platform's connection, after a clear warning (owner
+  decision).** A grant plan for a wallet delegated to another platform's
+  contract is no longer refused outright: New grant shows *This wallet is being
+  used by another platform*, the platform's short address, what replacing it
+  means (that platform's features on Anubis Chain stop; using it again may
+  switch the wallet back and stop the bots), and a box *I understand: remove
+  the other platform's connection and use Anubis Automation*. Sign stays
+  disabled until the box is ticked, in addition to the typed word. The core
+  signs only with that confirmation (`Session::confirm_replace_foreign`), reads
+  the chain again when it signs and replaces only the delegation the owner saw;
+  the account is then handled like a plain one (one type-4 transaction, the
+  owner's authorization for the pinned version 2 Diamond at nonce + 1). The
+  command line refuses it as before unless `--replace-other-delegation` is
+  given (`sign`, `restore`, `open`); the background signer (`serve`) keeps
+  refusing it. Revocations never replace a foreign delegation; a contract is
+  refused. The pinned constants, the code-hash check, the calldata decoding and
+  the typed words are unchanged.
+- **Restore (new request).** `anubisauto://restore?plan=<token>&api=<website>`
+  (and the paste / QR plan code, `anubisauto-signer restore --plan`, `open`,
+  and the companion's `POST /restore {restoreToken}`) re-connects a wallet
+  another platform took: the plan (`anubisauto-signer-plan/restore-1`: kind
+  `restore`, chain 6714, `implementation` = the pinned version 2 Diamond,
+  `to` = owner, `data` `0x`, value 0, `expiresAt` not passed) is checked like
+  the others, then one type-4 self-call with no data carries the owner's
+  authorization for the version 2 Diamond; the grants stored in the account act
+  again. Typed word `RESTORE`; another platform's delegation needs the same box;
+  a wallet already on version 2 shows *already connected, nothing to sign*. The
+  transaction hash is reported like the other kinds.
+- **Check wallet connections (new).** A wallet the app authorized a bot for or
+  restored is kept on a small list (its address only, never a key). Android:
+  WorkManager reads each wallet's code every 15 minutes (network required) and,
+  when it was connected to a reviewed Diamond and no longer is, posts one local
+  notification per change (tapping it opens the website's My bots); Android
+  13+ asks for the notification permission after the first authorization, not
+  at start. iOS: the same check as a background app refresh when iOS allows it
+  (`BGTaskSchedulerPermittedIdentifiers`, background mode `fetch`) with a local
+  notification, and on every return to the foreground. Desktop: the app checks
+  when it starts and when its window gets the focus. A notice in the window
+  names the wallet with *Open the website* and *Stop checking this wallet*;
+  Settings has *Check wallet connections in the background* and the list. New
+  `tauri-plugin-walletwatch` (Kotlin + Swift, no push service, no Firebase) in
+  `app/src-tauri/plugins/walletwatch`.
+
 ## 0.7.1 (test build, 2026-12-02; not a GitHub release)
 
 The app is three sections, always shown top to bottom; everything a request
