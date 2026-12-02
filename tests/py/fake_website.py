@@ -24,7 +24,33 @@ from eth_utils import to_checksum_address
 
 import fakes
 import signer_constants as c
-from signer_constants import amount
+from signer_constants import MAX_CALLS, amount
+
+# The website's recommendation for the fakes: the bot runs twice a day, each
+# run uses one operation per rule; calls = rules x 2 x (days + 1).
+RUNS_PER_DAY = 2
+DAY = 86400
+
+
+def recommended_calls(rules: int, until: int, now: int) -> int:
+    """The call count the website recommends for an expiry (rules x runs per day x (days + 1))."""
+    days = max(1, -(-(until - now) // DAY))
+    return min(MAX_CALLS, rules * RUNS_PER_DAY * (days + 1))
+
+
+def slider_bounds(rules: int, until: int, default_until: int, now: int, calls_max: int) -> dict[str, Any]:
+    """The bounds of a website that sends its clock and recommendations (app 0.7.3)."""
+    full_days = MAX_CALLS // (rules * RUNS_PER_DAY) - 1
+    return {
+        "now": now,
+        "validUntil": {
+            "min": now + 3600, "max": now + 90 * DAY, "default": default_until,
+            "defaultDays": max(1, round((default_until - now) / DAY)), "fullCallsUntil": now + full_days * DAY,
+        },
+        "remainingCalls": {"min": rules, "max": calls_max, "default": recommended_calls(rules, until, now)},
+        "runsPerDay": RUNS_PER_DAY,
+        "oneRun": False,
+    }
 
 
 def _gone(url: str, http_status: int, error: str, /, **extra: Any) -> HTTPError:
@@ -251,13 +277,19 @@ class Website:
                 url, 400, "到期時間超出範圍。", errorEn=f"The expiry must be between {minimum} and {maximum}.",
                 code="bounds.expiry", params={"min": minimum, "next": minimum - 3600, "max": maximum, "days": 90},
             )
-        calls = int(options.get("remainingCalls") or default_calls)
+        if options.get("remainingCalls"):
+            calls = int(options["remainingCalls"])
+        elif options.get("validUntil"):
+            # A new expiry without a call count: the count recommended for it.
+            calls = recommended_calls(len(rules), until, now)
+        else:
+            calls = default_calls
         most = max(default_calls, len(rules) * 4 * ((max(until, default_until) - now) // 86400 + 2))
-        if not len(rules) <= calls <= min(4096, most):
+        if not len(rules) <= calls <= min(MAX_CALLS, most):
             raise _gone(
-                url, 400, "呼叫次數超出範圍。", errorEn=f"The call count must be between {len(rules)} and {min(4096, most)}.",
+                url, 400, "呼叫次數超出範圍。", errorEn=f"The call count must be between {len(rules)} and {min(MAX_CALLS, most)}.",
                 code="bounds.calls",
-                params={"min": len(rules), "max": min(4096, most), "perRuleDay": 4, "days": (max(until, default_until) - now) // 86400 + 2, "cap": 4096},
+                params={"min": len(rules), "max": min(MAX_CALLS, most), "perRuleDay": 4, "days": (max(until, default_until) - now) // 86400 + 2, "cap": MAX_CALLS},
             )
         decimals = [18] * len(rules)
         for change in options.get("rules") or []:
@@ -292,8 +324,7 @@ class Website:
             ],
             "customization": {"customized": ["edited"]},
             "bounds": {
-                "validUntil": {"min": minimum, "max": maximum, "default": default_until},
-                "remainingCalls": {"min": len(rules), "max": min(4096, most), "default": default_calls},
+                **slider_bounds(len(rules), until, default_until, now, min(MAX_CALLS, most)),
                 "rules": [
                     {
                         "index": index, "method": shown["method"], "unit": "DAI",

@@ -969,3 +969,20 @@ fn restore_plans_are_checked_like_the_others() {
     world.serve(restore_plan(&world.owner));
     assert!(world.prepare().unwrap_err().message().contains("not a 'grant' plan"));
 }
+
+#[test]
+fn a_grant_may_allow_up_to_65536_calls() {
+    // 0.7.3: the call count follows the authorization days (an hourly bot for
+    // 90 days needs more than the former 4096); the contract stores a uint32.
+    assert_eq!(c::MAX_CALLS, 65536);
+    let world = world();
+    for (calls, accepted) in [(65536u64, true), (65537, false), (4097, true)] {
+        let plan = grant_plan(&world.owner, dai_power(), 90 * 86400, calls);
+        let verified = helix_signer_core::verify_grant_plan(&plan, &constants(), None);
+        match (accepted, verified) {
+            (true, Ok(plan)) => assert_eq!(plan.remaining_calls, calls),
+            (false, Err(error)) => assert!(error.message().contains("Grant allows 65537 calls; the maximum is 65536."), "{error}"),
+            (_, other) => panic!("{calls}: {other:?}"),
+        }
+    }
+}

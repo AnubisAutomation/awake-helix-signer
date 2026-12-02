@@ -267,8 +267,11 @@ pub const MAX_VALIDITY_SECONDS: u64 = MAX_GRANT_DAYS * 86400 + 3600;
 pub const MIN_REMAINING_SECONDS: u64 = 600;
 /// validAfter may lie at most this far in the future.
 pub const MAX_START_DELAY_SECONDS: u64 = 600;
-/// Total bot operations a grant may allow.
-pub const MAX_CALLS: u64 = 4096;
+/// Total bot operations a grant may allow (65536 since 0.7.3, the website's
+/// cap too: the call count follows the authorization days, rules x runs per
+/// rule per day x days, so a long hourly grant fits; the contract stores it as
+/// uint32).
+pub const MAX_CALLS: u64 = 65536;
 /// Rules per grant.
 pub const MAX_RULES: usize = 16;
 /// Swap/activation deadline bound.

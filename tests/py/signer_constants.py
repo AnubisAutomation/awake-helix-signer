@@ -79,6 +79,8 @@ PLAN_SCHEMA = "anubisauto-signer-plan/2"
 REVOKE_PLAN_SCHEMA = "anubisauto-signer-plan/1"
 # A restore re-delegates a wallet another platform took over (app 0.7.2).
 RESTORE_PLAN_SCHEMA = "anubisauto-signer-plan/restore-1"
+# Total bot operations a grant may allow (the website caps it the same; 4096 before 0.7.3).
+MAX_CALLS = 65536
 # The signers before 0.7.0 used these; revocations still accept them.
 LEGACY_REVOKE_PLAN_SCHEMAS = ("awake-helix-signer-plan/1", "awake-helix-signer-plan/2")
 ATTESTATION_VERSION = 1

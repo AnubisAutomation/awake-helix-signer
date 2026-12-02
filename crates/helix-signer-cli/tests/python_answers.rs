@@ -28,6 +28,11 @@
 //! revoke plans and links are kept as recorded, with the legacy
 //! `awake-helix-signer-plan/1`, `/2` and `awakehelix://` names the signer still
 //! accepts, and each is repeated with the new names (2223 cases from 1831).
+//!
+//! Signer 0.7.3 (up to 65536 calls per grant, was 4096) rewrote the 6
+//! expectations whose answer changed on purpose: the two grants with 4097
+//! calls now verify, the grant with 0 calls names the new maximum, and the
+//! three constants hashes (they hash `maxCalls`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
