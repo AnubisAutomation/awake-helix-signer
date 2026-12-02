@@ -54,7 +54,7 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
   switch (event.type) {
     case "open":
       if (requestBusy(state)) return state;
-      if (event.link.action === "sign" || event.link.action === "revoke") {
+      if (event.link.action === "sign" || event.link.action === "revoke" || event.link.action === "restore") {
         return { phase: "ready", link: event.link, message: { key: "request.checking" } };
       }
       return { phase: "empty" };
@@ -72,7 +72,9 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
         phase: "verified",
         link: state.link,
         session: event.session,
-        message: { key: "request.verified", params: { word: event.session.confirmWord } },
+        message: event.session.nothingToSign
+          ? { key: "request.alreadyConnected", tone: "ok" }
+          : { key: "request.verified", params: { word: event.session.confirmWord } },
       };
     case "apply":
       return state.phase === "verified" && state.session.editor ? { phase: "applying", link: state.link, session: state.session } : state;
@@ -81,7 +83,7 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
       if (state.phase !== "applying") return state;
       return { phase: "verified", link: state.link, session: state.session, message: refusal(event.message) };
     case "sign":
-      return state.phase === "verified" ? { phase: "signing", link: state.link, session: state.session } : state;
+      return state.phase === "verified" && !state.session.nothingToSign ? { phase: "signing", link: state.link, session: state.session } : state;
     case "signed":
       return state.phase === "signing" ? { phase: "done", link: state.link, result: event.result } : state;
     case "failed":
@@ -94,9 +96,17 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
   }
 }
 
-/** Whether the Sign button may be pressed. */
-export function canSign(state: RequestState, editorDirty: boolean): boolean {
-  return state.phase === "verified" && !editorDirty;
+/** The other platform's contract a verified plan would replace (the owner must tick the box), or null. */
+export function foreignOf(state: RequestState): string | null {
+  return "session" in state ? state.session.foreignDelegation ?? null : null;
+}
+
+/** Whether the Sign button may be pressed: a verified plan with something to
+ * sign, no unapplied edit, and, when the wallet is connected to another
+ * platform, the box ticked that replaces that connection. */
+export function canSign(state: RequestState, editorDirty: boolean, foreignConfirmed = false): boolean {
+  if (state.phase !== "verified" || editorDirty || state.session.nothingToSign) return false;
+  return !state.session.foreignDelegation || foreignConfirmed;
 }
 
 /** Whether the typed word matches exactly (surrounding spaces are ignored, case is not). */

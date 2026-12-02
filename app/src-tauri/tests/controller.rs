@@ -35,6 +35,7 @@ fn summary(kind: PlanKind) -> Summary {
         balance: "1 DAI".into(),
         grant: None,
         revoke: None,
+        restore: None,
     }
 }
 
@@ -78,6 +79,10 @@ struct Mock {
     on_revoke: Mutex<Option<Hook>>,
     /// Rows listed after the three default ones.
     extra: Mutex<Vec<GrantRowView>>,
+    /// The wallet is delegated to another platform's contract (shown in the plan).
+    foreign: Mutex<Option<String>>,
+    /// A restore of a wallet already connected.
+    connected: AtomicBool,
 }
 
 impl Mock {
@@ -147,7 +152,7 @@ impl Core for MockCore {
     fn parse_link(&self, url: &str) -> Result<LinkInfo, CommandError> {
         let rest = helix_signer_core::links::SCHEMES.iter().find_map(|scheme| url.strip_prefix(&format!("{scheme}://")));
         let action = rest.and_then(|rest| rest.split('?').next()).unwrap_or_default();
-        if !["sign", "revoke", "ping", "grants"].contains(&action) {
+        if !["sign", "revoke", "restore", "ping", "grants"].contains(&action) {
             return Err(refused("Not an anubisauto:// link."));
         }
         let api = if url.contains("api=http://127.0.0.1") { "http://127.0.0.1:9".to_string() } else { API.to_string() };
@@ -181,7 +186,12 @@ impl Core for MockCore {
         if self.0.fail_prepare.load(Ordering::SeqCst) {
             return Err(refused("The plan's delegate is not the pinned Helix7702 implementation."));
         }
-        Ok(Session { kind: if link.action == "sign" { "grant" } else { "revoke" }, calls: 256, grant: "0xg".into() })
+        let kind = match link.action.as_str() {
+            "sign" => "grant",
+            "restore" => "restore",
+            _ => "revoke",
+        };
+        Ok(Session { kind, calls: 256, grant: "0xg".into() })
     }
     fn customize(&self, session: &Session, request: &Value, _: Log) -> Result<Session, CommandError> {
         self.0.record(format!("customize {request}"));
@@ -197,23 +207,41 @@ impl Core for MockCore {
     fn session_view(&self, session: &Session) -> SessionView {
         SessionView {
             kind: session.kind.into(),
-            confirm_word: if session.kind == "grant" { "AUTHORIZE" } else { "REVOKE" }.into(),
+            confirm_word: match session.kind {
+                "grant" => "AUTHORIZE",
+                "restore" => "RESTORE",
+                _ => "REVOKE",
+            }
+            .into(),
             summary: format!("Calls: at most {} bot operations in total", session.calls),
-            summary_data: summary(if session.kind == "grant" { PlanKind::Grant } else { PlanKind::Revoke }),
+            summary_data: summary(match session.kind {
+                "grant" => PlanKind::Grant,
+                "restore" => PlanKind::Restore,
+                _ => PlanKind::Revoke,
+            }),
             editor: (session.kind == "grant").then(|| EditorPlan {
                 valid_until: 1,
                 remaining_calls: session.calls,
                 bounds: EditorBounds::default(),
                 rules: Vec::new(),
             }),
+            foreign_delegation: (session.kind != "revoke").then(|| self.0.foreign.lock().unwrap().clone()).flatten(),
+            nothing_to_sign: session.kind == "restore" && self.0.connected.load(Ordering::SeqCst),
         }
     }
-    fn execute(&self, session: &Session, mut key: Key, log: Log) -> Result<SignResult, CommandError> {
+    fn execute(&self, session: &Session, mut key: Key, replace_foreign: bool, log: Log) -> Result<SignResult, CommandError> {
         assert!(!key.wiped.load(Ordering::SeqCst));
-        self.0.record(format!("execute {}", session.calls));
+        self.0.record(format!("execute {}{}", session.calls, if replace_foreign { " replacing" } else { "" }));
         log(&line("Broadcasting ..."));
         self.wipe(&mut key);
-        Ok(SignResult { tx_hash: "0xtx".into(), block: 101, reported: true, report_message: String::new() })
+        Ok(SignResult {
+            tx_hash: "0xtx".into(),
+            block: 101,
+            reported: true,
+            report_message: String::new(),
+            kind: session.kind.into(),
+            owner: OWNER.into(),
+        })
     }
     fn website(&self, api: &str) -> Result<Site, CommandError> {
         self.0.record(format!("website {api}"));
@@ -386,6 +414,60 @@ fn revoke_link_and_grant_edit_rules() {
     assert!(controller.customize(&json!({})).unwrap_err().message.contains("Only a grant"));
     assert!(controller.sign("AUTHORIZE").is_err());
     assert_eq!(controller.sign("REVOKE").unwrap().tx_hash, "0xtx");
+}
+
+#[test]
+fn restore_link_needs_restore_typed_and_a_connected_wallet_signs_nothing() {
+    let (controller, mock, _) = setup();
+    let view = controller.open_link(&format!("anubisauto://restore?plan={}", "R".repeat(32))).unwrap();
+    assert_eq!(view.action, "restore");
+    controller.load_key(private_key("good")).unwrap();
+    let session = controller.prepare_request().unwrap();
+    assert_eq!((session.kind.as_str(), session.confirm_word.as_str()), ("restore", "RESTORE"));
+    assert!(session.editor.is_none() && !session.nothing_to_sign && session.foreign_delegation.is_none());
+    assert!(controller.customize(&json!({})).unwrap_err().message.contains("Only a grant"));
+    assert!(controller.sign("AUTHORIZE").unwrap_err().message.contains("Type RESTORE exactly"));
+    let result = controller.sign("restore").unwrap();
+    assert_eq!((result.kind.as_str(), result.owner.as_str()), ("restore", OWNER));
+    assert_eq!(mock.called("prepare restore"), 1);
+    assert!(controller.key_status().is_none(), "signing wipes the key");
+    // Closing the done request goes back to grant management, like the other requests.
+    controller.close_request().unwrap();
+    assert!(controller.prepare_request().is_err());
+    // Already connected: nothing to sign, and the key stays.
+    mock.connected.store(true, Ordering::SeqCst);
+    controller.open_link(&format!("anubisauto://restore?plan={}", "S".repeat(32))).unwrap();
+    controller.load_key(private_key("good")).unwrap();
+    assert!(controller.prepare_request().unwrap().nothing_to_sign);
+    let refused = controller.sign("RESTORE").unwrap_err();
+    assert_eq!(refused.msg.code, "app.nothingToSign");
+    assert_eq!(mock.called("execute"), 1);
+    assert!(controller.key_status().is_some());
+}
+
+#[test]
+fn another_platforms_delegation_is_replaced_only_with_the_box_ticked() {
+    let (controller, mock, _) = setup();
+    *mock.foreign.lock().unwrap() = Some("0xd3135d98a7036605c1dd0117524f22d689b6852a".into());
+    sign_link(&controller);
+    controller.load_key(private_key("good")).unwrap();
+    let session = controller.prepare_request().unwrap();
+    assert_eq!(session.foreign_delegation.as_deref(), Some("0xd3135d98a7036605c1dd0117524f22d689b6852a"));
+    // Without the box: refused before anything is signed; the plan and the key stay.
+    let refused = controller.sign_replacing("AUTHORIZE", false).unwrap_err();
+    assert_eq!((refused.kind, refused.msg.code), ("refused", "app.confirmReplace"));
+    assert_eq!(mock.called("execute"), 0);
+    assert!(controller.key_status().is_some());
+    assert!(controller.sign("AUTHORIZE").is_err());
+    // A wrong word is still refused with the box ticked.
+    assert!(controller.sign_replacing("AUTHORIZ", true).unwrap_err().message.contains("Type AUTHORIZE exactly"));
+    let result = controller.sign_replacing("AUTHORIZE", true).unwrap();
+    assert_eq!(result.kind, "grant");
+    assert_eq!(mock.called("execute 256 replacing"), 1);
+    // A revocation never carries it (the core refuses a foreign delegation there).
+    controller.open_link(&format!("anubisauto://revoke?plan={}", "R".repeat(32))).unwrap();
+    controller.load_key(private_key("good")).unwrap();
+    assert!(controller.prepare_request().unwrap().foreign_delegation.is_none());
 }
 
 #[test]

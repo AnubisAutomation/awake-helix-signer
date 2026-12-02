@@ -1,7 +1,7 @@
 // Shared fixtures of the page tests: a scripted backend (the Tauri invoke
 // layer mocked) whose answers have the shapes src-tauri/src/views.rs sends,
 // including coded messages and the structured summary.
-import type { BiometricPrompt, CommandError, GrantRow, Listing, Msg, RuleSummary, SessionView, Summary, Transport, VaultView } from "../src/api";
+import type { BiometricPrompt, CommandError, GrantRow, Listing, Msg, RuleSummary, SessionView, Summary, Transport, VaultView, WatchView } from "../src/api";
 
 export function m(code: string, text: string, params: Msg["params"] = {}): Msg {
   return { code, params, text };
@@ -102,6 +102,34 @@ export function revokeSummary(grantId: string, redelegates = false): Summary {
   };
 }
 
+/** The "gasless swap" platform's contract that took a wallet. */
+export const FOREIGN = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
+
+/** A restore as the core summarizes it: the wallet's delegation now and its target. */
+export function restoreSummary(from: "plain" | "v1" | "v2" | "other", previous = ""): Summary {
+  return {
+    ...grantSummary(0),
+    kind: "restore",
+    grant: null,
+    restore: {
+      delegate: "0xA37eBF54868c76B52A35741859d9835609d48695", codeHashVerified: true, from, previous,
+      replacesForeign: from === "other", alreadyConnected: from === "v2",
+    },
+  };
+}
+
+export function restoreSession(from: "plain" | "v1" | "v2" | "other", previous = ""): SessionView {
+  return {
+    kind: "restore",
+    confirmWord: "RESTORE",
+    summary: `Owner: ${OWNER}\nCall:        none (no data): only the delegation changes`,
+    summaryData: restoreSummary(from, previous),
+    editor: null,
+    foreignDelegation: from === "other" ? previous : null,
+    nothingToSign: from === "v2",
+  };
+}
+
 export function refused(msg: Msg): CommandError {
   return { kind: "refused", message: msg.text, msg };
 }
@@ -161,6 +189,12 @@ export class FakeBackend implements Transport {
   keystorePassword = "";
   /** The biometric prompts shown (phones). */
   prompts: BiometricPrompt[] = [];
+  /** The word the verified plan is signed with. */
+  word = "AUTHORIZE";
+  /** The watched wallets (the backend adds the account after a grant or restore). */
+  watch: WatchView = { enabled: true, background: false, entries: [] };
+  /** Notification permission requests (phones). */
+  permissionAsked = 0;
   answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => ({ version: "0.5.2", os: "linux", arch: "x86_64", mobile: false, chainId: 6714, rpc: "https://rpc.anubispace.org", defaultApi: API, development: false, selftest: false, launchedForPing: false }),
     initial_link: () => null,
@@ -199,10 +233,30 @@ export class FakeBackend implements Transport {
       return session(body.remainingCalls!, body.rules?.[0]?.maxPerCall ?? "10");
     },
     sign: ({ word }) => {
-      if (word !== "AUTHORIZE") throw refused(m("app.mustType", "Type AUTHORIZE exactly to sign.", { word: "AUTHORIZE" }));
+      if (word !== this.word) throw refused(m("app.mustType", `Type ${this.word} exactly to sign.`, { word: this.word }));
       this.key = null;
-      return { txHash: "0x" + "ab".repeat(32), block: 101, reported: true, reportMessage: "" };
+      const kind = this.word === "RESTORE" ? "restore" : this.word === "REVOKE" ? "revoke" : "grant";
+      if (kind !== "revoke" && !this.watch.entries.some((entry) => entry.address === OWNER)) {
+        this.watch.entries.push({ address: OWNER, state: "ours", target: "", checked: 1 });
+      }
+      return { txHash: "0x" + "ab".repeat(32), block: 101, reported: true, reportMessage: "", kind, owner: OWNER };
     },
+    watch_status: () => structuredClone(this.watch),
+    watch_check: () => structuredClone(this.watch),
+    watch_set_enabled: ({ enabled }) => {
+      this.watch.enabled = Boolean(enabled);
+      return structuredClone(this.watch);
+    },
+    watch_remove: ({ address }) => {
+      this.watch.entries = this.watch.entries.filter((entry) => entry.address !== address);
+      return structuredClone(this.watch);
+    },
+    watch_texts: () => null,
+    watch_permission: () => {
+      this.permissionAsked += 1;
+      return true;
+    },
+    open_dashboard: () => null,
     grants_load: () => listing(this.revoked),
     grants_prepare: ({ grantIds }) => {
       this.pending = (grantIds as string[] | null) ?? listing(this.revoked).rows.filter((row) => row.active).map((row) => row.grantId);

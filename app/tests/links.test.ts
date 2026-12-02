@@ -10,6 +10,9 @@ describe("classify", () => {
     expect(classify("anubisauto://grants")).toMatchObject({ action: "grants" });
     expect(classify("AnubisAuto://GRANTS?api=https://anubis.sivilization.com")).toMatchObject({ kind: "link", action: "grants" });
     expect(classify("anubisauto:grants")).toMatchObject({ action: "grants" });
+    expect(classify(`anubisauto://restore?plan=${token}&api=https://anubis.sivilization.com`)).toMatchObject({ kind: "link", action: "restore" });
+    expect(classify(`AnubisAuto://RESTORE?plan=${token}`)).toMatchObject({ kind: "link", action: "restore" });
+    expect(actionOf(`awakehelix://restore?plan=${token}`)).toBe("restore");
   });
 
   it("still accepts the legacy awakehelix:// links of the signers before 0.7.0", () => {

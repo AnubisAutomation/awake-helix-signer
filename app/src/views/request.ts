@@ -2,7 +2,10 @@
 // by a plan code opened from the website, pasted, or scanned as a QR code on a
 // phone). A plan is fetched and verified without the key: plain words first,
 // "Adjust this grant" and the full decoded summary folded below; signing needs
-// the loaded key (the plan's account) and the typed word. Then: done.
+// the loaded key (the plan's account) and the typed word, and, when the wallet
+// is connected to another platform, the box that replaces that connection.
+// A restore plan code (another platform took the wallet) opens here too.
+// Then: done.
 import type { Summary } from "../api";
 import {
   applyEdit,
@@ -14,13 +17,15 @@ import {
   openPlanCode,
   scanPlanCode,
   setPlanCode,
+  setReplaceForeign,
   sign,
   store,
 } from "../app";
 import { field, h } from "../dom";
 import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZone, LOCAL, outOfRange, ZONES, type EditorPlan, type Fields } from "../editor";
 import { formatDate, formatNumber, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
-import { canSign, isComposingEnter, requestBusy, wordMatches } from "../machines";
+import { canSign, foreignOf, isComposingEnter, requestBusy, wordMatches } from "../machines";
+import { short } from "../links";
 import { plainSummary } from "../summary";
 import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
 
@@ -82,6 +87,8 @@ export class RequestView {
   private origin = h("div", { class: "origin-row" });
   private closeButton = h("button", { type: "button", class: "icon-button", onclick: () => void closeRequest(), "data-testid": "request-close" }, "×");
   private heading = h("h3", { class: "request-heading", "data-testid": "request-heading" });
+  /** A restore: why the bots stopped and what signing does, in one sentence. */
+  private lead = h("p", { class: "lead", "data-testid": "request-lead" });
   private reviewStep = h("div", { class: "step" });
   private reviewTitle = h("h4", { class: "step-title" });
   private plain = h("div", { class: "plain", "data-testid": "plain-summary" });
@@ -100,6 +107,14 @@ export class RequestView {
   private confirmStep = h("div", { class: "step" });
   private confirmTitle = h("h4", { class: "step-title" });
   private needKey = h("p", { class: "hint warning", "data-testid": "sign-needs-key" });
+  // Another platform's connection: replaced only with the box ticked.
+  private foreign = h("div", { class: "foreign", "data-testid": "foreign" });
+  private foreignTitle = h("p", { class: "foreign-title" });
+  private foreignBody = h("p", { class: "foreign-body", "data-testid": "foreign-body" });
+  private foreignCheck = h("input", { type: "checkbox", "data-testid": "foreign-confirm" });
+  private foreignLabel = h("span", {});
+  /** A restore of a wallet already connected: nothing to sign. */
+  private nothing = h("p", { class: "notice ok", "data-testid": "nothing-to-sign" });
   private wrongKey = h("p", { class: "alert", "data-testid": "sign-wrong-key" });
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
@@ -111,6 +126,7 @@ export class RequestView {
   private doneTitle = h("h3", {});
   private result = h("p", { class: "result", "data-testid": "result" });
   private doneBack = h("p", { class: "lead" });
+  private doneRestored = h("p", { class: "lead", "data-testid": "done-restored" });
   private doneClose = h("button", { type: "button", class: "primary", onclick: () => void closeRequest(), "data-testid": "done-close" });
 
   constructor() {
@@ -122,6 +138,8 @@ export class RequestView {
       if (event.key === "Enter" && !isComposingEnter(event)) void openPlanCode();
     });
     this.signButton.addEventListener("click", () => void this.sign());
+    this.foreignCheck.addEventListener("change", () => setReplaceForeign(this.foreignCheck.checked));
+    this.foreign.append(this.foreignTitle, this.foreignBody, h("label", { class: "check" }, this.foreignCheck, this.foreignLabel));
     this.word.addEventListener("input", () => this.updateSign());
     this.word.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !isComposingEnter(event)) void this.sign();
@@ -130,14 +148,24 @@ export class RequestView {
     this.editorDetails.append(this.editorSummary, this.editorBox);
     this.technical.append(this.technicalSummary, this.summary, this.logTitle, this.logBox);
     this.reviewStep.append(this.reviewTitle, this.plain, this.editorDetails, this.technical);
-    this.confirmStep.append(this.confirmTitle, this.needKey, this.wrongKey, h("label", { class: "field" }, this.wordLabel, this.word), this.dirtyNote, this.signButton);
+    this.confirmStep.append(
+      this.confirmTitle,
+      this.needKey,
+      this.wrongKey,
+      this.foreign,
+      h("label", { class: "field" }, this.wordLabel, this.word),
+      this.dirtyNote,
+      this.signButton,
+    );
     this.request.append(
       h("div", { class: "request-head" }, this.origin, h("span", { class: "spacer" }), this.closeButton),
       this.heading,
+      this.lead,
       this.reviewStep,
+      this.nothing,
       this.confirmStep,
     );
-    this.done.append(h("div", { class: "done-mark", "aria-hidden": "true" }), this.doneTitle, this.result, this.doneBack, this.doneClose);
+    this.done.append(h("div", { class: "done-mark", "aria-hidden": "true" }), this.doneTitle, this.result, this.doneRestored, this.doneBack, this.doneClose);
     this.root.append(
       h("div", { class: "section-head" }, h("span", { class: "section-number", "aria-hidden": "true" }), this.title),
       h("label", { class: "field" }, this.codeLabel, h("div", { class: "row code-row" }, this.codeInput, this.scanButton, this.openButton)),
@@ -163,7 +191,8 @@ export class RequestView {
     const dirty = editorDirty();
     // Enabled once a key is loaded (the plan's account) and the typed word matches.
     const word = state.phase === "verified" ? state.session.confirmWord : "";
-    this.signButton.disabled = !canSign(state, dirty) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
+    this.signButton.disabled =
+      !canSign(state, dirty, store.replaceForeign) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
     show(this.dirtyNote, state.phase === "verified" && dirty);
     if (dirty) this.editorDetails.open = true;
   }
@@ -200,11 +229,16 @@ export class RequestView {
     this.closeButton.setAttribute("aria-label", t("request.close"));
     this.closeButton.title = t("request.close");
     show(this.closeButton, !busy);
-    this.heading.textContent = link?.action === "revoke" ? t("request.headingRevoke") : t("request.headingSign");
+    const restore = link?.action === "restore";
+    this.heading.textContent = restore ? t("request.headingRestore") : link?.action === "revoke" ? t("request.headingRevoke") : t("request.headingSign");
+    this.lead.textContent = t("request.restoreLead");
     const session = "session" in state ? state.session : null;
+    const nothing = !!session?.nothingToSign;
+    show(this.lead, restore && !nothing);
 
     show(this.reviewStep, !!session);
-    this.reviewTitle.textContent = session?.kind === "revoke" ? t("step.reviewRevoke") : t("step.reviewGrant");
+    this.reviewTitle.textContent =
+      session?.kind === "revoke" ? t("step.reviewRevoke") : session?.kind === "restore" ? t("step.reviewRestore") : t("step.reviewGrant");
     // Rendered from the verified data, again after a language change.
     const summaryKey = session ? [session.summaryData, getLanguage()] : null;
     if (!session) {
@@ -218,8 +252,18 @@ export class RequestView {
     }
     this.technicalSummary.textContent = t("request.technical");
 
-    show(this.confirmStep, !!session);
+    show(this.confirmStep, !!session && !nothing);
+    this.nothing.textContent = t("request.alreadyConnected");
+    show(this.nothing, nothing);
     this.confirmTitle.textContent = t("step.confirm");
+    // Another platform's connection: the plain warning and the box (unticked for each new plan).
+    const foreign = foreignOf(state);
+    show(this.foreign, !!foreign && !nothing);
+    this.foreignTitle.textContent = t("foreign.title");
+    this.foreignBody.replaceChildren(document.createTextNode(t("foreign.body", { target: short(foreign ?? "") })));
+    this.foreignLabel.textContent = t("foreign.confirm");
+    this.foreignCheck.checked = store.replaceForeign;
+    this.foreignCheck.disabled = state.phase !== "verified";
     this.needKey.textContent = t("sign.needKey");
     show(this.needKey, !!session && !store.key);
     const mismatch = !!session && !!store.key && !keyMatchesPlan();
@@ -252,6 +296,8 @@ export class RequestView {
 
     // Done.
     this.doneTitle.textContent = t("done.title");
+    this.doneRestored.textContent = t("done.restored");
+    show(this.doneRestored, state.phase === "done" && (state.result.kind === "restore" || link?.action === "restore"));
     this.doneBack.textContent = t("done.back");
     this.doneClose.textContent = t("common.close");
     if (state.phase === "done") {

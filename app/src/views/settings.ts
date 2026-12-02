@@ -1,7 +1,8 @@
 // Settings (the gear): language and theme, the remembered key, the key in
-// memory, this computer's link and command setup, the install check, and
-// which website, chain and RPC this window uses.
-import { confirmForgetKey, forgetRemembered, installCli, openSettings, registerLinks, store } from "../app";
+// memory, the wallets checked for another platform's connection, this
+// computer's link and command setup, the install check, and which website,
+// chain and RPC this window uses.
+import { confirmForgetKey, forgetRemembered, installCli, openSettings, registerLinks, setWatchEnabled, stopWatching, store } from "../app";
 import { h } from "../dom";
 import { getLanguage, LANGUAGES, NAMES, setLanguage, t, type Language } from "../i18n";
 import { setTheme, storedTheme, type Theme } from "../theme";
@@ -29,6 +30,15 @@ export class SettingsView {
   private keyText = h("p", { "data-testid": "settings-key" });
   private forgetButton = h("button", { type: "button", class: "secondary", onclick: () => void confirmForgetKey(), "data-testid": "setup-forget" });
 
+  // The wallets checked for another platform's connection.
+  private watchTitle = h("h2", {});
+  private watchToggle = h("input", { type: "checkbox", "data-testid": "settings-watch-toggle" });
+  private watchToggleLabel = h("span", {});
+  private watchHelp = h("p", { class: "hint", "data-testid": "settings-watch-help" });
+  private watchList = h("ul", { class: "watch-list", "data-testid": "settings-watch-list" });
+  private watchEmpty = h("p", { class: "hint", "data-testid": "settings-watch-empty" });
+  private watchFor = "";
+
   private deviceTitle = h("h2", {});
   private links = h("p", { "data-testid": "setup-links" });
   private command = h("p", { "data-testid": "setup-command" });
@@ -53,6 +63,7 @@ export class SettingsView {
     for (const theme of ["auto", "light", "dark"] as const) this.theme.appendChild(h("option", { value: theme }));
     this.theme.value = storedTheme();
     this.theme.addEventListener("change", () => setTheme(this.theme.value as Theme));
+    this.watchToggle.addEventListener("change", () => void setWatchEnabled(this.watchToggle.checked));
     this.root.addEventListener("click", (event) => {
       if (event.target === this.root) openSettings(false);
     });
@@ -64,6 +75,15 @@ export class SettingsView {
       h("div", { class: "row wrap two" }, h("label", { class: "field" }, this.languageLabel, this.language), h("label", { class: "field" }, this.themeLabel, this.theme)),
       h("section", { class: "setting" }, this.rememberedTitle, this.rememberedText, this.rememberedMethod, this.rememberedNote, h("div", { class: "row wrap" }, this.forgetRemembered)),
       h("section", { class: "setting" }, this.keyTitle, this.keyText, h("div", { class: "row wrap" }, this.forgetButton)),
+      h(
+        "section",
+        { class: "setting", "data-testid": "settings-watch" },
+        this.watchTitle,
+        h("label", { class: "check" }, this.watchToggle, this.watchToggleLabel),
+        this.watchHelp,
+        this.watchEmpty,
+        this.watchList,
+      ),
       h("section", { class: "setting" }, this.deviceTitle, this.links, this.command, this.mobileNote, h("div", { class: "row wrap" }, this.registerButton, this.cliButton)),
       h("section", { class: "setting" }, this.checkTitle, this.checkHelp),
       h("section", { class: "setting" }, this.aboutTitle, this.version, this.site, this.chain, this.rpc, this.dev),
@@ -110,6 +130,33 @@ export class SettingsView {
     this.keyText.replaceChildren(store.key ? h("span", { class: "mono address", "data-raw": "" }, store.key.address) : document.createTextNode(t("computer.noKey")));
     this.forgetButton.textContent = t("key.forget");
     show(this.forgetButton, !!store.key);
+
+    // The wallets checked for another platform's connection (on once something is watched).
+    const watch = store.watch;
+    const watched = watch?.entries ?? [];
+    this.watchTitle.textContent = t("settings.watch");
+    this.watchToggleLabel.textContent = t("settings.watchToggle");
+    this.watchToggle.checked = !!watch?.enabled && watched.length > 0;
+    this.watchToggle.disabled = watched.length === 0;
+    this.watchHelp.textContent = t(!mobile ? "settings.watchHelpDesktop" : os === "ios" ? "settings.watchHelpIos" : "settings.watchHelpPhone");
+    this.watchEmpty.textContent = t("settings.watchEmpty");
+    show(this.watchEmpty, watched.length === 0);
+    show(this.watchList, watched.length > 0);
+    const watchKey = `${JSON.stringify(watched.map((entry) => [entry.address, entry.state]))} ${getLanguage()}`;
+    if (watchKey !== this.watchFor) {
+      this.watchFor = watchKey;
+      this.watchList.replaceChildren(
+        ...watched.map((entry) =>
+          h(
+            "li",
+            { "data-testid": "settings-watch-entry" },
+            h("span", { class: "mono address", "data-raw": "" }, entry.address),
+            h("span", { class: entry.state === "lost" ? "lost" : "muted" }, t(entry.state === "lost" ? "settings.watchLost" : "settings.watchOurs")),
+            h("button", { type: "button", class: "secondary", onclick: () => void stopWatching(entry.address), "data-testid": "settings-watch-remove" }, t("settings.watchRemove")),
+          ),
+        ),
+      );
+    }
 
     // This computer / device.
     this.deviceTitle.textContent = t(mobile ? "tabs.device" : "tabs.computer");

@@ -18,6 +18,7 @@ import {
   type SessionView,
   type SetupView,
   type VaultView,
+  type WatchView,
 } from "./api";
 import { buildRequest, EditError, fieldsOf, isDirty, LOCAL, type CustomizeRequest, type Fields } from "./editor";
 import { classify, firstLink, tokenLink } from "./links";
@@ -29,6 +30,7 @@ import {
   pollReason,
   requestBusy,
   requestReducer,
+  foreignOf,
   selectedRows,
   wordMatches,
   wouldDiscard,
@@ -98,6 +100,10 @@ export interface Store {
   notice: Note | null;
   setup: SetupView | null;
   ping: PingState | null;
+  /** The owner ticked "remove the other platform's connection" for the verified plan. */
+  replaceForeign: boolean;
+  /** The wallets checked for another platform's delegation (null until read). */
+  watch: WatchView | null;
 }
 
 export const SCAN_POLL_MS = 5000;
@@ -126,6 +132,8 @@ export const store: Store = {
   notice: null,
   setup: null,
   ping: null,
+  replaceForeign: false,
+  watch: null,
 };
 
 type Listener = () => void;
@@ -183,7 +191,10 @@ function focus(area: Area): void {
 }
 
 function dispatchRequest(event: RequestEvent): void {
+  const before = foreignOf(store.request);
   store.request = requestReducer(store.request, event);
+  // The box is ticked for the connection shown: a new plan (or none) asks again.
+  if (foreignOf(store.request) !== before || !("session" in store.request)) store.replaceForeign = false;
   if ("message" in store.request && store.request.message) say(store.request.message, "plan");
   changed();
 }
@@ -199,6 +210,7 @@ export function openSettings(open: boolean): void {
   if (open) {
     void refreshSetup();
     void refreshVault();
+    void refreshWatch();
   }
   changed();
 }
@@ -612,9 +624,15 @@ async function customize(request: CustomizeRequest | Record<string, never>): Pro
   }
 }
 
+/** Tick (or untick) "remove the other platform's connection and use Anubis Automation". */
+export function setReplaceForeign(value: boolean): void {
+  store.replaceForeign = value;
+  changed();
+}
+
 export async function sign(word: string): Promise<boolean> {
   const state = store.request;
-  if (state.phase !== "verified" || editorDirty()) return false;
+  if (state.phase !== "verified" || editorDirty() || state.session.nothingToSign) return false;
   if (!store.key) {
     say(note("sign.needKey", {}, "error"), "plan");
     focus("key");
@@ -631,18 +649,26 @@ export async function sign(word: string): Promise<boolean> {
     changed();
     return false;
   }
+  const replaceForeign = !!state.session.foreignDelegation && store.replaceForeign;
+  if (state.session.foreignDelegation && !replaceForeign) {
+    say(note("foreign.mustConfirm", {}, "error"), "plan");
+    changed();
+    return false;
+  }
   dispatchRequest({ type: "sign" });
   say(note("sign.signing"), "plan");
   changed();
   try {
     // The canonical word: the typed one may be full-width or lower case.
-    const result = await api.sign(state.session.confirmWord);
+    const result = await api.sign(state.session.confirmWord, replaceForeign);
     dispatchRequest({ type: "signed", result });
     resetEditor();
     log("request", note("result.done", { tx: result.txHash, block: result.block }, "ok"));
     log("request", note(result.reported ? "result.reported" : "result.onChain"));
     say({ key: "result.done", params: { tx: result.txHash, block: result.block }, tone: "ok" }, "plan");
     await syncKey();
+    // The backend now checks this wallet: show it, and on a phone ask once to notify.
+    if (state.session.kind !== "revoke") await watchedAfterSigning();
     return true;
   } catch (error) {
     await requestFailed(error as CommandError);
@@ -760,6 +786,92 @@ export async function cancelRevoke(): Promise<void> {
   dispatchGrants({ type: "cancel" });
 }
 
+// ------------------------------------------------------ watched wallets
+
+/** Read again at most this often on focus / foreground. */
+export const WATCH_CHECK_MS = 60_000;
+let lastWatchCheck = 0;
+const NOTIFY_ASKED = "anubisauto-signer.notify-asked";
+
+/** Read the watch list (no chain reads). */
+export async function refreshWatch(): Promise<void> {
+  store.watch = await api.watchStatus().catch(() => store.watch);
+  changed();
+}
+
+/** Read the watched wallets' connection now (start, focus, foreground); a
+ * wallet another platform took shows a notice. */
+export async function checkWatch(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastWatchCheck < WATCH_CHECK_MS) return;
+  lastWatchCheck = now;
+  store.watch = await api.watchCheck().catch(() => store.watch);
+  changed();
+}
+
+/** The wallets another platform took (connection changed), shown as notices. */
+export function lostWallets(): string[] {
+  const watch = store.watch;
+  if (!watch?.enabled) return [];
+  return watch.entries.filter((entry) => entry.state === "lost").map((entry) => entry.address);
+}
+
+/** After a grant or restore: the wallet is checked from now on; a phone asks
+ * once (here, not at start) whether the app may notify. */
+async function watchedAfterSigning(): Promise<void> {
+  await refreshWatch();
+  if (!store.info?.mobile || !store.watch?.enabled) return;
+  let asked = false;
+  try {
+    asked = localStorage.getItem(NOTIFY_ASKED) === "1";
+  } catch {
+    // Not remembered: ask again next time.
+  }
+  if (asked) return;
+  await api.watchPermission().catch(() => false);
+  try {
+    localStorage.setItem(NOTIFY_ASKED, "1");
+  } catch {
+    // Not remembered.
+  }
+}
+
+export async function setWatchEnabled(enabled: boolean): Promise<void> {
+  try {
+    store.watch = await api.watchSetEnabled(enabled);
+    if (enabled && store.info?.mobile) await api.watchPermission().catch(() => false);
+  } catch (error) {
+    say(errorNote(error as CommandError), "app");
+  }
+  changed();
+}
+
+/** Stop checking a wallet (after asking). */
+export async function stopWatching(address: string): Promise<void> {
+  if (!(await confirmDialog(() => t("watch.stopConfirm", { address }), () => t("common.yes"), () => t("common.no")))) return;
+  try {
+    store.watch = await api.watchRemove(address);
+  } catch (error) {
+    say(errorNote(error as CommandError), "app");
+  }
+  changed();
+}
+
+/** Open the website's My bots page, where a taken wallet is reconnected. */
+export async function openDashboard(): Promise<void> {
+  try {
+    await api.openDashboard();
+  } catch (error) {
+    say(errorNote(error as CommandError), "app");
+    changed();
+  }
+}
+
+/** The background notification's texts follow the page's language. */
+function syncWatchTexts(): void {
+  void api.watchTexts(t("watch.alertTitle"), t("watch.alertBody")).catch(() => undefined);
+}
+
 // --------------------------------------------------------------- computer
 
 export async function refreshSetup(): Promise<void> {
@@ -861,6 +973,7 @@ export async function start(): Promise<void> {
   store.info = await api.appInfo();
   syncTitle();
   if (!titleFollows) onLanguage(syncTitle);
+  if (!titleFollows) onLanguage(syncWatchTexts);
   titleFollows = true;
   document.documentElement.dataset.os = store.info.os;
   await on<string>("signer://link", (url) => void handleUrl(url));
@@ -875,5 +988,15 @@ export async function start(): Promise<void> {
   const initial = await api.initialLink().catch(() => null);
   if (initial) await handleUrl(initial);
   changed();
+  if (!store.info.selftest) {
+    // The watched wallets: checked now, and again when the window gets the
+    // focus or the app comes back to the foreground.
+    syncWatchTexts();
+    void checkWatch(true);
+    window.addEventListener("focus", () => void checkWatch());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void checkWatch();
+    });
+  }
   if (!store.info.mobile && !store.info.selftest && !store.info.launchedForPing) void firstRun();
 }

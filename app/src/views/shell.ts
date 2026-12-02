@@ -1,8 +1,10 @@
 // The window: a slim top bar (name, settings gear) and three sections, always
 // shown top to bottom: Key, New grant (the plan code and its plan), Grant
-// management. The status line appears in the section it is about. Plus the
+// management. The status line appears in the section it is about. Plus a
+// notice above them for each watched wallet another platform took, the
 // settings sheet, the camera overlay (phones) and the install-check overlay.
-import { cancelScan, closePing, openSettings, store, subscribe } from "../app";
+import { cancelScan, closePing, lostWallets, openDashboard, openSettings, stopWatching, store, subscribe } from "../app";
+import { short } from "../links";
 import { h } from "../dom";
 import { msgParts, onLanguage, t } from "../i18n";
 import { noteParts, partsNodes, show } from "./common";
@@ -54,6 +56,9 @@ export class Shell {
   /** The status line, shown in the section it is about ("app": above the sections). */
   private status = h("p", { class: "status", role: "status", "aria-live": "polite", "data-testid": "status" });
   private appSlot = h("div", { class: "status-slot" });
+  /** A wallet another platform took: what happened and the one next action. */
+  private notices = h("div", { class: "watch-notices", "data-testid": "watch-notices" });
+  private noticesFor = "";
   private focused = 0;
   private scan = h("div", { class: "scan-overlay", "data-testid": "scan-overlay" });
   private scanHint = h("p", { class: "scan-hint" });
@@ -65,7 +70,7 @@ export class Shell {
     this.root.append(
       h("header", { class: "topbar" }, h("span", { class: "brand" }, h("span", { class: "brand-mark" }, markIcon()), this.title), h("span", { class: "spacer" }), this.settingsButton),
       this.dev,
-      h("main", { class: "sections" }, this.appSlot, this.keys.root, this.request.root, this.grants.root),
+      h("main", { class: "sections" }, this.notices, this.appSlot, this.keys.root, this.request.root, this.grants.root),
       this.settings.root,
       this.scan,
       this.ping,
@@ -82,6 +87,7 @@ export class Shell {
     this.settingsButton.title = t("settings.title");
     this.dev.textContent = t("app.development");
     show(this.dev, !!info?.development);
+    this.updateNotices();
     this.keys.update();
     this.request.update();
     this.grants.update();
@@ -115,6 +121,31 @@ export class Shell {
     this.scanHint.textContent = t("scan.hint");
     this.scanCancel.textContent = t("common.cancel");
     this.updatePing();
+  }
+
+  private updateNotices(): void {
+    const lost = lostWallets();
+    show(this.notices, lost.length > 0);
+    // Rebuilt only when the wallets or the language change.
+    const key = `${lost.join(",")} ${document.documentElement.lang}`;
+    if (key === this.noticesFor) return;
+    this.noticesFor = key;
+    this.notices.replaceChildren(
+      ...lost.map((address) =>
+        h(
+          "section",
+          { class: "watch-notice", role: "alert", "data-testid": "watch-notice" },
+          h("h2", {}, t("watch.noticeTitle")),
+          h("p", {}, t("watch.noticeBody", { address: short(address) })),
+          h(
+            "div",
+            { class: "row" },
+            h("button", { type: "button", class: "primary", onclick: () => void openDashboard(), "data-testid": "watch-open-site" }, t("watch.openSite")),
+            h("button", { type: "button", class: "secondary", onclick: () => void stopWatching(address), "data-testid": "watch-stop" }, t("watch.stop")),
+          ),
+        ),
+      ),
+    );
   }
 
   private updatePing(): void {

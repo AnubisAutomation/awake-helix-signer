@@ -53,6 +53,11 @@ struct State<C: Core> {
     used: Instant,
 }
 
+/// A link action that opens a request in New grant (fetched, verified, signed).
+fn is_request(action: &str) -> bool {
+    matches!(action, "sign" | "revoke" | "restore")
+}
+
 pub struct Controller<C: Core> {
     pub core: C,
     events: Arc<dyn Events>,
@@ -151,7 +156,7 @@ impl<C: Core> Controller<C> {
             return Err(CommandError::busy());
         }
         state.session = None;
-        if state.link.as_ref().map(|link| link.action == "sign" || link.action == "revoke").unwrap_or(false) {
+        if state.link.as_ref().map(|link| is_request(&link.action)).unwrap_or(false) {
             let api = state.link.as_ref().map(|link| link.api.clone()).unwrap_or_default();
             state.link = Some(LinkInfo { action: "grants".into(), token: String::new(), api });
         }
@@ -259,7 +264,7 @@ impl<C: Core> Controller<C> {
     /// core checks the key against the plan's owner when it signs.
     pub fn prepare_request(&self) -> CommandResult<SessionView> {
         let _busy = self.begin()?;
-        let link = self.lock().link.clone().filter(|link| link.action == "sign" || link.action == "revoke");
+        let link = self.lock().link.clone().filter(|link| is_request(&link.action));
         let link = link.ok_or_else(|| CommandError::refused(msg!("app.noRequest", "Open a request from the website first.")))?;
         let log = self.log_to("request");
         match self.core.prepare(&link, None, &log) {
@@ -301,20 +306,37 @@ impl<C: Core> Controller<C> {
 
     /// Sign and broadcast the verified plan after the typed word.
     pub fn sign(&self, word: &str) -> CommandResult<SignResult> {
+        self.sign_replacing(word, false)
+    }
+
+    /// Sign and broadcast the verified plan after the typed word;
+    /// `replace_foreign`: the owner ticked the box to replace another
+    /// platform's delegation of the wallet (needed when the plan shows one).
+    pub fn sign_replacing(&self, word: &str, replace_foreign: bool) -> CommandResult<SignResult> {
         let busy = self.begin()?;
         let (session, key) = {
             let mut state = self.lock();
             let session = state.session.clone().ok_or_else(|| CommandError::refused(msg!("app.noPlanToSign", "There is no verified plan to sign.")))?;
-            let expected = self.core.session_view(&session).confirm_word;
+            let view = self.core.session_view(&session);
+            if view.nothing_to_sign {
+                return Err(CommandError::refused(msg!("app.nothingToSign", "This wallet is already connected to Anubis Automation; there is nothing to sign.")));
+            }
+            let expected = view.confirm_word;
             if !helix_signer_core::flow::confirm_word_matches(word, &expected) {
                 return Err(CommandError::refused(msg!("app.mustType", "Type {word} exactly to sign.", word = expected.as_str())));
+            }
+            if view.foreign_delegation.is_some() && !replace_foreign {
+                return Err(CommandError::refused(msg!(
+                    "app.confirmReplace",
+                    "This wallet is connected to another platform: tick the box to replace that connection first."
+                )));
             }
             let key = state.key.take().ok_or_else(CommandError::no_key)?;
             state.session = None;
             (session, key)
         };
         let log = self.log_to("request");
-        let result = self.core.execute(&session, key, &log);
+        let result = self.core.execute(&session, key, replace_foreign, &log);
         drop(busy);
         // Done or refused, the request ends and the key is gone.
         self.end_request();

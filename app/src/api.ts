@@ -60,8 +60,22 @@ export interface RuleSummary {
   paysOwner: boolean;
 }
 
+/** A restore: delegate the wallet to the version 2 Diamond again. */
+export interface RestoreSummary {
+  delegate: string;
+  codeHashVerified: boolean;
+  /** The wallet's delegation now. */
+  from: "plain" | "v1" | "v2" | "other" | "contract";
+  /** Its target ("" for none). */
+  previous: string;
+  /** Another platform's contract: replaced after the owner ticks the box. */
+  replacesForeign: boolean;
+  /** Already on the version 2 Diamond: nothing to sign. */
+  alreadyConnected: boolean;
+}
+
 export interface Summary {
-  kind: "grant" | "revoke";
+  kind: "grant" | "revoke" | "restore";
   signerVersion: string;
   website: string | null;
   officialWebsite: boolean;
@@ -77,6 +91,8 @@ export interface Summary {
     delegate: string;
     /** The version 1 Diamond the account moves from in the same transaction, or null. */
     movesFrom: string | null;
+    /** Another platform's contract the transaction replaces (after the owner ticks the box), or null. */
+    replaces?: string | null;
     /** A rule is of an Origin kind (10-26). */
     originRules: boolean;
     codeHashVerified: boolean;
@@ -99,6 +115,7 @@ export interface Summary {
     delegate: string;
     delegateName: string;
   } | null;
+  restore?: RestoreSummary | null;
 }
 
 export interface AppInfo {
@@ -117,7 +134,7 @@ export interface AppInfo {
 }
 
 export interface LinkView {
-  action: "sign" | "revoke" | "ping" | "grants";
+  action: "sign" | "revoke" | "restore" | "ping" | "grants";
   api: string;
   official: boolean;
 }
@@ -157,13 +174,18 @@ export interface BiometricPrompt {
 }
 
 export interface SessionView {
-  kind: "grant" | "revoke";
+  kind: "grant" | "revoke" | "restore";
   confirmWord: string;
   /** English text (as the command line prints it). */
   summary: string;
   /** The same summary as data: rendered in the selected language. */
   summaryData: Summary;
   editor: EditorPlan | null;
+  /** Another platform's contract the wallet is connected to: signing replaces
+   * it only after the owner ticks the box (sent as `replaceForeign`). */
+  foreignDelegation?: string | null;
+  /** A restore of a wallet already connected: nothing to sign. */
+  nothingToSign?: boolean;
 }
 
 export interface SignResult {
@@ -171,6 +193,25 @@ export interface SignResult {
   block: number;
   reported: boolean;
   reportMessage: string;
+  kind?: "grant" | "revoke" | "restore";
+  owner?: string;
+}
+
+/** One wallet checked for another platform's delegation. */
+export interface WatchEntry {
+  address: string;
+  /** "ours": connected to Anubis Automation; "lost": another platform took it (or it has no connection). */
+  state: "ours" | "lost";
+  /** When lost: the contract it is connected to now, or "". */
+  target: string;
+  checked: number;
+}
+
+export interface WatchView {
+  enabled: boolean;
+  /** Checked in the background while the app is closed (phones). */
+  background: boolean;
+  entries: WatchEntry[];
 }
 
 export interface GrantRow {
@@ -324,7 +365,19 @@ export const api = {
   forgetRemembered: () => call<void>("forget_remembered"),
   prepareRequest: () => call<SessionView>("prepare_request"),
   customize: (request: CustomizeRequest | Record<string, never>) => call<SessionView>("customize", { request }),
-  sign: (word: string) => call<SignResult>("sign", { word }),
+  sign: (word: string, replaceForeign = false) => call<SignResult>("sign", { word, replaceForeign }),
+  /** The wallets checked for another platform's delegation. */
+  watchStatus: () => call<WatchView>("watch_status"),
+  /** Read the watched wallets' delegation now (start, focus, foreground). */
+  watchCheck: () => call<WatchView>("watch_check"),
+  watchSetEnabled: (enabled: boolean) => call<WatchView>("watch_set_enabled", { enabled }),
+  watchRemove: (address: string) => call<WatchView>("watch_remove", { address }),
+  /** The background notification's texts in the page's language ({address} is filled in). */
+  watchTexts: (title: string, body: string) => call<void>("watch_texts", { title, body }),
+  /** Ask for permission to notify (phones); true when allowed. */
+  watchPermission: () => call<boolean>("watch_permission"),
+  /** Open the website's My bots page in the browser. */
+  openDashboard: () => call<void>("open_dashboard"),
   grantsLoad: () => call<Listing>("grants_load"),
   grantsPrepare: (grantIds: string[] | null) => call<Pending>("grants_prepare", { grantIds }),
   grantsConfirm: (word: string) => call<RevokeOutcome>("grants_confirm", { word }),

@@ -19,8 +19,10 @@ grants on chain), and ``signToken`` (a fresh grant plan). Test-only keys; never
 use them anywhere else.
 
 Control endpoints (tests only): ``POST /__plan`` makes another grant plan and
-answers ``{"token"}``; ``GET /__state`` answers the transactions, reports,
-customize requests and revoke confirmations seen so far.
+answers ``{"token"}``; ``POST /__takeover`` delegates the owner to another
+platform's contract (as a "gasless swap" app does) and answers a restore plan's
+``{"token", "foreign"}``; ``GET /__state`` answers the transactions, reports,
+customize requests, revoke confirmations and the owner's code seen so far.
 """
 
 from __future__ import annotations
@@ -43,6 +45,8 @@ from eth_utils import keccak  # noqa: E402
 
 OWNER_KEY = keccak(text="awake-helix app end-to-end test owner")
 OWNER = Account.from_key(OWNER_KEY).address
+# Another platform's contract that takes the owner's delegation in /__takeover.
+FOREIGN = "0xd3135d98a7036605c1dd0117524f22d689b6852a"
 LOCK = threading.Lock()
 
 
@@ -78,8 +82,20 @@ class World:
         self.site.plans[token] = plan
         return token
 
+    def takeover(self) -> dict[str, str]:
+        """Another platform delegates the owner; a restore plan to undo it."""
+        self.chain.delegate(OWNER.lower(), FOREIGN)
+        self.counter += 1
+        token = f"tok_e2e_{self.counter:04d}_" + "R" * 24
+        plan = fakes.restore_plan(OWNER)
+        plan["apiBase"] = self.base
+        plan["reportUrl"] = f"{self.base}/api/signer/plans/{token}/report"
+        self.site.plans[token] = plan
+        return {"token": token, "foreign": FOREIGN}
+
     def state(self) -> dict[str, object]:
         return {
+            "code": {owner: "0x" + code.hex() for owner, code in self.chain.code.items()},
             "sent": [{"type": item["type"], "sender": item["sender"], "authorities": item["authorities"]} for item in self.chain.sent],
             "reports": self.site.reports,
             "customized": self.web.customized,
@@ -115,6 +131,10 @@ def handler_for(world: World, opener):  # noqa: ANN001, ANN201 - test transport.
             if self.path == "/__plan":
                 with LOCK:
                     self._answer(200, json.dumps({"token": world.new_plan()}).encode())
+                return
+            if self.path == "/__takeover":
+                with LOCK:
+                    self._answer(200, json.dumps(world.takeover()).encode())
                 return
             headers = {name: value for name, value in self.headers.items() if name.lower() not in {"host", "content-length", "connection"}}
             request = Request(world.base + self.path, data=data, method=self.command, headers=headers)

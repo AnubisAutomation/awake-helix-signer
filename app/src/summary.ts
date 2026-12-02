@@ -74,11 +74,19 @@ export function summaryLines(summary: Summary): SummaryLine[] {
   line("summary.owner", { owner: summary.owner });
   const grant = summary.grant;
   const revoke = summary.revoke;
+  const restore = summary.restore;
   if (grant) {
-    const transaction = grant.movesFrom ? "summary.tx.moveInstall" : grant.delegates ? "summary.tx.delegateInstall" : "summary.tx.selfCallInstall";
+    const transaction = grant.replaces
+      ? "summary.tx.replaceInstall"
+      : grant.movesFrom
+        ? "summary.tx.moveInstall"
+        : grant.delegates
+          ? "summary.tx.delegateInstall"
+          : "summary.tx.selfCallInstall";
     line("summary.transaction", { transaction: t(transaction) });
     line(grant.codeHashVerified ? "summary.delegateVerified" : "summary.delegate", { delegate: grant.delegate });
     if (grant.movesFrom) line("summary.movesFrom", { delegate: grant.movesFrom });
+    if (grant.replaces) line("summary.replaces", { target: grant.replaces }, true);
     line("summary.sessionKey", { key: grant.sessionKey });
     if (grant.botScript) line("summary.bot", { script: grant.botScript, id: grant.botId });
     else line("summary.botId", { id: grant.botId });
@@ -104,6 +112,19 @@ export function summaryLines(summary: Summary): SummaryLine[] {
     line("summary.value");
     line("summary.gas", { balance: summary.balance });
     line("summary.revokeNote");
+  }
+  if (restore) {
+    const transaction = restore.alreadyConnected ? "summary.tx.restoreNone" : restore.replacesForeign ? "summary.tx.restoreReplace" : "summary.tx.restore";
+    line("summary.transaction", { transaction: t(transaction) });
+    line(restore.codeHashVerified ? "summary.delegateVerified" : "summary.delegate", { delegate: restore.delegate });
+    if (restore.from === "plain") line("summary.restoreFrom.plain");
+    else if (restore.from === "v1") line("summary.restoreFrom.v1", { target: restore.previous });
+    else if (restore.from === "v2") line("summary.restoreFrom.v2", { target: restore.previous });
+    else line("summary.replaces", { target: restore.previous }, true);
+    line("summary.restoreCall");
+    line("summary.value");
+    line("summary.gas", { balance: summary.balance });
+    line("summary.restoreNote");
   }
   return lines;
 }
@@ -173,6 +194,15 @@ export function plainSummary(summary: Summary): PlainSummary {
   if (revoke) {
     const facts = [fact("plain.label.account", summary.owner), fact("plain.label.grant", shortHex(revoke.grantId)), fact("plain.label.gas", summary.balance)];
     return { warnings, facts, rules: [], note: t("summary.revokeNote") };
+  }
+  const restore = summary.restore;
+  if (restore) {
+    const facts = [
+      fact("plain.label.account", summary.owner),
+      fact("plain.label.contract", `Anubis Automation · ${shortHex(restore.delegate)}`),
+      fact("plain.label.gas", summary.balance),
+    ];
+    return { warnings, facts, rules: [], note: t(restore.alreadyConnected ? "request.alreadyConnected" : "plain.restoreNote") };
   }
   return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: "" };
 }

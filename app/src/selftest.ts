@@ -29,6 +29,7 @@ export async function selftest(shell: Shell): Promise<{ ok: boolean; detail: str
   const screens: [string, () => Promise<void>, string][] = [
     ["empty", async () => undefined, "section-key"],
     ["plan", () => handleUrl(`anubisauto://sign?plan=${"I".repeat(32)}`, { verify: false }), "request"],
+    ["restore", () => handleUrl(`anubisauto://restore?plan=${"J".repeat(32)}`, { verify: false }), "request"],
     ["grants", () => handleUrl("anubisauto://grants"), "page-grants"],
     ["settings", async () => openSettings(true), "settings"],
   ];
@@ -40,7 +41,7 @@ export async function selftest(shell: Shell): Promise<{ ok: boolean; detail: str
       for (const leak of audit(document.body, language).slice(0, 3)) problems.push(`${language}: ${name}: ${leak.reason}: ${leak.text.slice(0, 80)}`);
     }
     if (name === "settings") openSettings(false);
-    if (name === "plan") await closeRequest();
+    if (name === "plan" || name === "restore") await closeRequest();
   }
   setLanguage(original);
   const token = "S".repeat(32);
@@ -49,6 +50,8 @@ export async function selftest(shell: Shell): Promise<{ ok: boolean; detail: str
   check(store.link?.official === true, "sign link: official website");
   await handleUrl(`anubisauto://revoke?plan=${"R".repeat(32)}`, { verify: false });
   check(store.request.phase === "ready" && store.link?.action === "revoke", "revoke link");
+  await handleUrl(`anubisauto://restore?plan=${"T".repeat(32)}`, { verify: false });
+  check(store.request.phase === "ready" && store.link?.action === "restore", "restore link");
   await handleUrl("anubisauto://grants");
   check(store.focus?.area === "grants" && store.link?.action === "grants", "grants link");
   // Links of the signers before 0.7.0 still open the app.

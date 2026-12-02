@@ -1,0 +1,391 @@
+//! "Check wallet connections": after this app authorized a bot or restored a
+//! wallet's connection, it keeps the wallet's address (never a key) on a small
+//! list and checks that the wallet is still delegated (EIP-7702) to one of the
+//! reviewed Diamonds. When another platform took the delegation away, the
+//! bots stop: the owner is told once per change.
+//!
+//! * Android and iOS: the list lives in the platform's storage, where the
+//!   background check of `tauri-plugin-walletwatch` reads it (WorkManager
+//!   every 15 minutes; iOS background refresh when iOS allows it) and posts a
+//!   local notification. The app checks too whenever it comes to the
+//!   foreground.
+//! * Desktop: the list is `watched-wallets.json` in the app data folder; the
+//!   app checks when it starts and when its window gets the focus, and shows a
+//!   notice in the window (no background process).
+//!
+//! A wallet is "ours" while its code is `0xef0100` + a reviewed Diamond, and
+//! "lost" when it was ours and is not any more (another platform's
+//! delegation, or none); a wallet that cannot be read keeps its state.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use helix_signer_core::chain::{self, AccountKind};
+use helix_signer_core::{msg, Address, Constants, Transport};
+use serde::{Deserialize, Serialize};
+
+use crate::views::CommandError;
+
+pub const OURS: &str = "ours";
+pub const LOST: &str = "lost";
+pub const FILE_NAME: &str = "watched-wallets.json";
+
+/// One watched wallet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchEntry {
+    /// Checksummed address.
+    pub address: String,
+    /// `ours` or `lost`.
+    pub state: String,
+    /// When lost: the contract the wallet is delegated to now (lowercase), or
+    /// "" when it has no delegation.
+    #[serde(default)]
+    pub target: String,
+    /// Unix seconds of the last reading.
+    #[serde(default)]
+    pub checked: u64,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+/// The watch list (shared with the native background check on phones).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchList {
+    /// "Check wallet connections in the background" (on by default).
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub entries: Vec<WatchEntry>,
+}
+
+impl Default for WatchList {
+    fn default() -> Self {
+        WatchList { enabled: true, entries: Vec::new() }
+    }
+}
+
+fn same(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+}
+
+impl WatchList {
+    /// The stored list; anything unreadable is an empty list.
+    pub fn parse(text: &str) -> WatchList {
+        serde_json::from_str(text).unwrap_or_default()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// Watch a wallet the app just connected (a grant or a restore verified on
+    /// chain): it is ours now.
+    pub fn watch(&mut self, address: &str, now: u64) {
+        let address = Address::parse(address).map(|parsed| parsed.to_checksum()).unwrap_or_else(|| address.to_string());
+        match self.entries.iter_mut().find(|entry| same(&entry.address, &address)) {
+            Some(entry) => {
+                entry.state = OURS.into();
+                entry.target.clear();
+                entry.checked = now;
+            }
+            None => self.entries.push(WatchEntry { address, state: OURS.into(), target: String::new(), checked: now }),
+        }
+    }
+
+    /// Stop watching a wallet; true when it was watched.
+    pub fn remove(&mut self, address: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| !same(&entry.address, address));
+        self.entries.len() != before
+    }
+}
+
+/// Apply one reading of a watched wallet's delegation; true when it was ours
+/// and is not any more (the one moment to tell the owner).
+pub fn observe(entry: &mut WatchEntry, kind: AccountKind, target: &str, now: u64) -> bool {
+    entry.checked = now;
+    if kind.is_helix() {
+        entry.state = OURS.into();
+        entry.target.clear();
+        return false;
+    }
+    let was_ours = entry.state == OURS;
+    entry.state = LOST.into();
+    entry.target = target.to_lowercase();
+    was_ours
+}
+
+/// Where the list lives and what this platform can do with it.
+pub trait WatchStore: Send + Sync {
+    fn load(&self) -> WatchList;
+    fn save(&self, list: &WatchList) -> Result<(), String>;
+    /// Whether a background check runs while the app is closed (phones).
+    fn background(&self) -> bool {
+        false
+    }
+    /// The notification's texts in the page's language (phones).
+    fn set_texts(&self, _title: &str, _body: &str) {}
+    /// Ask for permission to notify (phones); true when allowed.
+    fn request_permission(&self) -> bool {
+        true
+    }
+    /// Open a web page in the system browser.
+    fn open(&self, url: &str) -> Result<(), String>;
+}
+
+/// Desktop: a JSON file in the app data folder.
+pub struct FileStore {
+    pub path: PathBuf,
+}
+
+impl WatchStore for FileStore {
+    fn load(&self) -> WatchList {
+        std::fs::read_to_string(&self.path).map(|text| WatchList::parse(&text)).unwrap_or_default()
+    }
+
+    fn save(&self, list: &WatchList) -> Result<(), String> {
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        let partial = self.path.with_extension("json.partial");
+        std::fs::write(&partial, list.to_json()).map_err(|error| error.to_string())?;
+        std::fs::rename(&partial, &self.path).map_err(|error| error.to_string())
+    }
+
+    fn open(&self, url: &str) -> Result<(), String> {
+        open_in_browser(url)
+    }
+}
+
+/// Open a web page with the desktop's default browser.
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("not a web page".into());
+    }
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        command.spawn().map(|_| ()).map_err(|error| error.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err("no browser here".into())
+    }
+}
+
+/// What the page shows: the list and whether checks run in the background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchView {
+    pub enabled: bool,
+    /// Checked in the background while the app is closed (phones).
+    pub background: bool,
+    pub entries: Vec<WatchEntry>,
+}
+
+/// The watch list and its checks.
+pub struct Watch {
+    store: Arc<dyn WatchStore>,
+    /// One change of the list at a time (the background check merges its own).
+    lock: Mutex<()>,
+    rpc_url: String,
+    constants: Constants,
+    transport: Transport,
+    dashboard: String,
+}
+
+fn now() -> u64 {
+    helix_signer_core::plan::unix_now()
+}
+
+impl Watch {
+    pub fn new(store: Arc<dyn WatchStore>, rpc_url: &str, constants: &Constants, transport: &Transport, api: &str) -> Watch {
+        Watch {
+            store,
+            lock: Mutex::new(()),
+            rpc_url: rpc_url.to_string(),
+            constants: constants.clone(),
+            transport: transport.clone(),
+            dashboard: format!("{}/dashboard", api.trim_end_matches('/')),
+        }
+    }
+
+    /// The account codes that mean "connected" (both reviewed Diamonds).
+    pub fn connected_codes(constants: &Constants) -> Vec<String> {
+        vec![chain::delegation_code(&constants.implementation), chain::delegation_code(&constants.implementation_v1)]
+    }
+
+    /// The website page the notice and the notification open.
+    pub fn dashboard(&self) -> &str {
+        &self.dashboard
+    }
+
+    fn view_of(&self, list: WatchList) -> WatchView {
+        WatchView { enabled: list.enabled, background: self.store.background(), entries: list.entries }
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut WatchList)) -> Result<WatchView, CommandError> {
+        let _guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut list = self.store.load();
+        edit(&mut list);
+        self.store
+            .save(&list)
+            .map_err(|detail| CommandError::error(msg!("app.watchSaveFailed", "Could not save the list of checked wallets: {detail}", detail = detail)))?;
+        Ok(self.view_of(list))
+    }
+
+    pub fn view(&self) -> WatchView {
+        self.view_of(self.store.load())
+    }
+
+    /// Watch a wallet this app just connected (a grant or a restore).
+    pub fn add(&self, address: &str) -> Result<WatchView, CommandError> {
+        self.change(|list| list.watch(address, now()))
+    }
+
+    pub fn remove(&self, address: &str) -> Result<WatchView, CommandError> {
+        self.change(|list| {
+            list.remove(address);
+        })
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> Result<WatchView, CommandError> {
+        self.change(|list| list.enabled = enabled)
+    }
+
+    /// Read every watched wallet's delegation now (the app's own check, in the
+    /// foreground); the page shows a notice for each lost wallet.
+    pub fn check(&self) -> WatchView {
+        let list = self.store.load();
+        if !list.enabled || list.entries.is_empty() {
+            return self.view_of(list);
+        }
+        let Ok(rpc) = helix_signer_core::net::Rpc::new(&self.rpc_url, self.transport.rpc.clone()) else { return self.view_of(list) };
+        let readings: Vec<(String, AccountKind, String)> = list
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let address = Address::parse(&entry.address)?;
+                let (kind, target) = chain::delegation_of(&rpc, &address, &self.constants).ok()?;
+                Some((entry.address.clone(), kind, target))
+            })
+            .collect();
+        let at = now();
+        self.change(|list| {
+            for (address, kind, target) in &readings {
+                if let Some(entry) = list.entries.iter_mut().find(|entry| same(&entry.address, address)) {
+                    observe(entry, *kind, target, at);
+                }
+            }
+        })
+        .unwrap_or_else(|_| self.view())
+    }
+
+    pub fn set_texts(&self, title: &str, body: &str) {
+        self.store.set_texts(title, body);
+    }
+
+    pub fn request_permission(&self) -> bool {
+        self.store.request_permission()
+    }
+
+    pub fn open_dashboard(&self) -> Result<(), CommandError> {
+        self.store
+            .open(&self.dashboard)
+            .map_err(|detail| CommandError::error(msg!("app.openFailed", "Could not open the website: {detail}", detail = detail)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWNER: &str = "0x814CEceE4ab7a2c37ED2F2C67bef5B325Ac53bDF";
+    const FOREIGN: &str = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
+
+    fn entry(state: &str) -> WatchEntry {
+        WatchEntry { address: OWNER.into(), state: state.into(), target: String::new(), checked: 0 }
+    }
+
+    #[test]
+    fn a_wallet_taken_by_another_platform_is_reported_once_per_change() {
+        let mut watched = entry(OURS);
+        assert!(!observe(&mut watched, AccountKind::V2, "", 1));
+        // Another platform delegated it: told once.
+        assert!(observe(&mut watched, AccountKind::Other, FOREIGN, 2));
+        assert_eq!((watched.state.as_str(), watched.target.as_str(), watched.checked), (LOST, FOREIGN, 2));
+        assert!(!observe(&mut watched, AccountKind::Other, FOREIGN, 3));
+        assert!(!observe(&mut watched, AccountKind::Plain, "", 4));
+        assert_eq!(watched.target, "");
+        // Restored, then taken again: told again.
+        assert!(!observe(&mut watched, AccountKind::V1, "", 5));
+        assert_eq!(watched.state, OURS);
+        assert!(observe(&mut watched, AccountKind::Plain, "", 6));
+        assert!(observe(&mut entry(OURS), AccountKind::Contract, "", 7));
+    }
+
+    #[test]
+    fn the_list_adds_once_removes_and_reads_anything_stored() {
+        let mut list = WatchList::default();
+        assert!(list.enabled);
+        list.watch(&OWNER.to_lowercase(), 10);
+        list.watch(OWNER, 11);
+        assert_eq!(list.entries, vec![WatchEntry { address: OWNER.into(), state: OURS.into(), target: String::new(), checked: 11 }]);
+        list.entries[0].state = LOST.into();
+        list.entries[0].target = FOREIGN.into();
+        // A restore from this app makes it ours again.
+        list.watch(OWNER, 12);
+        assert_eq!((list.entries[0].state.as_str(), list.entries[0].target.as_str()), (OURS, ""));
+        let text = list.to_json();
+        assert_eq!(WatchList::parse(&text), list);
+        assert!(text.contains("\"enabled\":true") && text.contains("\"entries\""), "{text}");
+        assert!(list.remove(&OWNER.to_lowercase()));
+        assert!(!list.remove(OWNER));
+        assert_eq!(WatchList::parse(""), WatchList::default());
+        assert_eq!(WatchList::parse("{\"entries\": [{\"address\": \"0x1\", \"state\": \"lost\"}]}").entries[0].target, "");
+        assert!(WatchList::parse("{\"enabled\": false}").entries.is_empty());
+    }
+
+    #[test]
+    fn the_desktop_list_is_a_file_in_the_app_folder() {
+        let folder = std::env::temp_dir().join(format!("walletwatch-{}", std::process::id()));
+        let store = FileStore { path: folder.join(FILE_NAME) };
+        assert_eq!(store.load(), WatchList::default());
+        let mut list = WatchList::default();
+        list.watch(OWNER, 1);
+        store.save(&list).unwrap();
+        assert_eq!(store.load(), list);
+        assert!(!store.background());
+        assert!(open_in_browser("file:///etc/passwd").is_err());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn connected_means_either_reviewed_diamond() {
+        let constants = helix_signer_core::production();
+        let codes = Watch::connected_codes(&constants);
+        assert_eq!(codes[0], format!("0xef0100{}", &constants.implementation.to_lower()[2..]));
+        assert_eq!(codes[1], format!("0xef0100{}", &constants.implementation_v1.to_lower()[2..]));
+    }
+}

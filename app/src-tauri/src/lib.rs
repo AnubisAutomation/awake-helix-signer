@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod options;
 pub mod vault;
 pub mod views;
+pub mod watch;
 
 mod commands;
 
@@ -48,6 +49,8 @@ pub struct AppState {
     pub controller: Arc<Controller<RealCore>>,
     /// The optional remembered key (app data folder; biometrics on phones).
     pub vault: Arc<crate::vault::Vault>,
+    /// The wallets checked for another platform's delegation.
+    pub watch: Arc<crate::watch::Watch>,
     pub options: Options,
     pub inbox: std::sync::Mutex<Inbox>,
 }
@@ -100,6 +103,62 @@ fn biometrics(_app: &tauri::AppHandle) -> Option<Arc<dyn crate::vault::Biometric
     None
 }
 
+/// Where the watched wallets live: the walletwatch plugin's storage on
+/// Android and iOS (its background check reads it), a file on desktop.
+#[cfg(mobile)]
+fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_plugin_walletwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
+    use crate::watch::{WatchList, WatchStore};
+    struct Plugin(tauri_plugin_walletwatch::Walletwatch<tauri::Wry>);
+    impl WatchStore for Plugin {
+        fn load(&self) -> WatchList {
+            WatchList::parse(&self.0.load())
+        }
+        fn save(&self, list: &WatchList) -> Result<(), String> {
+            self.0.save(&list.to_json())
+        }
+        fn background(&self) -> bool {
+            true
+        }
+        fn set_texts(&self, title: &str, body: &str) {
+            self.0.set_texts(&tauri_plugin_walletwatch::Texts { title: title.into(), body: body.into() })
+        }
+        fn request_permission(&self) -> bool {
+            self.0.request_permission()
+        }
+        fn open(&self, url: &str) -> Result<(), String> {
+            self.0.open_url(url)
+        }
+    }
+    struct Missing;
+    impl WatchStore for Missing {
+        fn load(&self) -> WatchList {
+            WatchList::default()
+        }
+        fn save(&self, _: &WatchList) -> Result<(), String> {
+            Err("unavailable".into())
+        }
+        fn open(&self, _: &str) -> Result<(), String> {
+            Err("unavailable".into())
+        }
+    }
+    match app.try_state::<tauri_plugin_walletwatch::Walletwatch<tauri::Wry>>() {
+        Some(plugin) => {
+            let plugin = plugin.inner().clone();
+            // The background check runs without the app: it needs the RPC, the
+            // codes that mean "connected" and the page to open (refreshed at
+            // every start, so an update applies them).
+            let _ = plugin.configure(config);
+            Arc::new(Plugin(plugin))
+        }
+        None => Arc::new(Missing),
+    }
+}
+
+#[cfg(not(mobile))]
+fn watch_store(_app: &tauri::AppHandle, data: &std::path::Path, _config: &tauri_plugin_walletwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
+    Arc::new(crate::watch::FileStore { path: data.join(crate::watch::FILE_NAME) })
+}
+
 /// The desktop entry point: `--version`, `--selftest` and the link argument.
 pub fn main_desktop() {
     let options = Options::from_args(std::env::args().skip(1));
@@ -147,9 +206,17 @@ fn run_with(options: Options) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_keyvault::init())
+        .plugin(tauri_plugin_walletwatch::init())
         .setup(move |app| {
             use tauri_plugin_deep_link::DeepLinkExt;
             let handle = app.handle().clone();
+            let watch_config = tauri_plugin_walletwatch::Config {
+                rpc: core.rpc_url.clone(),
+                ours: crate::watch::Watch::connected_codes(&core.constants),
+                dashboard: format!("{}/dashboard", core.default_api.trim_end_matches('/')),
+                agent: helix_signer_core::net::user_agent(),
+            };
+            let watch_parts = (core.rpc_url.clone(), core.constants.clone(), core.transport.clone(), core.default_api.clone());
             let controller = Arc::new(Controller::new(core, Arc::new(WindowEvents(handle.clone()))));
             let mut options = options.clone();
             if options.link.is_none() {
@@ -159,8 +226,10 @@ fn run_with(options: Options) {
                 }
             }
             let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("anubisauto-signer"));
+            let store = watch_store(&handle, &data, &watch_config);
+            let watch = Arc::new(crate::watch::Watch::new(store, &watch_parts.0, &watch_parts.1, &watch_parts.2, &watch_parts.3));
             let vault = Arc::new(crate::vault::Vault::new(data, biometrics(&handle)));
-            app.manage(AppState { controller: Arc::clone(&controller), vault, options, inbox: Default::default() });
+            app.manage(AppState { controller: Arc::clone(&controller), vault, watch, options, inbox: Default::default() });
             let links = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 if let Some(url) = crate::options::link_in(event.urls().iter().map(|url| url.as_str())) {
@@ -201,6 +270,13 @@ fn run_with(options: Options) {
             commands::prepare_request,
             commands::customize,
             commands::sign,
+            commands::watch_status,
+            commands::watch_check,
+            commands::watch_set_enabled,
+            commands::watch_remove,
+            commands::watch_texts,
+            commands::watch_permission,
+            commands::open_dashboard,
             commands::grants_load,
             commands::grants_prepare,
             commands::grants_confirm,

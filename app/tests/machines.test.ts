@@ -1,7 +1,8 @@
 import type { LinkView, Listing, SessionView } from "../src/api";
-import { grantSummary, m } from "./fixtures";
+import { FOREIGN, grantSummary, m, restoreSession } from "./fixtures";
 import {
   canSign,
+  foreignOf,
   grantsButtons,
   grantsReducer,
   initialGrants,
@@ -117,6 +118,40 @@ describe("request machine", () => {
 function grants(events: Parameters<typeof grantsReducer>[1][], start: GrantsState = initialGrants): GrantsState {
   return events.reduce(grantsReducer, start);
 }
+
+describe("another platform's connection and restore", () => {
+  const verified = (view: SessionView): RequestState => {
+    const opened = requestReducer(initialRequest, { type: "open", link: { ...link, action: "restore" } });
+    return requestReducer(requestReducer(opened, { type: "verify" }), { type: "verified", session: view });
+  };
+
+  it("opens restore plan codes like sign and revoke ones", () => {
+    expect(requestReducer(initialRequest, { type: "open", link: { ...link, action: "restore" } }).phase).toBe("ready");
+  });
+
+  it("signs over another platform's connection only with the box ticked", () => {
+    const state = verified({ ...session, foreignDelegation: FOREIGN });
+    expect(foreignOf(state)).toBe(FOREIGN);
+    expect(canSign(state, false)).toBe(false);
+    expect(canSign(state, false, true)).toBe(true);
+    expect(canSign(state, true, true)).toBe(false);
+    // Without another platform the box does not matter.
+    expect(canSign(verified(session), false, false)).toBe(true);
+    expect(foreignOf(verified(session))).toBeNull();
+    expect(foreignOf(initialRequest)).toBeNull();
+    const restore = verified(restoreSession("other", FOREIGN));
+    expect([canSign(restore, false), canSign(restore, false, true)]).toEqual([false, true]);
+    expect(canSign(verified(restoreSession("plain")), false)).toBe(true);
+  });
+
+  it("has nothing to sign for a wallet already connected, and says so", () => {
+    const state = verified(restoreSession("v2", "0xa37ebf54868c76b52a35741859d9835609d48695"));
+    expect(state.phase).toBe("verified");
+    expect(canSign(state, false, true)).toBe(false);
+    expect("message" in state && state.message).toEqual({ key: "request.alreadyConnected", tone: "ok" });
+    expect(requestReducer(state, { type: "sign" })).toBe(state);
+  });
+});
 
 describe("grants machine", () => {
   const list = listing([{ status: "active" }, { status: "expired", active: false }, { status: "revoked", revocable: false, active: false }]);

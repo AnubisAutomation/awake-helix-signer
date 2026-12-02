@@ -1,0 +1,6 @@
+# Written by the Tauri plugin build and the Android Gradle build.
+/permissions/
+/android/.tauri/
+/android/build/
+/ios/.build/
+/ios/.tauri/

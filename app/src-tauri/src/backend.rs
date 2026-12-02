@@ -98,8 +98,9 @@ pub trait Core: Send + Sync + 'static {
     fn prepare(&self, link: &LinkInfo, key: Option<&Self::Key>, log: Log) -> Result<Self::Session, CommandError>;
     fn customize(&self, session: &Self::Session, request: &Value, log: Log) -> Result<Self::Session, CommandError>;
     fn session_view(&self, session: &Self::Session) -> SessionView;
-    /// Sign and broadcast; consumes (and wipes) the key.
-    fn execute(&self, session: &Self::Session, key: Self::Key, log: Log) -> Result<SignResult, CommandError>;
+    /// Sign and broadcast; consumes (and wipes) the key. `replace_foreign`:
+    /// the owner ticked the box to replace another platform's delegation.
+    fn execute(&self, session: &Self::Session, key: Self::Key, replace_foreign: bool, log: Log) -> Result<SignResult, CommandError>;
 
     fn website(&self, api: &str) -> Result<Self::Site, CommandError>;
     fn signed_in(&self, site: &Self::Site) -> bool;
@@ -308,6 +309,8 @@ impl Core for RealCore {
     fn prepare(&self, link: &LinkInfo, key: Option<&Self::Key>, log: Log) -> Result<Self::Session, CommandError> {
         let result = if link.action == "sign" {
             core::prepare_sign(&link.token, &link.api, &self.rpc_url, &self.constants, key, &self.transport, log)
+        } else if link.action == "restore" {
+            core::prepare_restore(&link.token, &link.api, &self.rpc_url, &self.constants, key, &self.transport, log)
         } else {
             let source = core::RevokeSource::Plan { token: link.token.clone(), api: link.api.clone() };
             core::prepare_revoke(&self.rpc_url, &self.constants, source, key, &self.transport, log)
@@ -324,22 +327,37 @@ impl Core for RealCore {
 
     fn session_view(&self, session: &Self::Session) -> SessionView {
         SessionView {
-            kind: if session.grant().is_some() { "grant" } else { "revoke" }.to_string(),
+            kind: session.kind.as_str().to_string(),
             confirm_word: session.confirm_word().to_string(),
             summary: session.summary.text(),
             summary_data: session.summary.clone(),
             editor: session.grant().map(editor_of),
+            foreign_delegation: session.foreign_delegation().map(str::to_string),
+            nothing_to_sign: session.nothing_to_sign(),
         }
     }
 
-    fn execute(&self, session: &Self::Session, key: Self::Key, log: Log) -> Result<SignResult, CommandError> {
-        let outcome = if session.grant().is_some() {
-            core::execute_sign(session, key, log)
-        } else {
-            core::execute_revoke(session, key, log)
+    fn execute(&self, session: &Self::Session, key: Self::Key, replace_foreign: bool, log: Log) -> Result<SignResult, CommandError> {
+        let mut session = session.clone();
+        if replace_foreign {
+            // The owner ticked the box for the delegation shown; the core reads
+            // the chain again and replaces only that one.
+            session.confirm_replace_foreign();
+        }
+        let outcome = match session.kind {
+            core::PlanKind::Grant => core::execute_sign(&session, key, log),
+            core::PlanKind::Restore => core::execute_restore(&session, key, log),
+            core::PlanKind::Revoke => core::execute_revoke(&session, key, log),
         }
         .map_err(|error| refusal(&error))?;
-        Ok(SignResult { tx_hash: outcome.tx_hash, block: outcome.block, reported: outcome.reported, report_message: outcome.report_message })
+        Ok(SignResult {
+            tx_hash: outcome.tx_hash,
+            block: outcome.block,
+            reported: outcome.reported,
+            report_message: outcome.report_message,
+            kind: session.kind.as_str().to_string(),
+            owner: session.owner().to_checksum(),
+        })
     }
 
     fn website(&self, api: &str) -> Result<Self::Site, CommandError> {
@@ -366,6 +384,7 @@ impl Core for RealCore {
         match &session.plan {
             core::VerifiedPlan::Grant(plan) => plan.grant_id.clone(),
             core::VerifiedPlan::Revoke(plan) => plan.grant_id.clone(),
+            core::VerifiedPlan::Restore(_) => String::new(),
         }
     }
     fn execute_grant_revoke(&self, session: &Self::Session, key: &Self::Key, site: &Self::Site, log: Log)

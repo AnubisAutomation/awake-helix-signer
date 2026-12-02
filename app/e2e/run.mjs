@@ -14,6 +14,10 @@
 //      running window, which brings Grant management into view and asks for
 //      the key; unlock the remembered key with its password: the grants load,
 //      revoke one, revoke all.
+//   2b. Another platform takes the wallet (its delegation): the restore plan
+//      code is pasted, the plain warning and its box gate Sign, RESTORE signs
+//      one type-4 self-call that delegates the wallet to Anubis Automation's
+//      Diamond again.
 //   3. Settings, languages, theme, phone width.
 //   The fake server's state is checked after each part (transactions,
 //   reports, customize requests, revoke confirmations). Screenshots go to
@@ -300,6 +304,37 @@ try {
   const left = world.policy[fake.owner.toLowerCase()] ?? [];
   assert(!left.includes(fake.grants[0]) && !left.includes(fake.grants[1]), "both active grants are gone from the chain");
   assert(left.includes(fake.grants[2]) && left.length === 2, "left on chain: the expired grant and the one authorized in part 1");
+
+  // ------------------------------------- 2b. another platform took the wallet
+  console.log("2b. another platform takes the wallet -> restore plan code pasted -> warning and box -> RESTORE");
+  const takeover = await (await fetch(`${fake.api}/__takeover`, { method: "POST" })).json();
+  await type("plan-code", `anubisauto://restore?plan=${takeover.token}&api=${encodeURIComponent(fake.api)}`);
+  await click("plan-open");
+  await waitFor("the restore request", async () => (await text("request-heading")) === "Restore Anubis Automation's connection");
+  await waitFor("the restore verified", async () => (await text("plain-summary")).includes(fake.owner));
+  assert((await text("request-lead")).includes("so your bots stopped"), "it says why the bots stopped");
+  assert((await text("foreign")).includes("This wallet is being used by another platform"), "the plain warning about the other platform");
+  assert((await text("foreign-body")).includes("0xd313…852a"), "naming its contract by its short address");
+  const enabled = async (testid) => wd("GET", s(`/element/${await find(testid)}/enabled`));
+  await type("confirm-word", "RESTORE");
+  assert(!(await enabled("sign")), "Sign stays disabled until the box is ticked");
+  await click("foreign-confirm");
+  await waitFor("Sign enabled by the box", () => enabled("sign"));
+  await shot("5b-restore");
+  await click("sign");
+  const restored = await waitFor("the restore transaction", async () => {
+    const value = await text("result");
+    return value.startsWith("Done") && value;
+  });
+  assert(restored.includes("The website was notified."), "restored and reported");
+  assert((await text("done-restored")).includes("connected to Anubis Automation again"), "the done screen says the bots run again");
+  world = await state();
+  const sent = world.sent.at(-1);
+  const v2 = "0xa37ebf54868c76b52a35741859d9835609d48695";
+  assert(sent.type === 4 && sent.authorities.length === 1 && sent.authorities[0].address === v2, "one type-4 self-call authorizing the version 2 Diamond");
+  assert(world.code[fake.owner.toLowerCase()] === `0xef0100${v2.slice(2)}`, "the wallet is delegated to Anubis Automation again");
+  assert(world.reports.some(([token]) => token === takeover.token), "the website got the restore report");
+  await click("done-close");
 
   // ------------------------------------------------- 3. settings, languages, theme
   await click("settings-open");

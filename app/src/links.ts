@@ -9,7 +9,7 @@ export const SCHEME = "anubisauto";
 export const LEGACY_SCHEME = "awakehelix";
 export const SCHEMES = [SCHEME, LEGACY_SCHEME] as const;
 const LINK = new RegExp(`^(?:${SCHEMES.join("|")}):(?:\\/\\/)?\\/*([a-z]+)`, "i");
-export const ACTIONS = ["sign", "revoke", "ping", "grants"] as const;
+export const ACTIONS = ["sign", "revoke", "restore", "ping", "grants"] as const;
 export type Action = (typeof ACTIONS)[number];
 export const TOKEN = /^[A-Za-z0-9_-]{22,128}$/;
 

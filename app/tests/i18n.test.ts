@@ -42,11 +42,21 @@ describe("dictionaries", () => {
       ko: /링크|토큰|url|token|anubisauto:\/\//i,
       es: /\benlaces?\b|\burls?\b|\btokens?\b|anubisauto:\/\//i,
     };
+    // In Traditional Chinese 連結 is also a wallet's connection to a platform
+    // (its EIP-7702 delegation), the website's own word for it: allowed only in
+    // those texts, and they never mention the plan code.
+    const connection =
+      /^(foreign\.|watch\.|settings\.watch|request\.(headingRestore|restoreLead|alreadyConnected)$|plain\.(restoreNote|label\.contract)$|done\.restored$|step\.reviewRestore$|core\.(flow\.(alreadyConnected|confirmReplace)|app\.(nothingToSign|confirmReplace)|log\.confirmedRestore)$)/;
+    const connectionForbidden = /網址|url|token|anubisauto:\/\/|計畫/i;
     for (const language of LANGUAGES) {
       const table = DICTIONARIES[language] as Record<string, string>;
-      const found = keys.filter((key) => forbidden[language].test(table[key]));
+      const found = keys.filter((key) =>
+        language === "zh-Hant" && connection.test(key) ? connectionForbidden.test(table[key]) : forbidden[language].test(table[key]),
+      );
       expect(found, `${language}: ${found.map((key) => `${key}: ${table[key]}`).join("\n")}`).toEqual([]);
     }
+    expect(DICTIONARIES["zh-Hant"]["foreign.confirm"]).toBe("我了解，解除其他平台的連結並改用 Anubis Automation");
+    expect(keys.filter((key) => connection.test(key)).length).toBeGreaterThan(20);
     const name: Record<string, string> = { en: "plan code", "zh-Hant": "計畫代碼", "zh-Hans": "计划代码", ja: "プランコード", ko: "플랜 코드", es: "código del plan" };
     for (const language of LANGUAGES) expect(DICTIONARIES[language]["plan.label"].toLowerCase()).toBe(name[language]);
   });

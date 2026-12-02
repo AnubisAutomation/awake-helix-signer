@@ -17,7 +17,7 @@ export interface Leak {
 /** Words that are names, not English (brands, tokens, words to type, standards). */
 const ALLOWED = new Set([
   // Brands and the words the user types.
-  "anubis", "automation", "awake", "helix", "chain", "authorize", "revoke",
+  "anubis", "automation", "awake", "helix", "chain", "authorize", "revoke", "restore",
   // Standards, tokens, protocols and system names that are data.
   "dai", "lgns", "ailgns", "helix7702", "helix7702account", "utc", "json", "https", "http", "anubisauto",
   "linux", "windows", "macos", "android",

@@ -138,7 +138,7 @@ pub struct EditorPlan {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
-    /// `grant` or `revoke`.
+    /// `grant`, `revoke` or `restore`.
     pub kind: String,
     pub confirm_word: String,
     /// The summary as the command line prints it (English).
@@ -146,6 +146,12 @@ pub struct SessionView {
     /// The same summary as data: the page renders it in its language.
     pub summary_data: Summary,
     pub editor: Option<EditorPlan>,
+    /// Another platform's contract the wallet is delegated to (lowercase): a
+    /// grant or restore replaces that delegation only after the owner ticks
+    /// the box (sent with `sign` as `replaceForeign`).
+    pub foreign_delegation: Option<String>,
+    /// A restore of a wallet already connected: nothing to sign.
+    pub nothing_to_sign: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -155,6 +161,10 @@ pub struct SignResult {
     pub block: u64,
     pub reported: bool,
     pub report_message: String,
+    /// `grant`, `revoke` or `restore`.
+    pub kind: String,
+    /// The plan's account (checksummed).
+    pub owner: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

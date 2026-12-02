@@ -10,6 +10,7 @@ use crate::backend::{Core, KeyInput, Secret};
 use crate::controller::Controller;
 use crate::desktop;
 use crate::vault::{self, Prompt, RememberedView, VaultView};
+use crate::watch::WatchView;
 use crate::views::{
     AppInfo, CommandError, CommandResult, KeyView, LinkView, ListingView, PendingView, PingView, RevokeOutcome, SessionView, SetupView,
     SignResult,
@@ -141,9 +142,77 @@ pub async fn customize(state: State<'_, AppState>, request: Value) -> CommandRes
     work(Arc::clone(&state.controller), move |controller| controller.customize(&request)).await
 }
 
+/// Sign the verified plan; `replace_foreign`: the owner ticked the box to
+/// replace another platform's delegation. A grant or restore that succeeded
+/// puts the wallet on the watch list.
 #[tauri::command]
-pub async fn sign(state: State<'_, AppState>, word: String) -> CommandResult<SignResult> {
-    work(Arc::clone(&state.controller), move |controller| controller.sign(&word)).await
+pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Option<bool>) -> CommandResult<SignResult> {
+    let watch = Arc::clone(&state.watch);
+    work(Arc::clone(&state.controller), move |controller| {
+        let result = controller.sign_replacing(&word, replace_foreign.unwrap_or(false))?;
+        if result.kind == "grant" || result.kind == "restore" {
+            // Not watching it is no reason to fail what was signed.
+            let _ = watch.add(&result.owner);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+// ------------------------------------------------- watched wallets
+
+#[tauri::command]
+pub async fn watch_status(state: State<'_, AppState>) -> CommandResult<WatchView> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.view()).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
+}
+
+/// Read the watched wallets' delegation now (start, focus, foreground).
+#[tauri::command]
+pub async fn watch_check(state: State<'_, AppState>) -> CommandResult<WatchView> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.check()).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
+}
+
+#[tauri::command]
+pub async fn watch_set_enabled(state: State<'_, AppState>, enabled: bool) -> CommandResult<WatchView> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.set_enabled(enabled))
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn watch_remove(state: State<'_, AppState>, address: String) -> CommandResult<WatchView> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.remove(&address))
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))?
+}
+
+/// The notification's texts in the page's language (phones; `{address}` is filled in).
+#[tauri::command]
+pub async fn watch_texts(state: State<'_, AppState>, title: String, body: String) -> CommandResult<()> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.set_texts(&title, &body)).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
+}
+
+/// Ask for permission to notify (Android 13+, iOS; true on desktop).
+#[tauri::command]
+pub async fn watch_permission(state: State<'_, AppState>) -> CommandResult<bool> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.request_permission())
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))
+}
+
+/// Open the website's dashboard (My bots) in the browser.
+#[tauri::command]
+pub async fn open_dashboard(state: State<'_, AppState>) -> CommandResult<()> {
+    let watch = Arc::clone(&state.watch);
+    tauri::async_runtime::spawn_blocking(move || watch.open_dashboard())
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))?
 }
 
 #[tauri::command]

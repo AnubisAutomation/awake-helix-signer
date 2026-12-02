@@ -2140,6 +2140,7 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-keyvault",
  "tauri-plugin-single-instance",
+ "tauri-plugin-walletwatch",
  "tempfile",
  "zeroize",
 ]
@@ -5087,7 +5088,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-keyvault"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5110,6 +5111,16 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-walletwatch"
+version = "0.7.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

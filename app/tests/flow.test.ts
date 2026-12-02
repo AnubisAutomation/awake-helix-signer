@@ -4,11 +4,11 @@
 // plan code refusals and the install check. The real backend is covered by the Rust tests and the
 // end-to-end test.
 import { setTransport } from "../src/api";
-import { changed, handleUrl, REFRESH_POLL_MS, start, store } from "../src/app";
+import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from "../src/app";
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, click, FakeBackend, listing, OWNER, settle, type } from "./fixtures";
+import { $, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -26,7 +26,7 @@ beforeEach(async () => {
     this.removeAttribute("open");
   };
   setLanguage("en");
-  Object.assign(store, { settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
+  Object.assign(store, { settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null, replaceForeign: false, watch: null });
   store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
@@ -173,7 +173,7 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     type("confirm-word", "ＡＵＴＨＯＲＩＺＥ");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE" });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false });
   });
 
   it("keeps the verified plan when the key is forgotten", async () => {
@@ -415,5 +415,192 @@ describe("install check", () => {
     expect($("ping-text").textContent).toContain("installed and connected");
     await click("ping-close");
     expect($("ping").hidden).toBe(true);
+  });
+});
+
+describe("Another platform's connection and restore", () => {
+  async function loadKey(): Promise<void> {
+    $<HTMLInputElement>("key-source-privateKey").click();
+    type("key-private", "0x" + "11".repeat(32));
+    await click("key-load");
+  }
+
+  it("authorizes over another platform's connection only after the box is ticked", async () => {
+    backend.answers.prepare_request = () => ({ ...session(256), foreignDelegation: FOREIGN, summaryData: { ...session(256).summaryData, grant: { ...session(256).summaryData.grant!, replaces: FOREIGN } } });
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadKey();
+    // The plain warning, with the platform's short address, and the box unticked.
+    expect($("foreign").hidden).toBe(false);
+    expect($("foreign").textContent).toContain("This wallet is being used by another platform");
+    expect($("foreign-body").textContent).toContain("0xd313…852a");
+    expect($("foreign-body").textContent).toContain("gas-free swaps");
+    expect($<HTMLInputElement>("foreign-confirm").checked).toBe(false);
+    expect($("summary").textContent).toContain(`Replaces: ${FOREIGN}`);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    // Enter in the word field: refused with what is missing, nothing is signed.
+    $<HTMLInputElement>("confirm-word").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await settle();
+    expect(backend.commands()).not.toContain("sign");
+    expect($("status").textContent).toBe("Tick the box about the other platform first.");
+    // Ticked: the typed word is still needed, and the backend is told.
+    $<HTMLInputElement>("foreign-confirm").click();
+    expect(store.replaceForeign).toBe(true);
+    type("confirm-word", "AUTHORIZ");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+    await click("sign");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true });
+    expect(store.request.phase).toBe("done");
+    // The wallet is checked from now on; a desktop never asks to notify.
+    expect(store.watch?.entries.map((entry) => entry.address)).toEqual([OWNER]);
+    expect(backend.permissionAsked).toBe(0);
+  });
+
+  it("asks again for each plan, and never shows the box without another platform", async () => {
+    backend.answers.prepare_request = () => ({ ...session(256), foreignDelegation: FOREIGN });
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    $<HTMLInputElement>("foreign-confirm").click();
+    expect(store.replaceForeign).toBe(true);
+    const next = handleUrl(`anubisauto://sign?plan=${"B".repeat(32)}`);
+    await settle();
+    await click("confirm-yes");
+    await next;
+    expect(store.request.phase).toBe("verified");
+    expect(store.replaceForeign).toBe(false);
+    expect($<HTMLInputElement>("foreign-confirm").checked).toBe(false);
+    backend.answers.prepare_request = () => session(256);
+    const plain = handleUrl(`anubisauto://sign?plan=${"C".repeat(32)}`);
+    await settle();
+    await click("confirm-yes");
+    await plain;
+    expect($("foreign").hidden).toBe(true);
+  });
+
+  it("restores a wallet another platform took: RESTORE, the box, then done", async () => {
+    backend.word = "RESTORE";
+    backend.answers.prepare_request = () => restoreSession("other", FOREIGN);
+    await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
+    expect($("request-heading").textContent).toBe("Restore Anubis Automation's connection");
+    expect($("request-lead").hidden).toBe(false);
+    expect($("request-lead").textContent).toContain("Another platform changed this wallet's connection, so your bots stopped.");
+    expect($("plain-summary").textContent).toContain("No funds move");
+    expect($("summary").textContent).toContain("Call: none (no data): only the delegation changes");
+    expect($("summary").textContent).toContain(`Replaces: ${FOREIGN}`);
+    expect($("sign-needs-key").hidden).toBe(false);
+    await loadKey();
+    expect($("confirm-word").closest("label")!.textContent).toContain("Type RESTORE to sign");
+    type("confirm-word", "RESTORE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    $<HTMLInputElement>("foreign-confirm").click();
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+    await click("sign");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true });
+    expect($("done-restored").hidden).toBe(false);
+    expect($("done-restored").textContent).toContain("connected to Anubis Automation again");
+  });
+
+  it("restores a wallet without a connection with RESTORE alone", async () => {
+    backend.word = "RESTORE";
+    backend.answers.prepare_request = () => restoreSession("plain");
+    await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
+    expect($("foreign").hidden).toBe(true);
+    await loadKey();
+    type("confirm-word", "restore");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+    await click("sign");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false });
+  });
+
+  it("has nothing to sign when the wallet is already connected", async () => {
+    backend.answers.prepare_request = () => restoreSession("v2", "0xa37ebf54868c76b52a35741859d9835609d48695");
+    await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
+    expect($("nothing-to-sign").hidden).toBe(false);
+    expect($("nothing-to-sign").textContent).toBe("This wallet is already connected to Anubis Automation. There is nothing to sign.");
+    expect($("request-lead").hidden).toBe(true);
+    expect($("confirm-word").closest("[hidden]")).not.toBeNull();
+    expect($("status").textContent).toBe("This wallet is already connected to Anubis Automation. There is nothing to sign.");
+  });
+
+  it("asks a phone once whether it may notify, after the first authorization", async () => {
+    store.info = { ...store.info!, mobile: true };
+    try {
+      localStorage.removeItem("anubisauto-signer.notify-asked");
+    } catch {
+      // No storage: asked every time, still after signing.
+    }
+    expect(backend.permissionAsked).toBe(0);
+    for (const letter of ["A", "B"]) {
+      await handleUrl(`anubisauto://sign?plan=${letter.repeat(32)}`);
+      await loadKey();
+      type("confirm-word", "AUTHORIZE");
+      await click("sign");
+      expect(store.request.phase).toBe("done");
+    }
+    expect(backend.permissionAsked).toBe(1);
+  });
+});
+
+describe("Checked wallets", () => {
+  it("shows a notice for a wallet another platform took, opens the website, stops checking it", async () => {
+    expect(backend.commands()).toEqual(expect.arrayContaining(["watch_texts", "watch_check"]));
+    expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
+      title: "Anubis Automation stopped",
+      body: "Another platform changed the connection of wallet {address}. Tap here to reconnect it.",
+    });
+    expect($("watch-notices").hidden).toBe(true);
+    backend.watch.entries = [{ address: OWNER, state: "lost", target: FOREIGN, checked: 2 }];
+    await checkWatch(true);
+    expect($("watch-notices").hidden).toBe(false);
+    expect($("watch-notice").textContent).toContain("Anubis Automation stopped");
+    expect($("watch-notice").textContent).toContain("Another platform changed the connection of wallet 0x814C…3bDF, so its bots stopped.");
+    // Throttled: focusing again right away reads nothing.
+    const checks = backend.commands().filter((command) => command === "watch_check").length;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(backend.commands().filter((command) => command === "watch_check").length).toBe(checks);
+    await click("watch-open-site");
+    expect(backend.commands()).toContain("open_dashboard");
+    // The language follows (and so do the notification texts).
+    setLanguage("zh-Hant");
+    await settle();
+    expect($("watch-notice").textContent).toContain("錢包 0x814C…3bDF 的連結被其他平台改走了");
+    expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
+      title: "Anubis Automation 已停止",
+      body: "錢包 {address} 的連結被其他平台改走了，點這裡重新連結",
+    });
+    setLanguage("en");
+    const stopping = click("watch-stop");
+    await settle();
+    await click("confirm-yes");
+    await stopping;
+    expect(backend.calls.filter(([command]) => command === "watch_remove").at(-1)![1]).toEqual({ address: OWNER });
+    expect($("watch-notices").hidden).toBe(true);
+  });
+
+  it("lists the checked wallets in Settings with the background switch", async () => {
+    await click("settings-open");
+    expect($("settings-watch-empty").hidden).toBe(false);
+    expect($<HTMLInputElement>("settings-watch-toggle").disabled).toBe(true);
+    expect($("settings-watch-help").textContent).toContain("This computer checks whenever you open this app");
+    backend.watch.entries = [
+      { address: OWNER, state: "ours", target: "", checked: 1 },
+      { address: "0x0000000000000000000000000000000000000009", state: "lost", target: FOREIGN, checked: 1 },
+    ];
+    await click("settings-done");
+    await click("settings-open");
+    expect(document.querySelectorAll('[data-testid="settings-watch-entry"]').length).toBe(2);
+    expect($("settings-watch-list").textContent).toContain("connected");
+    expect($("settings-watch-list").textContent).toContain("changed by another platform");
+    const toggle = $<HTMLInputElement>("settings-watch-toggle");
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+    toggle.click();
+    await settle();
+    expect(backend.calls.filter(([command]) => command === "watch_set_enabled").at(-1)![1]).toEqual({ enabled: false });
+    // Switched off: no notice even for a lost wallet.
+    expect($("watch-notices").hidden).toBe(true);
+    expect($("settings-watch-toggle").getAttribute("data-testid")).toBe("settings-watch-toggle");
   });
 });
