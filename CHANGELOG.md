@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.4 (test build, 2026-12-02; not a GitHub release)
+
+- **Android: the app opens again.** 0.7.2 and 0.7.3 closed at once on every
+  Android phone: WorkManager (the wallet check's background job) starts with
+  the app and creates its database class by reflection, and the release
+  build's R8 had removed that constructor ("Failed to create an instance of
+  class androidx.work.impl.WorkDatabase"). The walletwatch plugin's R8 rules
+  now keep the constructors WorkManager and Room call by reflection.
+- **No plugin call on the main thread at start.** The wallet check's
+  configuration is handed to the plugin from a worker thread: on Android a
+  plugin call waits for the main thread, which setup itself runs on.
+
 ## 0.7.3 (test build, 2026-12-02; not a GitHub release)
 
 Owners are not technical: how long to authorize is a number of days, and

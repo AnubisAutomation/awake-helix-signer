@@ -147,7 +147,17 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
             // The background check runs without the app: it needs the RPC, the
             // codes that mean "connected" and the page to open (refreshed at
             // every start, so an update applies them).
-            let _ = plugin.configure(config);
+            //
+            // Never on this thread: setup runs on Android's main thread, and a
+            // plugin call queues its work on that same thread and waits for
+            // it, so calling it here froze the app at start until Android
+            // closed it (0.7.2 and 0.7.3). The commands call the plugin from
+            // worker threads (spawn_blocking).
+            let configure = plugin.clone();
+            let config = config.clone();
+            std::thread::spawn(move || {
+                let _ = configure.configure(&config);
+            });
             Arc::new(Plugin(plugin))
         }
         None => Arc::new(Missing),
