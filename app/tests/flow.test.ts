@@ -8,7 +8,7 @@ import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from ".
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, type } from "./fixtures";
+import { $, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -602,5 +602,269 @@ describe("Checked wallets", () => {
     // Switched off: no notice even for a lost wallet.
     expect($("watch-notices").hidden).toBe(true);
     expect($("settings-watch-toggle").getAttribute("data-testid")).toBe("settings-watch-toggle");
+  });
+});
+
+describe("How long to authorize", () => {
+  const DAY = 86400;
+  // The website's clock is an hour ahead of this device: days count from the website's.
+  const deviceNow = 1_796_200_000;
+  const serverNow = deviceNow + 3600;
+  let customized: Record<string, unknown>[];
+
+  async function tick(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  function slide(days: number): void {
+    const slider = $<HTMLInputElement>("duration-slider");
+    slider.value = String(days);
+    slider.dispatchEvent(new Event("input"));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(deviceNow * 1000);
+    customized = [];
+    backend.answers.prepare_request = () => sliderSession(serverNow, serverNow + 30 * DAY, 120);
+    // Like the website: without a call count it sets the recommended one for the expiry (4 a day).
+    backend.answers.customize = ({ request }) => {
+      const body = request as { validUntil: number; remainingCalls?: number };
+      customized.push(body);
+      const days = Math.round((body.validUntil - serverNow) / DAY);
+      return sliderSession(serverNow, body.validUntil, body.remainingCalls ?? days * 4);
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function open(): Promise<void> {
+    const opening = handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await tick(10);
+    await opening;
+    $<HTMLInputElement>("key-source-privateKey").click();
+    type("key-private", "0x" + "11".repeat(32));
+    $<HTMLButtonElement>("key-load").click();
+    await tick(10);
+  }
+
+  it("shows the days in plain words and re-plans after the slider rests, with Sign waiting for it", async () => {
+    await open();
+    expect($("duration").hidden).toBe(false);
+    expect($("duration-days").textContent).toBe("Authorize for 30 days");
+    expect($("duration-until").textContent).toContain("The bot can run on its own until");
+    expect($("duration-runs").textContent).toBe("It runs about 60 times in this period");
+    expect($("duration-long").hidden).toBe(true);
+    expect($("duration-note").textContent).toContain("The website notifies you 7, 3 and 1 days before");
+    // One visible block: the details are always shown under the slider, nothing is folded.
+    expect($("editor-section").hidden).toBe(true);
+    expect($("details").hidden).toBe(false);
+    expect($("duration").contains($("details"))).toBe(true);
+    expect($("details").textContent).toContain("Operation limit");
+    expect($<HTMLInputElement>("edit-calls").value).toBe("120");
+    expect($("edit-apply").hidden).toBe(true);
+    expect($("edit-calls-mode").textContent).toBe("Follows the number of days automatically (recommended).");
+    expect($("edit-calls-recommended").hidden).toBe(true);
+    const slider = $<HTMLInputElement>("duration-slider");
+    // 90 days from the website's clock when it planned: a moment later 89 whole days fit.
+    expect([slider.min, slider.max, slider.value]).toEqual(["1", "89", "30"]);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+
+    // Dragging: the words follow at once, the plan only after a 400 ms pause, Sign waits.
+    slide(88);
+    expect($("duration-days").textContent).toBe("Authorize for 88 days");
+    expect($("duration-runs").textContent).toBe("It runs about 176 times in this period");
+    expect($("duration-long").hidden).toBe(false);
+    expect($("duration-long").textContent).toContain("Choose 85 days or fewer.");
+    expect($("duration-updating").hidden).toBe(false);
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    // Signing now is refused: what is signed must be what is shown.
+    $<HTMLInputElement>("confirm-word").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await tick(1);
+    expect(backend.commands()).not.toContain("sign");
+    expect($("status").textContent).toBe("Wait until the plan is updated before signing.");
+    await tick(200);
+    slide(60);
+    await tick(399);
+    expect(customized).toEqual([]);
+    await tick(10);
+    // One re-plan for the days the slider rests on, from the website's clock; the call count is left to the website.
+    expect(customized).toHaveLength(1);
+    expect(customized[0]).toEqual({
+      validUntil: serverNow + 60 * DAY,
+      rules: [{ index: 0, maxPerCall: "10", maxPerDay: "10" }, { index: 1, maxPerCall: "1", maxPerDay: "24" }],
+    });
+    expect($("duration-updating").hidden).toBe(true);
+    expect($("duration-days").textContent).toBe("Authorize for 60 days");
+    expect($("summary").textContent).toContain("at most 240 bot operations");
+    expect($("duration-long").hidden).toBe(true);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+  });
+
+  it("keeps a call count set by hand when the days change, until the recommended value is chosen again", async () => {
+    await open();
+    ($("editor-section") as HTMLDetailsElement).open = true;
+    type("edit-calls", "500");
+    $<HTMLButtonElement>("edit-apply").click();
+    await tick(10);
+    expect(customized.at(-1)).toMatchObject({ remainingCalls: 500 });
+    expect($("edit-calls-mode").textContent).toBe("You set this number yourself; it does not change with the days.");
+    expect($("edit-calls-recommended").hidden).toBe(false);
+    slide(40);
+    await tick(410);
+    expect(customized.at(-1)).toMatchObject({ validUntil: serverNow + 40 * DAY, remainingCalls: 500 });
+    expect($("summary").textContent).toContain("at most 500 bot operations");
+    // Back to automatic: the website sets the recommended count for these days.
+    $<HTMLButtonElement>("edit-calls-recommended").click();
+    await tick(10);
+    expect(customized.at(-1)).toEqual({
+      validUntil: serverNow + 40 * DAY,
+      rules: [{ index: 0, maxPerCall: "10", maxPerDay: "10" }, { index: 1, maxPerCall: "1", maxPerDay: "24" }],
+    });
+    expect($("summary").textContent).toContain("at most 160 bot operations");
+    expect($("edit-calls-mode").textContent).toBe("Follows the number of days automatically (recommended).");
+    // An edit of the exact expiry without touching the calls leaves the count to the website too.
+    type("edit-date", "2027-01-15");
+    $<HTMLButtonElement>("edit-apply").click();
+    await tick(10);
+    expect(customized.at(-1)).not.toHaveProperty("remainingCalls");
+  });
+
+  it("sends the latest days once the running re-plan answers", async () => {
+    await open();
+    let answer: (() => void) | null = null;
+    const slow = backend.answers.customize;
+    backend.answers.customize = (args) => new Promise((done) => { answer = () => done(slow(args)); });
+    const sent = () => backend.calls.filter(([command]) => command === "customize").length;
+    slide(20);
+    await tick(410);
+    expect(store.request.phase).toBe("applying");
+    slide(25);
+    await tick(410);
+    expect(sent()).toBe(1);
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    backend.answers.customize = slow;
+    answer!();
+    await tick(10);
+    expect(customized.map((body) => Math.round(((body.validUntil as number) - serverNow) / DAY))).toEqual([20, 25]);
+    expect(store.duration.pending).toBe(false);
+    expect($("duration-days").textContent).toBe("Authorize for 25 days");
+  });
+
+  it("shows a one-run bot's days as how long it may keep trying, in every language", async () => {
+    backend.answers.prepare_request = () => {
+      const view = sliderSession(serverNow, serverNow + 7 * DAY, 3);
+      view.editor!.bounds = { ...view.editor!.bounds!, runsPerDay: 0, oneRun: true, validUntil: { ...view.editor!.bounds!.validUntil!, defaultDays: 7 } };
+      return view;
+    };
+    await open();
+    expect($("duration-days").textContent).toBe("Authorize for 7 days");
+    expect($("duration-runs").textContent).toContain("This bot runs only once");
+    setLanguage("zh-Hant");
+    expect($("duration-days").textContent).toBe("授權 7 天");
+    expect($("duration-runs").textContent).toBe("這個 Bot 只執行一次；天數是等它成功的期限（沒成功會再試）");
+    expect($("duration-note").textContent).toBe("到期後 Bot 會停止。到期前 7、3、1 天網站會通知你（要先在網站開啟通知），到時重新授權就能繼續。");
+    expect($("details").textContent).toContain("執行次數上限");
+    expect($("details").textContent).toContain("每日上限");
+    slide(1);
+    expect($("duration-days").textContent).toBe("授權 1 天");
+    setLanguage("en");
+    expect($("duration-days").textContent).toBe("Authorize for 1 day");
+  });
+
+  it("moves the exact expiry with the slider at once, and the slider with a typed expiry", async () => {
+    await open();
+    const date = $<HTMLInputElement>("edit-date");
+    const before = date.value;
+    slide(45);
+    // The line follows at once (the plan follows after the pause); nothing waits to be applied.
+    expect(date.value).not.toBe(before);
+    expect(new Date(`${date.value}T${$<HTMLInputElement>("edit-time").value}`).getTime() / 1000).toBeCloseTo(serverNow + 45 * DAY, -2);
+    expect($("edit-apply").hidden).toBe(true);
+    await tick(410);
+    expect(customized).toHaveLength(1);
+    // A typed expiry: the slider shows its days before it is applied.
+    const typed = new Date((serverNow + 20 * DAY) * 1000);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    type("edit-date", `${typed.getFullYear()}-${pad(typed.getMonth() + 1)}-${pad(typed.getDate())}`);
+    expect($("duration-days").textContent).toBe("Authorize for 20 days");
+    expect($<HTMLInputElement>("duration-slider").value).toBe("20");
+    expect($("edit-apply").hidden).toBe(false);
+    type("confirm-word", "AUTHORIZE");
+    expect($<HTMLButtonElement>("sign").disabled).toBe(true);
+    $<HTMLInputElement>("edit-date").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await tick(10);
+    expect(customized.at(-1)).not.toHaveProperty("remainingCalls");
+    expect(Math.round(((customized.at(-1)!.validUntil as number) - serverNow) / DAY)).toBe(20);
+    expect($("edit-apply").hidden).toBe(true);
+  });
+
+  it("marks what differs from the recommendation and puts everything back with one button", async () => {
+    backend.answers.prepare_request = () => sliderSession(serverNow, serverNow + 45 * DAY, 500, ["validUntil", "remainingCalls", "rules[0].maxPerCall"]);
+    await open();
+    expect($("custom-validUntil").textContent).toBe("Customized");
+    expect($("custom-remainingCalls").hidden).toBe(false);
+    expect(document.querySelector('[data-testid="custom-rules[0].maxPerCall"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="custom-rules[0].maxPerDay"]')).toBeNull();
+    expect($("edit-defaults").textContent).toBe("Reset all to the recommended values");
+    setLanguage("zh-Hant");
+    expect($("custom-validUntil").textContent).toBe("已自訂");
+    expect($("edit-defaults").textContent).toBe("全部恢復建議值");
+    setLanguage("en");
+    backend.answers.customize = ({ request }) => {
+      customized.push(request as Record<string, unknown>);
+      return sliderSession(serverNow, serverNow + 30 * DAY, 124);
+    };
+    $<HTMLButtonElement>("edit-defaults").click();
+    await tick(10);
+    expect(customized.at(-1)).toEqual({});
+    expect(document.querySelector('[data-testid^="custom-"]')).toBeNull();
+    expect($("duration-days").textContent).toBe("Authorize for 30 days");
+  });
+
+  it("keeps hand-set caps and calls on a slider move, lowering the calls to the new maximum and saying so", async () => {
+    await open();
+    // Like the website: at most 8 calls per day of the expiry.
+    backend.answers.customize = ({ request }) => {
+      const body = request as { validUntil: number; remainingCalls?: number; rules: { maxPerCall: string }[] };
+      customized.push(body);
+      const days = Math.round((body.validUntil - serverNow) / DAY);
+      if (body.remainingCalls !== undefined && body.remainingCalls > days * 8) {
+        const en = `The call count must be between 2 and ${days * 8}.`;
+        throw { kind: "customize", message: en, msg: site("bounds.calls", "超出範圍", en, { min: 2, max: days * 8, perRuleDay: 4, days, cap: 65536 }) };
+      }
+      const view = sliderSession(serverNow, body.validUntil, body.remainingCalls ?? days * 4);
+      view.editor!.rules[0].maxPerCall = body.rules[0].maxPerCall;
+      return view;
+    };
+    type("edit-calls", "500");
+    type("edit-call-0", "15");
+    $<HTMLButtonElement>("edit-apply").click();
+    await tick(10);
+    expect(customized.at(-1)).toMatchObject({ remainingCalls: 500, rules: [{ index: 0, maxPerCall: "15" }, {}] });
+    slide(10);
+    await tick(410);
+    // 500 is above 80 for 10 days: asked again with 80; the cap typed by hand stays.
+    expect(customized.slice(-2).map((body) => body.remainingCalls)).toEqual([500, 80]);
+    expect(customized.at(-1)).toMatchObject({ rules: [{ index: 0, maxPerCall: "15" }, {}] });
+    expect($("edit-calls-clamped").hidden).toBe(false);
+    expect($("edit-calls-clamped").textContent).toBe("The call count you set is above the maximum for these days, so it was lowered to 80.");
+    expect($<HTMLInputElement>("edit-calls").value).toBe("80");
+    expect($<HTMLInputElement>("edit-call-0").value).toBe("15");
+    expect($("edit-calls-mode").textContent).toBe("You set this number yourself; it does not change with the days.");
+    expect(store.request.phase).toBe("verified");
+    expect($("edit-error").textContent).toBe("");
+  });
+
+  it("keeps the former editor for a website without its clock", async () => {
+    backend.answers.prepare_request = () => session(256);
+    await open();
+    expect($("duration").hidden).toBe(true);
+    expect($("editor-section").querySelector("summary")!.textContent).toBe("Adjust this grant (optional)");
+    expect($("edit-calls-mode").hidden).toBe(true);
   });
 });

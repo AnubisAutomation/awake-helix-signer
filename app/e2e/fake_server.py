@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -74,10 +75,14 @@ class World:
         self.counter = 0
 
     def new_plan(self) -> str:
-        """A fresh grant plan for the owner, reporting to this server."""
+        """A fresh grant plan for the owner, reporting to this server, from a
+        website that sends its clock and recommendations (the app's slider)."""
         self.counter += 1
         token = f"tok_e2e_{self.counter:04d}_" + "A" * 24
         plan = fakes.grant_plan(OWNER)
+        rules = len(plan["rules"])
+        now = int(time.time())
+        plan["bounds"] = fake_website.slider_bounds(rules, plan["validUntil"], plan["validUntil"], now, max(256, rules * 4 * 9))
         plan["reportUrl"] = f"{self.base}/api/signer/plans/{token}/report"
         self.site.plans[token] = plan
         return token

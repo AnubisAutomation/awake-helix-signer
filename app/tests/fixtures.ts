@@ -164,6 +164,31 @@ export function session(calls: number, perCall = "10"): SessionView {
   };
 }
 
+/** A grant plan from a website that sends its clock and recommendations:
+ * the "how long" slider (30 recommended days, 2 runs a day, the
+ * recommended calls cover 85 days). `serverNow` is the website's clock. */
+export function sliderSession(serverNow: number, validUntil: number, calls: number, customized: string[] = []): SessionView {
+  const view = session(calls);
+  const day = 86400;
+  return {
+    ...view,
+    summaryData: { ...view.summaryData, grant: { ...view.summaryData.grant!, validUntil, remainingCalls: calls } },
+    editor: {
+      ...view.editor!,
+      validUntil,
+      remainingCalls: calls,
+      bounds: {
+        now: serverNow,
+        validUntil: { min: serverNow + 3600, max: serverNow + 90 * day, default: serverNow + 30 * day, defaultDays: 30, fullCallsUntil: serverNow + 85 * day + 600 },
+        remainingCalls: { min: 2, max: 4096, default: calls },
+        runsPerDay: 2,
+        oneRun: false,
+      },
+      customized,
+    },
+  };
+}
+
 export function listing(revoked: string[] = []): Listing {
   const row = (grantId: string, status: string) => ({
     grantId, kind: "policy", status: revoked.includes(grantId) ? "revoked" : status, key: "0x70f6c48e3afc7e499ff2329d698474fd293626bc",

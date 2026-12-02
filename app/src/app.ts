@@ -21,6 +21,7 @@ import {
   type WatchView,
 } from "./api";
 import { buildRequest, EditError, fieldsOf, isDirty, LOCAL, type CustomizeRequest, type Fields } from "./editor";
+import { autoCalls, durationOf, durationRequest, DURATION_DEBOUNCE_MS, untilOf, type DurationWindow } from "./duration";
 import { classify, firstLink, tokenLink } from "./links";
 import {
   grantsBusy,
@@ -91,7 +92,21 @@ export interface Store {
   keyForm: KeyForm;
   request: RequestState;
   grants: GrantsState;
-  editor: { fields: Fields | null; zone: string; error: Note | null; refused: CustomizeRequest | null };
+  editor: {
+    fields: Fields | null;
+    zone: string;
+    error: Note | null;
+    refused: CustomizeRequest | null;
+    /** When the verified plan arrived (device seconds): the website's clock moves on from its `bounds.now`. */
+    receivedAt: number;
+    /** The owner set the call count by hand: it no longer follows the days. */
+    callsManual: boolean;
+    /** That count was above the maximum for the days chosen and was lowered to it. */
+    callsClamped: number | null;
+  };
+  /** The "how long" slider: the days chosen and not yet in a verified plan (null: the plan's), and
+   * whether a re-plan is waiting or running (Sign waits for it). */
+  duration: { days: number | null; pending: boolean };
   logs: { request: LogEntry[]; grants: LogEntry[] };
   status: Note | null;
   /** The section the status line belongs to. */
@@ -125,7 +140,8 @@ export const store: Store = {
   keyForm: { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true },
   request: initialRequest,
   grants: initialGrants,
-  editor: { fields: null, zone: LOCAL, error: null, refused: null },
+  editor: { fields: null, zone: LOCAL, error: null, refused: null, receivedAt: 0, callsManual: false, callsClamped: null },
+  duration: { days: null, pending: false },
   logs: { request: [], grants: [] },
   status: null,
   statusArea: "app",
@@ -530,13 +546,15 @@ export function keyWiped(): void {
 // ---------------------------------------------------------------- request
 
 function resetEditor(): void {
-  store.editor = { fields: null, zone: store.editor.zone, error: null, refused: null };
+  store.editor = { fields: null, zone: store.editor.zone, error: null, refused: null, receivedAt: 0, callsManual: false, callsClamped: null };
+  stopDuration();
 }
 
 /** Load the editor fields of a verified session (before it is rendered). */
 function showSession(session: SessionView): void {
   store.editor.fields = session.editor ? fieldsOf(session.editor, store.editor.zone) : null;
   store.editor.error = null;
+  store.editor.receivedAt = Date.now() / 1000;
 }
 
 export async function verify(): Promise<void> {
@@ -591,23 +609,140 @@ export async function applyEdit(): Promise<void> {
     }
     throw error;
   }
+  // A call count the owner did not set follows the expiry: the website sets the recommended one.
+  if (autoCalls(state.session.editor) && !store.editor.callsManual) delete request.remainingCalls;
   if (store.editor.refused && JSON.stringify(store.editor.refused) === JSON.stringify(request)) return;
   await customize(request);
 }
 
 export async function editorDefaults(): Promise<void> {
   if (store.request.phase !== "verified" || !store.request.session.editor) return;
+  store.editor.callsManual = false;
+  stopDuration();
   await customize({});
 }
 
-async function customize(request: CustomizeRequest | Record<string, never>): Promise<void> {
+/** The owner typed a call count: it stops following the days. */
+export function markCallsManual(): void {
+  store.editor.callsClamped = null;
+  if (store.editor.callsManual) return;
+  store.editor.callsManual = true;
+  changed();
+}
+
+/** "Use the recommended value": the call count follows the days again (the website re-plans it). */
+export async function recommendedCalls(): Promise<void> {
+  const state = store.request;
+  if (state.phase !== "verified" || !state.session.editor) return;
+  store.editor.callsManual = false;
+  const plan = state.session.editor;
+  await customize(durationRequest(plan, store.editor.fields, plan.validUntil, false));
+}
+
+// -------------------------------------------------------- how long (slider)
+
+let durationTimer: ReturnType<typeof setTimeout> | null = null;
+/** The slider moved while a re-plan was running: send the latest days when it ends. */
+let durationQueued = false;
+/** A slider re-plan is being sent (it handles a queued move itself). */
+let durationRunning = false;
+
+function stopDuration(): void {
+  if (durationTimer) clearTimeout(durationTimer);
+  durationTimer = null;
+  durationQueued = false;
+  store.duration = { days: null, pending: false };
+}
+
+/** The slider of the verified plan (null: no plan, or a website without the clock). */
+export function durationWindow(): DurationWindow | null {
+  const state = store.request;
+  if (!("session" in state)) return null;
+  return durationOf(state.session.editor, store.editor.receivedAt, Date.now() / 1000);
+}
+
+/** The slider moved: show the days at once, re-plan after a pause (Sign waits for it). */
+export function setDuration(days: number): void {
+  const phase = store.request.phase;
+  if (phase !== "verified" && phase !== "applying") return;
+  store.duration = { days, pending: true };
+  if (durationTimer) clearTimeout(durationTimer);
+  durationTimer = setTimeout(() => {
+    durationTimer = null;
+    void applyDuration();
+  }, DURATION_DEBOUNCE_MS);
+  changed();
+}
+
+/** Ask the website for the plan of the chosen days (the call count follows unless set by hand). */
+async function applyDuration(): Promise<void> {
+  const state = store.request;
+  if (state.phase === "applying") {
+    durationQueued = true;
+    return;
+  }
+  durationRunning = true;
+  try {
+    await replanDuration();
+  } finally {
+    durationRunning = false;
+  }
+}
+
+async function replanDuration(): Promise<void> {
+  const state = store.request;
+  const days = store.duration.days;
+  const window = durationWindow();
+  if (state.phase !== "verified" || days === null || !window || !state.session.editor) {
+    stopDuration();
+    changed();
+    return;
+  }
+  const plan = state.session.editor;
+  const until = untilOf(days, window);
+  // A call count set by hand stays; above the new days' maximum it is lowered to it.
+  if (until !== plan.validUntil) await customize(durationRequest(plan, store.editor.fields, until, store.editor.callsManual), true);
+  if (durationTimer) return; // moved again: that pause sends it
+  if (durationQueued) {
+    durationQueued = false;
+    await replanDuration();
+    return;
+  }
+  // The verified plan has the days now (or the website refused them): the slider follows the plan.
+  store.duration = { days: null, pending: false };
+  changed();
+}
+
+/** The maximum a refused hand-set call count must come down to (the website's
+ * bounds.calls answer), or null when the refusal is about something else. */
+export function callsMaximum(error: CommandError, request: CustomizeRequest | Record<string, never>): number | null {
+  const site = error.msg?.site;
+  const asked = (request as CustomizeRequest).remainingCalls;
+  if (error.kind !== "customize" || asked === undefined || error.msg?.code !== "website" || site?.code !== "bounds.calls") return null;
+  const max = Number(site.params.max);
+  return Number.isSafeInteger(max) && max > 0 && max < asked ? max : null;
+}
+
+/** Ask the website to re-plan; `clampCalls`: a hand-set call count above the
+ * maximum for the new expiry is lowered to it (and the owner is told). */
+async function customize(request: CustomizeRequest | Record<string, never>, clampCalls = false): Promise<void> {
   dispatchRequest({ type: "apply" });
   say(note("editor.applying"), "plan");
   changed();
   try {
-    const session = await api.customize(request);
+    let session: SessionView;
+    let clamped: number | null = null;
+    try {
+      session = await api.customize(request);
+    } catch (error) {
+      const max = clampCalls ? callsMaximum(error as CommandError, request) : null;
+      if (max === null) throw error;
+      clamped = max;
+      session = await api.customize({ ...(request as CustomizeRequest), remainingCalls: max });
+    }
     store.editor.refused = null;
     showSession(session);
+    store.editor.callsClamped = clamped;
     dispatchRequest({ type: "applied", session });
     log("request", { summary: session.summaryData });
     changed();
@@ -618,9 +753,15 @@ async function customize(request: CustomizeRequest | Record<string, never>): Pro
       dispatchRequest({ type: "editRefused", message: errorMsg(problem) });
       store.editor.error = note("status.refused", { message: errorMsg(problem) }, "error");
       changed();
-      return;
+    } else {
+      await requestFailed(problem);
     }
-    await requestFailed(problem);
+  } finally {
+    // The slider moved during another re-plan (an edit, the defaults): send its days now.
+    if (durationQueued && !durationRunning) {
+      durationQueued = false;
+      void applyDuration();
+    }
   }
 }
 
@@ -633,6 +774,12 @@ export function setReplaceForeign(value: boolean): void {
 export async function sign(word: string): Promise<boolean> {
   const state = store.request;
   if (state.phase !== "verified" || editorDirty() || state.session.nothingToSign) return false;
+  // What is signed is what is shown: wait for the re-plan of the chosen days.
+  if (store.duration.pending) {
+    say(note("duration.wait", {}, "error"), "plan");
+    changed();
+    return false;
+  }
   if (!store.key) {
     say(note("sign.needKey", {}, "error"), "plan");
     focus("key");

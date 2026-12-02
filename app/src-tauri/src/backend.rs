@@ -164,9 +164,42 @@ fn source_name(source: &str) -> &'static str {
     }
 }
 
+/// A whole number of seconds or days from a JSON number (an integral float counts).
+fn whole(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    value.as_u64().or_else(|| value.as_f64().filter(|number| number.is_finite() && *number >= 0.0 && number.fract() == 0.0).map(|number| number as u64))
+}
+
 fn range(value: Option<&Value>) -> Option<Range> {
     let value = value?.as_object()?;
-    Some(Range { min: value.get("min")?.clone(), max: value.get("max")?.clone() })
+    Some(Range {
+        min: value.get("min")?.clone(),
+        max: value.get("max")?.clone(),
+        default: value.get("default").filter(|item| !item.is_null()).cloned(),
+        default_days: whole(value.get("defaultDays")),
+        full_calls_until: whole(value.get("fullCallsUntil")),
+    })
+}
+
+/// The fields the website's ``customization.customized`` names (display only).
+pub fn customized_fields(plan: &Value) -> Vec<String> {
+    plan.get("customization")
+        .and_then(|custom| custom.get("customized"))
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).take(64).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// The editor's bounds from a plan's ``bounds`` (hints only: the core checks
+/// every re-planned grant against exactly what was asked).
+pub fn editor_bounds(bounds: Option<&Value>) -> EditorBounds {
+    EditorBounds {
+        valid_until: range(bounds.and_then(|value| value.get("validUntil"))),
+        remaining_calls: range(bounds.and_then(|value| value.get("remainingCalls"))),
+        now: whole(bounds.and_then(|value| value.get("now"))),
+        runs_per_day: bounds.and_then(|value| value.get("runsPerDay")).and_then(Value::as_f64).filter(|number| number.is_finite() && *number >= 0.0),
+        one_run: bounds.and_then(|value| value.get("oneRun")).and_then(Value::as_bool),
+    }
 }
 
 /// The editor's values of a verified grant plan.
@@ -205,11 +238,9 @@ pub fn editor_of(plan: &core::GrantPlan) -> EditorPlan {
     EditorPlan {
         valid_until: plan.valid_until,
         remaining_calls: plan.remaining_calls,
-        bounds: EditorBounds {
-            valid_until: range(bounds.and_then(|value| value.get("validUntil"))),
-            remaining_calls: range(bounds.and_then(|value| value.get("remainingCalls"))),
-        },
+        bounds: editor_bounds(bounds),
         rules,
+        customized: customized_fields(&plan.plan),
     }
 }
 
@@ -400,5 +431,46 @@ impl Core for RealCore {
     fn ping(&self, link: &LinkInfo) -> Result<PingView, CommandError> {
         let result = core::send_ping(&link.api, &link.token, self.transport.website.as_ref()).map_err(|error| refusal(&error))?;
         Ok(PingView { version: result.version, os: result.os, arch: result.arch, api: result.api })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_editor_gets_the_websites_clock_and_recommendations() {
+        let bounds = json!({
+            "now": 1796200000,
+            "validUntil": {"min": 1796203600, "max": 1803976000, "default": 1798792000, "defaultDays": 30, "fullCallsUntil": 1800000000.0},
+            "remainingCalls": {"min": 2, "max": 4096, "default": 120},
+            "runsPerDay": 0.14285714285714285,
+            "oneRun": false,
+            "rules": [],
+        });
+        let view = editor_bounds(Some(&bounds));
+        assert_eq!(view.now, Some(1796200000));
+        let until = view.valid_until.clone().unwrap();
+        assert_eq!((until.default_days, until.full_calls_until, until.default), (Some(30), Some(1800000000), Some(json!(1798792000))));
+        assert_eq!(view.remaining_calls.clone().unwrap().default, Some(json!(120)));
+        assert_eq!((view.runs_per_day, view.one_run), (Some(1.0 / 7.0), Some(false)));
+        let sent = serde_json::to_value(&view).unwrap();
+        assert_eq!(sent["validUntil"]["defaultDays"], 30);
+        assert_eq!(sent["validUntil"]["fullCallsUntil"], 1800000000u64);
+        assert_eq!(sent["now"], 1796200000u64);
+        // An older website: the ranges only, nothing else is sent to the page.
+        let old = editor_bounds(Some(&json!({"validUntil": {"min": 1, "max": 2, "default": 2}, "remainingCalls": {"min": 1, "max": 9}})));
+        let sent = serde_json::to_value(&old).unwrap();
+        assert_eq!(sent, json!({"validUntil": {"min": 1, "max": 2, "default": 2}, "remainingCalls": {"min": 1, "max": 9}}));
+        assert_eq!(editor_bounds(None), EditorBounds::default());
+        assert_eq!(
+            customized_fields(&json!({"customization": {"customized": ["validUntil", "rules[1].maxPerDay", 7]}})),
+            vec!["validUntil".to_string(), "rules[1].maxPerDay".to_string()]
+        );
+        assert!(customized_fields(&json!({})).is_empty());
+        // Nonsense is dropped, not passed on.
+        let odd = editor_bounds(Some(&json!({"now": -5, "runsPerDay": "x", "oneRun": 1, "validUntil": {"min": 1, "max": 2, "defaultDays": 1.5}})));
+        assert_eq!((odd.now, odd.runs_per_day, odd.one_run, odd.valid_until.unwrap().default_days), (None, None, None, None));
     }
 }

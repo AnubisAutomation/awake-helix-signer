@@ -9,6 +9,8 @@
 //      is loaded (Sign disabled); load a private key in Key and remember it
 //      with a new password, edit calls/caps/expiry, apply (the website
 //      re-plans, the app re-verifies), type AUTHORIZE, sign.
+//   1b. A second plan code is pasted: the "how long" slider moves to 30 days
+//      and the website re-plans it (the call count follows the days).
 //   2. A second instance is started with a legacy awakehelix://grants plan
 //      code (clicked while the app runs): single-instance hands it to the
 //      running window, which brings Grant management into view and asks for
@@ -155,10 +157,11 @@ const status = () => text("status");
 const setLanguage = (language) =>
   script(`const select = document.querySelector('[data-testid=language]'); select.value = arguments[0]; select.dispatchEvent(new Event('change'));`, [language]);
 // What a few screens must say in the languages the screenshots are taken in.
+// `editCalls`: the call limit's name in the plan's detail list; `calls`: the grants list's column.
 const LOCALIZED = {
-  "zh-Hant": { calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "授權管理", settings: "設定" },
-  ja: { calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "権限の管理", settings: "設定" },
-  es: { calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Gestión de permisos", settings: "Ajustes" },
+  "zh-Hant": { editCalls: "執行次數上限", calls: "可執行次數", summary: "可執行次數：總共最多 256 次 Bot 操作", refused: "可執行次數必須介於", grants: "授權管理", settings: "設定" },
+  ja: { editCalls: "実行回数の上限", calls: "実行可能回数", summary: "実行可能回数：Bot の操作は合計 256 回まで", refused: "実行可能回数は", grants: "権限の管理", settings: "設定" },
+  es: { editCalls: "Límite de operaciones", calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Gestión de permisos", settings: "Ajustes" },
 };
 const SHOT_LANGUAGES = Object.keys(LOCALIZED);
 // The adjust and technical sections are folded: open them to read or type in them.
@@ -214,7 +217,7 @@ try {
     // The editor's fieldset holds the time zone <datalist>, whose options WebKitWebDriver's
     // "get element text" cannot handle (no enclosing <select>): read the field's label instead.
     const callsLabel = await script("return document.querySelector('[data-testid=edit-calls]').closest('label').querySelector('.field-label').textContent");
-    assert(callsLabel === words.calls, `${language}: the editor names "${words.calls}"`);
+    assert(callsLabel === words.editCalls, `${language}: the plan's details name "${words.editCalls}"`);
     assert((await text("edit-calls-help")).length > 20, `${language}: the calls help is shown`);
     assert((await text("edit-error")).includes(words.refused), `${language}: the website's refusal is translated by its code`);
     assert(!(await text("summary")).includes("bot operations"), `${language}: no English left in the summary`);
@@ -257,6 +260,44 @@ try {
   assert(world.customized.at(-1).remainingCalls === 200, "the website got the edit");
   assert((await script("return document.querySelector('[data-testid=key-loaded]').hidden")) === true, "the key was wiped after signing");
   await click("done-close");
+
+  // ------------------------------------------------------ 1b. how long (slider)
+  console.log("1b. a pasted plan code -> the how-long slider -> 30 days -> the website re-plans the calls");
+  const sliderToken = (await (await fetch(`${fake.api}/__plan`, { method: "POST" })).json()).token;
+  await type("plan-code", `anubisauto://sign?plan=${sliderToken}&api=${encodeURIComponent(fake.api)}`);
+  await click("plan-open");
+  await waitFor("the slider plan verified", async () => (await text("duration-days")) === "Authorize for 7 days");
+  assert((await text("duration-until")).startsWith("The bot can run on its own until"), "the slider says until when the bot runs");
+  assert((await text("duration-runs")) === "It runs about 14 times in this period", "and about how often");
+  const sliderRange = await script("const s = document.querySelector('[data-testid=duration-slider]'); return [s.min, s.max, s.value]");
+  assert(sliderRange[0] === "1" && ["89", "90"].includes(sliderRange[1]) && sliderRange[2] === "7", `whole days from the website's range ${JSON.stringify(sliderRange)}`);
+  await script("const s = document.querySelector('[data-testid=duration-slider]'); s.value = '30'; s.dispatchEvent(new Event('input'))");
+  assert((await text("duration-days")) === "Authorize for 30 days", "the days follow the slider at once");
+  await waitFor("the re-planned 30 days", async () => (await text("summary")).includes("at most 124 bot operations"));
+  const sliderEdit = (await state()).customized.at(-1);
+  assert(typeof sliderEdit.validUntil === "number" && !("remainingCalls" in sliderEdit), "the slider sent the expiry and left the calls to the website");
+  assert((await text("duration-runs")) === "It runs about 60 times in this period", "the estimate follows the days");
+  await setLanguage("zh-Hant");
+  await waitFor("the zh-Hant slider", async () => (await text("duration-days")) === "授權 30 天");
+  await script("document.querySelector('[data-testid=duration]').scrollIntoView()");
+  await shot("1b-slider-zh-Hant");
+  // A phone: the slider and one detail per line, nothing wider than the screen.
+  const wide = await wd("GET", s("/window/rect"));
+  await wd("POST", s("/window/rect"), { width: 390, height: 844 });
+  await sleep(500);
+  const narrow = await script(`
+    const width = document.documentElement.clientWidth;
+    const block = document.querySelector('[data-testid=duration]');
+    const over = [...block.querySelectorAll('*')].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > width + 1)
+      .map((element) => element.tagName + '.' + element.className + '#' + (element.getAttribute('data-testid') || ''));
+    return { scroll: document.documentElement.scrollWidth, width, over: over.slice(0, 8) };`);
+  assert(narrow.scroll <= narrow.width + 1 && narrow.over.length === 0, `the slider block fits a 390 px phone ${JSON.stringify(narrow)}`);
+  await script("document.querySelector('[data-testid=details]').scrollIntoView()");
+  await shot("1b-slider-phone-zh-Hant");
+  await wd("POST", s("/window/rect"), { width: wide.width, height: wide.height });
+  await sleep(300);
+  await setLanguage("en");
+  await click("request-close");
 
   // ------------------------------------------------------------ 2. my grants
   console.log("2. second instance with a legacy awakehelix://grants plan code -> remembered key -> grants load -> revoke one -> revoke all");

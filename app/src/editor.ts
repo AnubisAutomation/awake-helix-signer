@@ -33,6 +33,15 @@ export class EditError extends Error {
 export interface Range {
   min: number | string;
   max: number | string;
+  /** The website's recommended value (newer websites). */
+  default?: number | string;
+}
+
+/** The allowed expiry range; newer websites add the recommended days and
+ * the latest expiry the recommended call count still covers. */
+export interface ExpiryRange extends Range {
+  defaultDays?: number;
+  fullCallsUntil?: number;
 }
 
 export interface EditorRule {
@@ -55,8 +64,20 @@ export interface EditorRule {
 export interface EditorPlan {
   validUntil: number;
   remainingCalls: number;
-  bounds?: { validUntil?: Range; remainingCalls?: Range };
+  bounds?: {
+    validUntil?: ExpiryRange;
+    remainingCalls?: Range;
+    /** The website's clock when it computed the bounds (Unix seconds; newer websites). */
+    now?: number;
+    /** Runs per day, for the estimate (0 for a one-run bot). */
+    runsPerDay?: number;
+    /** A bot that runs once (the days are how long it may keep trying). */
+    oneRun?: boolean;
+  };
   rules: EditorRule[];
+  /** The fields the website says differ from its recommendation
+   * (`validUntil`, `remainingCalls`, `rules[0].maxPerCall` ...). */
+  customized?: string[];
 }
 
 export interface RuleRequest {
@@ -65,10 +86,12 @@ export interface RuleRequest {
   maxPerDay: string;
 }
 
-/** The complete customize request (every value is sent, changed or not). */
+/** A customize request: every value is sent, changed or not, except the call
+ * count, which is left out to let a newer website set the recommended count
+ * for the expiry. */
 export interface CustomizeRequest {
   validUntil: number;
-  remainingCalls: number;
+  remainingCalls?: number;
   rules: RuleRequest[];
 }
 
@@ -290,7 +313,9 @@ export function outOfRange(plan: EditorPlan, request: CustomizeRequest): EditErr
     !range || (BigInt(value) >= scale(range.min) && BigInt(value) <= scale(range.max));
   const plain = (v: number | string) => BigInt(Math.trunc(Number(v)));
   if (!within(request.validUntil, plan.bounds?.validUntil, plain)) problems.push(new EditError("edit.expiryRange"));
-  if (!within(request.remainingCalls, plan.bounds?.remainingCalls, plain)) problems.push(new EditError("edit.callsRange"));
+  if (request.remainingCalls !== undefined && !within(request.remainingCalls, plan.bounds?.remainingCalls, plain)) {
+    problems.push(new EditError("edit.callsRange"));
+  }
   plan.rules.forEach((rule, position) => {
     const typed = request.rules[position];
     const amount = (v: number | string) => baseUnits(String(v), rule.decimals, "bound");

@@ -413,3 +413,50 @@ dialog.modal::backdrop { background: var(--overlay); }
 .watch-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.88rem; }
 .watch-list .address { flex: 1 1 12em; overflow-wrap: anywhere; }
 .watch-list .lost { color: var(--danger); font-weight: 600; }
+
+/* How long to authorize: a slider in whole days, large enough to drag on a phone. */
+.duration { margin: 10px 0; padding: 14px 16px; border-radius: 12px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 6px; }
+.duration-title { margin: 0; font-size: 0.95rem; }
+.duration-days { margin: 0; font-size: 1.35rem; font-weight: 700; color: var(--accent); }
+.duration-until { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.duration .hint, .duration .alert { margin: 0; }
+.duration-ends { display: flex; margin-top: -4px; }
+.duration-slider {
+  width: 100%; height: 44px; margin: 4px 0 0; padding: 0; background: transparent; accent-color: var(--accent);
+  -webkit-appearance: none; appearance: none; touch-action: pan-y; cursor: pointer;
+}
+.duration-slider::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--line-strong); }
+.duration-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 32px; height: 32px; margin-top: -12px; border-radius: 50%;
+  background: var(--accent); border: 3px solid var(--panel, #fff); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.duration-slider::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line-strong); }
+.duration-slider::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel, #fff); }
+.duration-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.duration-slider:disabled { opacity: 0.5; cursor: default; }
+.calls-mode { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 4px 0 8px; }
+.calls-mode .field-help { margin: 0; }
+.custom-mark { display: inline-block; margin: 2px 0 0; padding: 0 6px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: 0.75rem; font-weight: 600; align-self: flex-start; }
+
+/* The slider block (websites that send their clock): the days in large type,
+   the detailed values under it as one medium "name: value" line each. */
+.duration-days { font-size: 2rem; line-height: 1.2; }
+.details { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.details-title { margin: 0; font-size: 0.95rem; }
+.details .editor-body { display: flex; flex-direction: column; gap: 8px; }
+.detail-line { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; align-items: center; gap: 4px 12px; margin: 0; font-size: 1rem; }
+.detail-line .detail-label { font-size: 1rem; color: var(--text, inherit); font-weight: 600; margin: 0; }
+.detail-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.detail-value input { font-size: 1rem; min-height: 40px; }
+.detail-value input[data-testid="edit-date"] { flex: 1 1 9.5em; min-width: 0; }
+.detail-value input[data-testid="edit-time"] { flex: 0 1 7.5em; min-width: 0; }
+.detail-value input[data-testid="edit-zone"] { flex: 1 1 8em; min-width: 0; }
+.detail-value input[data-testid="edit-calls"], .detail-rule input { flex: 0 1 9em; min-width: 0; text-align: right; }
+.detail-unit { color: var(--muted); }
+.detail-rule { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 0; border-top: 1px dashed var(--line); }
+.detail-rule-name { margin: 0; font-weight: 600; font-size: 0.92rem; overflow-wrap: anywhere; }
+.detail-actions { gap: 8px; margin-top: 4px; }
+@media (max-width: 520px) {
+  /* A narrow phone: the value under its name. */
+  .detail-line { grid-template-columns: 1fr; }
+}

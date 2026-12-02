@@ -11,7 +11,7 @@ import { audit, deniedWords, type Leak } from "../src/i18n/audit";
 import { DICTIONARIES, LANGUAGES, msgText, placeholders, setLanguage, type Language } from "../src/i18n";
 import { initialGrants, initialRequest } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, API, click, FakeBackend, grantRow, listing, m, OWNER, revokeSummary, settle, site, type } from "./fixtures";
+import { $, API, click, FakeBackend, FOREIGN, grantRow, listing, m, OWNER, restoreSession, revokeSummary, settle, site, sliderSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -60,6 +60,24 @@ async function verifiedRequest(): Promise<void> {
 }
 
 describe("every screen follows the selected language", () => {
+  it("request: the how-long slider with its estimate and warning, the other platform's box, a restore", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    backend.answers.prepare_request = () => ({ ...sliderSession(now, now + 88 * 86400, 352), foreignDelegation: FOREIGN });
+    await verifiedRequest();
+    (document.querySelector('[data-testid="editor-section"]') as HTMLDetailsElement).open = true;
+    expect($("duration").hidden).toBe(false);
+    expect($("duration-long").hidden).toBe(false);
+    expect($("foreign").hidden).toBe(false);
+    expectEveryLanguage("slider plan");
+    type("edit-calls", "400");
+    expect($("edit-calls-recommended").hidden).toBe(false);
+    expectEveryLanguage("calls set by hand");
+    backend.answers.prepare_request = () => restoreSession("other", FOREIGN);
+    await closeRequest();
+    await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
+    expectEveryLanguage("restore");
+  });
+
   it("request: summary, editor, a website refusal and the progress log", async () => {
     await verifiedRequest();
     // Progress lines of the core, with nested messages (gas estimate, a website answer).

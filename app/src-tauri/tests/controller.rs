@@ -224,6 +224,7 @@ impl Core for MockCore {
                 remaining_calls: session.calls,
                 bounds: EditorBounds::default(),
                 rules: Vec::new(),
+                customized: Vec::new(),
             }),
             foreign_delegation: (session.kind != "revoke").then(|| self.0.foreign.lock().unwrap().clone()).flatten(),
             nothing_to_sign: session.kind == "restore" && self.0.connected.load(Ordering::SeqCst),

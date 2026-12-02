@@ -4,6 +4,12 @@
 // "Adjust this grant" and the full decoded summary folded below; signing needs
 // the loaded key (the plan's account) and the typed word, and, when the wallet
 // is connected to another platform, the box that replaces that connection.
+// A grant from a website that sends its clock gets one always-visible block:
+// "How long to authorize" in large type (a slider in whole days that re-plans
+// the grant; the call count follows the days unless set by hand), and under it
+// every detailed value as an editable "name: value" line (exact expiry, call
+// limit, each rule's caps), with "Customized" marks and the way back to the
+// recommended values. Older websites keep the folded editor.
 // A restore plan code (another platform took the wallet) opens here too.
 // Then: done.
 import type { Summary } from "../api";
@@ -13,9 +19,13 @@ import {
   editorChanged,
   editorDefaults,
   editorDirty,
+  durationWindow,
   keyMatchesPlan,
+  markCallsManual,
   openPlanCode,
+  recommendedCalls,
   scanPlanCode,
+  setDuration,
   setPlanCode,
   setReplaceForeign,
   sign,
@@ -23,8 +33,9 @@ import {
 } from "../app";
 import { field, h } from "../dom";
 import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZone, LOCAL, outOfRange, ZONES, type EditorPlan, type Fields } from "../editor";
-import { formatDate, formatNumber, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
+import { formatDate, formatNumber, formatWhen, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
 import { canSign, foreignOf, isComposingEnter, requestBusy, wordMatches } from "../machines";
+import { autoCalls, daysOf, runsIn, tooLong, untilOf } from "../duration";
 import { short } from "../links";
 import { plainSummary } from "../summary";
 import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
@@ -92,6 +103,29 @@ export class RequestView {
   private reviewStep = h("div", { class: "step" });
   private reviewTitle = h("h4", { class: "step-title" });
   private plain = h("div", { class: "plain", "data-testid": "plain-summary" });
+  // How long to authorize (websites that send their clock).
+  private duration = h("div", { class: "duration", "data-testid": "duration" });
+  private durationTitle = h("h4", { class: "duration-title" });
+  private durationDays = h("p", { class: "duration-days", "data-testid": "duration-days" });
+  private durationSlider = h("input", { type: "range", step: 1, class: "duration-slider", "data-testid": "duration-slider" });
+  private durationMin = h("span", { class: "muted small" });
+  private durationMax = h("span", { class: "muted small" });
+  private durationUntil = h("p", { class: "duration-until", "data-testid": "duration-until" });
+  private durationRuns = h("p", { class: "hint", "data-testid": "duration-runs" });
+  private durationLong = h("p", { class: "alert", "data-testid": "duration-long" });
+  private durationNote = h("p", { class: "hint", "data-testid": "duration-note" });
+  private durationBusy = h("p", { class: "hint", role: "status", "data-testid": "duration-updating" });
+  /** The detailed values, always visible under the slider (websites that send their clock). */
+  private details = h("div", { class: "details", "data-testid": "details" });
+  private detailsTitle = h("h4", { class: "details-title" });
+  /** Shown only while a typed value waits to be applied (list layout). */
+  private applyButton: HTMLButtonElement | null = null;
+  private listLayout = false;
+  // The call count in the advanced settings: automatic (follows the days) or set by hand.
+  private callsMode = h("p", { class: "field-help", "data-testid": "edit-calls-mode" });
+  private callsRecommended = h("button", { type: "button", class: "link-button", onclick: () => void recommendedCalls(), "data-testid": "edit-calls-recommended" });
+  /** A hand-set call count above the new days' maximum was lowered to it. */
+  private callsClamped = h("p", { class: "hint warning", "data-testid": "edit-calls-clamped" });
   private editorDetails = h("details", { class: "section", "data-testid": "editor-section" });
   private editorSummary = h("summary", {});
   private editorBox = h("div", { class: "editor", "data-testid": "editor" });
@@ -147,7 +181,24 @@ export class RequestView {
     this.editorBox.append(this.editorTitle, this.editorBody);
     this.editorDetails.append(this.editorSummary, this.editorBox);
     this.technical.append(this.technicalSummary, this.summary, this.logTitle, this.logBox);
-    this.reviewStep.append(this.reviewTitle, this.plain, this.editorDetails, this.technical);
+    this.durationSlider.addEventListener("input", () => {
+      setDuration(Number(this.durationSlider.value));
+      this.showSliderExpiry();
+    });
+    this.details.append(this.detailsTitle);
+    this.duration.append(
+      this.durationTitle,
+      this.durationDays,
+      this.durationSlider,
+      h("div", { class: "duration-ends", "aria-hidden": "true" }, this.durationMin, h("span", { class: "spacer" }), this.durationMax),
+      this.durationUntil,
+      this.durationRuns,
+      this.durationLong,
+      this.durationNote,
+      this.durationBusy,
+      this.details,
+    );
+    this.reviewStep.append(this.reviewTitle, this.plain, this.duration, this.editorDetails, this.technical);
     this.confirmStep.append(
       this.confirmTitle,
       this.needKey,
@@ -191,10 +242,13 @@ export class RequestView {
     const dirty = editorDirty();
     // Enabled once a key is loaded (the plan's account) and the typed word matches.
     const word = state.phase === "verified" ? state.session.confirmWord : "";
+    // A re-plan of the chosen days still waiting or running: what is signed must be what is shown.
     this.signButton.disabled =
-      !canSign(state, dirty, store.replaceForeign) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
+      !canSign(state, dirty || store.duration.pending, store.replaceForeign) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
     show(this.dirtyNote, state.phase === "verified" && dirty);
     if (dirty) this.editorDetails.open = true;
+    // The list layout offers Apply only when something typed waits for it.
+    if (this.applyButton && this.listLayout) show(this.applyButton, dirty);
   }
 
   update(): void {
@@ -276,8 +330,27 @@ export class RequestView {
     this.dirtyNote.textContent = t("editor.dirty");
 
     const plan = session?.editor ?? null;
-    show(this.editorDetails, !!plan);
+    // A website that sends its clock: the slider and the detailed values in one visible block;
+    // an older website: the folded editor as before.
+    const list = !!plan && !!durationWindow();
+    const home = list ? this.details : this.editorBox;
+    if (this.editorBody.parentElement !== home) home.appendChild(this.editorBody);
+    if (list !== this.listLayout) {
+      this.listLayout = list;
+      this.editorFor = null;
+    }
+    this.updateDuration();
+    show(this.editorDetails, !!plan && !list);
     this.editorSummary.textContent = t("editor.title");
+    this.detailsTitle.textContent = t("detail.title");
+    const automatic = !!plan && autoCalls(plan);
+    this.callsMode.textContent = t(store.editor.callsManual ? "editor.callsManual" : "editor.callsAuto");
+    show(this.callsMode, automatic);
+    this.callsRecommended.textContent = t("editor.callsRecommended");
+    show(this.callsRecommended, automatic && store.editor.callsManual);
+    const clamped = store.editor.callsClamped;
+    this.callsClamped.textContent = clamped !== null ? t("editor.callsClamped", { max: formatNumber(clamped) }) : "";
+    show(this.callsClamped, clamped !== null);
     this.editorTitle.textContent = t("editor.intro");
     if (plan && (this.editorFor !== plan || this.editorLanguage !== getLanguage())) {
       // A new plan, or another language: build the fields again (typed values stay).
@@ -313,6 +386,69 @@ export class RequestView {
     show(this.logBox, store.logs.request.length > 0);
   }
 
+  /** While the slider moves, the exact expiry line shows the expiry it gives (the plan follows after the pause). */
+  private showSliderExpiry(): void {
+    const window = durationWindow();
+    const days = store.duration.days;
+    if (!this.listLayout || !window || days === null) return;
+    if (document.activeElement === this.dateInput || document.activeElement === this.timeInput) return;
+    try {
+      const { date, time } = expiryParts(untilOf(days, window), store.editor.zone);
+      this.dateInput.value = date;
+      this.timeInput.value = time;
+      this.updateEditorNotes();
+    } catch {
+      // An unknown zone typed: the line follows once the plan is updated.
+    }
+  }
+
+  /** The exact expiry typed in the detailed values and not applied yet, when it reads. */
+  private typedUntil(): number | null {
+    const fields = store.editor.fields;
+    if (!fields || !editorDirty()) return null;
+    try {
+      return combineExpiry(fields.date, fields.time, fields.zone);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The slider: the days chosen (or the plan's), the expiry they give, the
+   * estimate, the warnings, and whether the plan is being updated. */
+  private updateDuration(): void {
+    const state = store.request;
+    const window = durationWindow();
+    const plan = "session" in state ? state.session.editor : null;
+    show(this.duration, !!window && !!plan);
+    if (!window || !plan) return;
+    const shown = this.typedUntil() ?? plan.validUntil;
+    const days = store.duration.days ?? daysOf(shown, window);
+    // The plan's own expiry while the slider rests; the chosen days' while it moves.
+    const until = store.duration.days === null ? shown : untilOf(days, window);
+    this.durationTitle.textContent = t("duration.title");
+    this.durationSlider.min = String(window.minDays);
+    this.durationSlider.max = String(window.maxDays);
+    // Not while the finger is on it: the value it shows is the one being chosen.
+    if (document.activeElement !== this.durationSlider || store.duration.days === null) this.durationSlider.value = String(days);
+    this.durationSlider.disabled = state.phase !== "verified" && state.phase !== "applying";
+    this.durationSlider.setAttribute("aria-label", t("duration.title"));
+    this.durationSlider.setAttribute("aria-valuetext", days === 1 ? t("duration.oneDay") : t("duration.days", { days }));
+    this.durationDays.textContent = days === 1 ? t("duration.oneDay") : t("duration.days", { days });
+    this.durationMin.textContent = t("duration.dayUnit", { days: window.minDays });
+    this.durationMax.textContent = t("duration.dayUnit", { days: window.maxDays });
+    this.durationUntil.textContent = t("duration.until", { when: formatWhen(until) });
+    const runs = runsIn(days, window);
+    this.durationRuns.textContent = window.oneRun ? t("duration.oneRun") : runs !== null ? t("duration.runs", { n: formatNumber(runs) }) : "";
+    show(this.durationRuns, window.oneRun || runs !== null);
+    const limit = tooLong(until, window);
+    this.durationLong.textContent = limit !== null ? t("duration.tooLong", { days: limit }) : "";
+    show(this.durationLong, limit !== null);
+    this.durationNote.textContent = t("duration.expiryNote");
+    const busy = store.duration.pending || state.phase === "applying";
+    this.durationBusy.textContent = busy ? t("duration.updating") : "";
+    show(this.durationBusy, busy);
+  }
+
   // ---------------------------------------------------------------- editor
 
   private dateInput = h("input", { type: "date", "data-testid": "edit-date" });
@@ -334,14 +470,22 @@ export class RequestView {
     };
   }
 
-  private onEdit = () => {
+  private onEdit = (event?: Event) => {
+    // A call count typed by hand no longer follows the days.
+    if (event?.target === this.callsInput) markCallsManual();
     editorChanged(this.fields());
     this.updateEditorNotes();
+    // A typed exact expiry moves the slider to its days.
+    this.updateDuration();
     this.updateSign();
   };
 
   private buildEditor(plan: EditorPlan): void {
     const fields = store.editor.fields ?? fieldsOf(plan, store.editor.zone);
+    // "Customized" next to each value the website says differs from its recommendation.
+    const customized = new Set(plan.customized ?? []);
+    const mark = (name: string) =>
+      customized.has(name) ? h("span", { class: "custom-mark", "data-testid": `custom-${name}` }, t("editor.customized")) : null;
     this.dateInput.value = fields?.date ?? "";
     this.timeInput.value = fields?.time ?? "";
     this.zoneInput.value = isLocalZone(store.editor.zone) ? t("editor.zoneLocal") : store.editor.zone;
@@ -387,6 +531,49 @@ export class RequestView {
     this.ruleInputs = rows.map(({ perCall, perDay }) => ({ perCall, perDay }));
     const range = (bound?: { min: number | string; max: number | string }) =>
       bound ? h("span", { class: "muted small" }, t("editor.range", { min: bound.min, max: bound.max })) : null;
+    const ruleName = (rule: EditorPlan["rules"][number], position: number) =>
+      // Method names repeat across kinds and contracts: the target tells them apart.
+      rule.targetName
+        ? t("editor.ruleNameOn", { index: position + 1, method: rule.method, target: rule.targetName, unit: unitName(rule.unit) })
+        : t("editor.ruleName", { index: position + 1, method: rule.method, unit: unitName(rule.unit) });
+    const defaults = h(
+      "button",
+      { type: "button", class: "secondary", onclick: () => void editorDefaults(), "data-testid": "edit-defaults" },
+      // With the website's recommendations: one button puts every value back to them.
+      t(autoCalls(plan) ? "editor.resetAll" : "editor.defaults"),
+    );
+    this.applyButton = h("button", { type: "button", class: "primary", onclick: () => void applyEdit(), "data-testid": "edit-apply" }, t("editor.apply"));
+    if (this.listLayout) {
+      // One "name: value" line per value, each editable in place; one per line on a phone.
+      const line = (label: string, ...value: (Node | null)[]) =>
+        h("label", { class: "field detail-line" }, h("span", { class: "field-label detail-label" }, label), h("span", { class: "detail-value" }, ...value));
+      // A token symbol is data (DAI, LGNS); "calls" and "lock IDs" are translated.
+      const unit = (rule: EditorPlan["rules"][number]) =>
+        h("span", { class: "detail-unit", "data-raw": unitName(rule.unit) === rule.unit ? "" : undefined }, unitName(rule.unit));
+      this.editorBody.replaceChildren(
+        line(t("detail.expiry"), this.dateInput, this.timeInput, this.zoneInput, zones, mark("validUntil")),
+        this.echo,
+        line(t("detail.calls"), this.callsInput, mark("remainingCalls")),
+        h("div", { class: "calls-mode" }, this.callsMode, this.callsRecommended),
+        this.callsClamped,
+        h("p", { class: "field-help", "data-testid": "edit-calls-help" }, t("editor.callsHelp")),
+        ...rows.map(({ rule, perCall, perDay }, position) =>
+          h(
+            "div",
+            { class: "detail-rule", "data-testid": `detail-rule-${position}` },
+            h("p", { class: "detail-rule-name" }, ruleName(rule, position)),
+            line(t("detail.perCall"), perCall, unit(rule), range(rule.bounds?.maxPerCall), mark(`rules[${rule.index}].maxPerCall`)),
+            line(t("detail.perDay"), perDay, unit(rule), range(rule.bounds?.maxPerDay), mark(`rules[${rule.index}].maxPerDay`)),
+          ),
+        ),
+        h("div", { class: "row wrap detail-actions" }, this.applyButton, defaults),
+        this.editError,
+      );
+      store.editor.fields = this.fields();
+      this.updateEditorNotes();
+      this.updateSign();
+      return;
+    }
     const table = h(
       "div",
       { class: "rules" },
@@ -395,16 +582,9 @@ export class RequestView {
         h(
           "div",
           { class: "rules-row" },
-          h(
-            "span",
-            { class: "rule-name" },
-            // Method names repeat across kinds and contracts: the target tells them apart.
-            rule.targetName
-              ? t("editor.ruleNameOn", { index: position + 1, method: rule.method, target: rule.targetName, unit: unitName(rule.unit) })
-              : t("editor.ruleName", { index: position + 1, method: rule.method, unit: unitName(rule.unit) }),
-          ),
-          h("span", { class: "cap" }, perCall, range(rule.bounds?.maxPerCall)),
-          h("span", { class: "cap" }, perDay, range(rule.bounds?.maxPerDay)),
+          h("span", { class: "rule-name" }, ruleName(rule, position)),
+          h("span", { class: "cap" }, perCall, range(rule.bounds?.maxPerCall), mark(`rules[${rule.index}].maxPerCall`)),
+          h("span", { class: "cap" }, perDay, range(rule.bounds?.maxPerDay), mark(`rules[${rule.index}].maxPerDay`)),
         ),
       ),
     );
@@ -412,14 +592,19 @@ export class RequestView {
       h(
         "div",
         { class: "row wrap editor-top" },
-        field(t("editor.expires"), this.dateInput),
+        field(t("editor.expires"), this.dateInput, mark("validUntil")),
         field(t("editor.time"), this.timeInput),
         field(t("editor.zone"), this.zoneInput, zones),
-        field(t("editor.calls"), this.callsInput, h("span", { class: "field-help", "data-testid": "edit-calls-help" }, t("editor.callsHelp"))),
+        field(t("editor.calls"), this.callsInput, [
+          mark("remainingCalls"),
+          h("span", { class: "field-help", "data-testid": "edit-calls-help" }, t("editor.callsHelp")),
+        ]),
         h("span", { class: "spacer" }),
-        h("button", { type: "button", class: "secondary", onclick: () => void editorDefaults(), "data-testid": "edit-defaults" }, t("editor.defaults")),
-        h("button", { type: "button", onclick: () => void applyEdit(), "data-testid": "edit-apply" }, t("editor.apply")),
+        defaults,
+        this.applyButton,
       ),
+      h("div", { class: "calls-mode" }, this.callsMode, this.callsRecommended),
+      this.callsClamped,
       this.echo,
       table,
       this.editError,

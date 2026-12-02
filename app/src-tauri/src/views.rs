@@ -85,6 +85,15 @@ pub struct KeyView {
 pub struct Range {
     pub min: Value,
     pub max: Value,
+    /// The website's recommended value (newer websites).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub default: Option<Value>,
+    /// Expiry only: the recommended number of days.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub default_days: Option<u64>,
+    /// Expiry only: the latest expiry the recommended call count still covers.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub full_calls_until: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -122,6 +131,16 @@ pub struct EditorBounds {
     pub valid_until: Option<Range>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_calls: Option<Range>,
+    /// The website's clock when it computed the bounds (Unix seconds): the
+    /// page counts the authorization days from it, not from the device clock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<u64>,
+    /// Runs per day, for the page's estimate (0 for a one-run bot).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs_per_day: Option<f64>,
+    /// A one-run bot: the days are how long it may keep trying.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_run: Option<bool>,
 }
 
 /// The editable values of a verified grant plan, with the website's ranges.
@@ -132,6 +151,10 @@ pub struct EditorPlan {
     pub remaining_calls: u64,
     pub bounds: EditorBounds,
     pub rules: Vec<EditorRule>,
+    /// The fields the website says differ from its recommendation
+    /// (``validUntil``, ``remainingCalls``, ``rules[0].maxPerCall`` ...): the
+    /// editor marks them as customized.
+    pub customized: Vec<String>,
 }
 
 /// A verified plan awaiting the typed confirmation.
