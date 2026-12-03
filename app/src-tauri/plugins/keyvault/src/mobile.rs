@@ -73,6 +73,11 @@ impl<R: Runtime> Keyvault<R> {
         Ok(Zeroizing::new(std::mem::take(&mut answer.secret)))
     }
 
+    /// A biometric check only (nothing sealed or read): the owner confirms a signature.
+    pub fn confirm(&self, prompt: &Prompt) -> Result<(), Error> {
+        self.0.run_mobile_plugin::<serde_json::Value>("confirm", prompt).map(|_| ()).map_err(rejected)
+    }
+
     /// Delete the sealed secret and its key.
     pub fn clear(&self) {
         let _ = self.0.run_mobile_plugin::<serde_json::Value>("clear", ());

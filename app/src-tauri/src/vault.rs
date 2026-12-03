@@ -10,11 +10,17 @@
 //!   (tauri-plugin-keyvault: Android Keystore / iOS Keychain, biometrics only,
 //!   invalidated when biometrics are enrolled again). The page never sees it.
 //!
+//! On phones the same biometrics can also stand in for a typed confirmation
+//! word (ACTIVATE, REVOKE…): `confirm` shows the system prompt and lets one
+//! signature through within a minute (`take_confirmation`); the page cannot
+//! skip it, as the sign commands ask the vault, not the page.
+//!
 //! Unlocking gives a key in memory exactly like typing it: it is wiped after
 //! signing, on Forget and after 10 idle minutes, as before.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use helix_signer_core::msg;
 use serde::{Deserialize, Serialize};
@@ -71,6 +77,8 @@ pub trait Biometrics: Send + Sync {
     fn status(&self) -> tauri_plugin_keyvault::Status;
     fn seal(&self, secret: &str, prompt: &Prompt) -> Result<(), BiometricError>;
     fn unseal(&self, prompt: &Prompt) -> Result<Zeroizing<String>, BiometricError>;
+    /// A biometric check only (nothing sealed or read).
+    fn confirm(&self, prompt: &Prompt) -> Result<(), BiometricError>;
     fn clear(&self);
 }
 
@@ -78,7 +86,12 @@ pub struct Vault {
     dir: PathBuf,
     /// Some on Android and iOS: remembering is biometric there, never by password.
     biometrics: Option<Arc<dyn Biometrics>>,
+    /// When the owner last confirmed a signature with biometrics (used once).
+    confirmed: Mutex<Option<Instant>>,
 }
+
+/// How long a biometric confirmation stays valid for the signature it was asked for.
+pub const CONFIRMATION_TTL: Duration = Duration::from_secs(60);
 
 fn refused(error: helix_signer_core::Message) -> CommandError {
     CommandError::refused(error)
@@ -110,7 +123,7 @@ fn random_password() -> Result<Zeroizing<String>, CommandError> {
 
 impl Vault {
     pub fn new(dir: impl Into<PathBuf>, biometrics: Option<Arc<dyn Biometrics>>) -> Self {
-        Self { dir: dir.into(), biometrics }
+        Self { dir: dir.into(), biometrics, confirmed: Mutex::new(None) }
     }
 
     fn path(&self) -> PathBuf {
@@ -195,6 +208,32 @@ impl Vault {
 
     /// The key input of the remembered key: its keystore and the password
     /// (typed on desktop, unsealed by biometrics on phones), and its address.
+    /// Phones: the owner confirms a signature with biometrics instead of
+    /// typing its word. The next sign command within `CONFIRMATION_TTL` may
+    /// go ahead without the word (once).
+    pub fn confirm(&self, prompt: &Prompt) -> Result<(), CommandError> {
+        let Some(biometrics) = self.biometrics.as_ref().filter(|biometrics| biometrics.status().available) else {
+            return Err(refused(msg!("vault.noBiometricConfirm", "This device has no fingerprint or Face ID set up: type the word to sign.")));
+        };
+        *self.confirmed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        biometrics.confirm(prompt).map_err(|error| match error {
+            BiometricError::Cancelled => CommandError::new("cancelled", msg!("vault.confirmCancelled", "Cancelled; nothing was signed.")),
+            BiometricError::Lockout => refused(msg!("vault.confirmLockout", "Too many attempts: biometrics are locked for now. Type the word to sign.")),
+            other => biometric_error(other),
+        })?;
+        *self.confirmed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Whether a biometric confirmation is waiting (and recent); it is used up either way.
+    pub fn take_confirmation(&self) -> bool {
+        self.confirmed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+            .is_some_and(|at| at.elapsed() <= CONFIRMATION_TTL)
+    }
+
     pub fn unlock(&self, password: Option<Secret>, prompt: &Prompt) -> Result<(KeyInput, String), CommandError> {
         let stored = self.read().ok_or_else(|| refused(msg!("vault.none", "No key is remembered on this device.")))?;
         let password = match stored.method {

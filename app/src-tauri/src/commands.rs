@@ -145,11 +145,22 @@ pub async fn customize(state: State<'_, AppState>, request: Value) -> CommandRes
 /// Sign the verified plan; `replace_foreign`: the owner ticked the box to
 /// replace another platform's delegation. A grant or restore that succeeded
 /// puts the wallet on the watch list.
+/// `biometric`: the owner confirmed with the device's biometrics
+/// (`confirm_biometric`, phones) instead of typing the word.
 #[tauri::command]
-pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Option<bool>) -> CommandResult<SignResult> {
+pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Option<bool>, biometric: Option<bool>) -> CommandResult<SignResult> {
     let watch = Arc::clone(&state.watch);
+    let vault = Arc::clone(&state.vault);
     work(Arc::clone(&state.controller), move |controller| {
-        let result = controller.sign_replacing(&word, replace_foreign.unwrap_or(false))?;
+        let replace = replace_foreign.unwrap_or(false);
+        let result = if biometric.unwrap_or(false) {
+            if !vault.take_confirmation() {
+                return Err(no_confirmation());
+            }
+            controller.sign_after_biometrics(replace)?
+        } else {
+            controller.sign_replacing(&word, replace)?
+        };
         if result.kind == "grant" || result.kind == "restore" {
             // Not watching it is no reason to fail what was signed.
             let _ = watch.add(&result.owner);
@@ -226,8 +237,33 @@ pub async fn grants_prepare(state: State<'_, AppState>, grant_ids: Option<Vec<St
 }
 
 #[tauri::command]
-pub async fn grants_confirm(state: State<'_, AppState>, word: String) -> CommandResult<RevokeOutcome> {
-    work(Arc::clone(&state.controller), move |controller| controller.grants_confirm(&word)).await
+pub async fn grants_confirm(state: State<'_, AppState>, word: String, biometric: Option<bool>) -> CommandResult<RevokeOutcome> {
+    let vault = Arc::clone(&state.vault);
+    work(Arc::clone(&state.controller), move |controller| {
+        if biometric.unwrap_or(false) {
+            if !vault.take_confirmation() {
+                return Err(no_confirmation());
+            }
+            return controller.grants_confirm_after_biometrics();
+        }
+        controller.grants_confirm(&word)
+    })
+    .await
+}
+
+/// Phones: the owner confirms the next signature with the device's
+/// biometrics instead of typing its word; the next `sign` or
+/// `grants_confirm` with `biometric` within a minute uses it (once).
+#[tauri::command]
+pub async fn confirm_biometric(state: State<'_, AppState>, prompt: Prompt) -> CommandResult<()> {
+    let vault = Arc::clone(&state.vault);
+    tauri::async_runtime::spawn_blocking(move || vault.confirm(&prompt))
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))?
+}
+
+fn no_confirmation() -> CommandError {
+    CommandError::refused(msg!("app.noBiometricConfirm", "Confirm with your fingerprint or Face ID again, or type the word to sign."))
 }
 
 #[tauri::command]

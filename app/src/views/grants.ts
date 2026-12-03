@@ -3,7 +3,7 @@
 // grants, tick the ones to revoke (or all active ones), type REVOKE. The
 // website's grant-management plan code brings it into view.
 import type { GrantRow } from "../api";
-import { cancelRevoke, confirmRevoke, loadGrants, prepareRevoke, store, toggleGrant } from "../app";
+import { biometricSignKey, biometricSigning, cancelRevoke, confirmRevoke, loadGrants, prepareRevoke, store, toggleGrant } from "../app";
 import { h } from "../dom";
 import { formatDate, formatNumber, getLanguage, t } from "../i18n";
 import { short } from "../links";
@@ -79,6 +79,8 @@ export class GrantsView {
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "grants-word" });
   private confirmButton = h("button", { type: "button", class: "primary", "data-testid": "grants-confirm" });
+  /** Phones with biometrics: the system prompt confirms instead of the typed REVOKE. */
+  private bioButton = h("button", { type: "button", class: "primary wide", "data-testid": "grants-biometric" });
   private cancelButton = h("button", { type: "button", class: "secondary", onclick: () => void cancelRevoke(), "data-testid": "grants-cancel" });
   private progress = h("progress", { max: 1, value: 0, "data-testid": "grants-progress" });
   private technical = h("details", { class: "section", "data-testid": "grants-technical" });
@@ -87,6 +89,7 @@ export class GrantsView {
 
   constructor() {
     this.confirmButton.addEventListener("click", () => void this.confirm());
+    this.bioButton.addEventListener("click", () => void this.confirmWithBiometrics());
     this.word.addEventListener("input", () => this.update());
     this.word.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !isComposingEnter(event)) void this.confirm();
@@ -103,6 +106,7 @@ export class GrantsView {
     this.confirmStep.append(
       this.confirmTitle,
       this.confirmText,
+      this.bioButton,
       h("label", { class: "field" }, this.wordLabel, this.word),
       h("div", { class: "row wrap actions" }, this.confirmButton, this.cancelButton),
       this.progress,
@@ -124,6 +128,10 @@ export class GrantsView {
   private async confirm(): Promise<void> {
     // Keep what was typed when it is refused, so it can be corrected.
     if (await confirmRevoke(this.word.value)) this.word.value = "";
+  }
+
+  private async confirmWithBiometrics(): Promise<void> {
+    if (await confirmRevoke("", true)) this.word.value = "";
   }
 
   private row(row: GrantRow): HTMLElement {
@@ -215,7 +223,13 @@ export class GrantsView {
     this.confirmTitle.textContent = t("step.confirm");
     this.confirmText.textContent = state.pending ? t("grants.confirmPrompt", { count: state.pending.count }) : "";
     show(this.confirmText, !!state.pending && state.phase === "pending");
-    this.wordLabel.textContent = t("grants.type");
+    // Phones with biometrics: the prompt first, the typed REVOKE as the other way.
+    const biometric = biometricSigning();
+    show(this.bioButton, biometric);
+    this.bioButton.textContent = state.phase === "revoking" ? t("status.working") : t(biometricSignKey());
+    this.bioButton.disabled = !buttons.confirm;
+    this.confirmButton.className = biometric ? "secondary" : "primary";
+    this.wordLabel.textContent = biometric ? t("sign.orType", { word: "REVOKE" }) : t("grants.type");
     this.word.disabled = !buttons.confirm;
     this.confirmButton.textContent = state.phase === "revoking" ? t("status.working") : t("sign.button");
     // Enabled once the typed word is REVOKE (full-width, case and spaces aside).

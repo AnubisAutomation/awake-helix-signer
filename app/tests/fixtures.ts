@@ -220,6 +220,9 @@ export class FakeBackend implements Transport {
   watch: WatchView = { enabled: true, background: false, entries: [] };
   /** Notification permission requests (phones). */
   permissionAsked = 0;
+  /** A biometric confirmation waiting for the next signature (phones), and the next prompt's error. */
+  bioConfirmed = false;
+  bioNext: CommandError | null = null;
   answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => ({ version: "0.5.2", os: "linux", arch: "x86_64", mobile: false, chainId: 6714, rpc: "https://rpc.anubispace.org", defaultApi: API, development: false, selftest: false, launchedForPing: false }),
     initial_link: () => null,
@@ -257,8 +260,20 @@ export class FakeBackend implements Transport {
       }
       return session(body.remainingCalls!, body.rules?.[0]?.maxPerCall ?? "10");
     },
-    sign: ({ word }) => {
-      if (word !== this.word) throw refused(m("app.mustType", `Type ${this.word} exactly to sign.`, { word: this.word }));
+    confirm_biometric: ({ prompt }) => {
+      this.prompts.push(prompt as BiometricPrompt);
+      this.bioConfirmed = false;
+      const error = this.bioNext;
+      this.bioNext = null;
+      if (error) throw error;
+      this.bioConfirmed = true;
+      return null;
+    },
+    sign: ({ word, biometric }) => {
+      if (biometric) {
+        if (!this.bioConfirmed) throw refused(m("app.noBiometricConfirm", "Confirm with your fingerprint or Face ID again, or type the word to sign."));
+        this.bioConfirmed = false;
+      } else if (word !== this.word) throw refused(m("app.mustType", `Type ${this.word} exactly to sign.`, { word: this.word }));
       this.key = null;
       const kind = this.word === "RESTORE" ? "restore" : this.word === "REVOKE" ? "revoke" : "grant";
       if (kind !== "revoke" && !this.watch.entries.some((entry) => entry.address === OWNER)) {
@@ -287,7 +302,11 @@ export class FakeBackend implements Transport {
       this.pending = (grantIds as string[] | null) ?? listing(this.revoked).rows.filter((row) => row.active).map((row) => row.grantId);
       return { count: this.pending.length, summaries: this.pending.map((id) => `Grant ID:    ${id} (policy grant)`), summaryData: this.pending.map((id) => revokeSummary(id)) };
     },
-    grants_confirm: () => {
+    grants_confirm: ({ biometric }) => {
+      if (biometric) {
+        if (!this.bioConfirmed) throw refused(m("app.noBiometricConfirm", "Confirm with your fingerprint or Face ID again, or type the word to sign."));
+        this.bioConfirmed = false;
+      }
       const lines = this.pending.map((id, index) => {
         this.revoked.push(id);
         this.emit("signer://progress", { done: index + 1, total: this.pending.length });

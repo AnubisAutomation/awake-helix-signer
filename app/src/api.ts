@@ -365,7 +365,10 @@ export const api = {
   forgetRemembered: () => call<void>("forget_remembered"),
   prepareRequest: () => call<SessionView>("prepare_request"),
   customize: (request: CustomizeRequest | Record<string, never>) => call<SessionView>("customize", { request }),
-  sign: (word: string, replaceForeign = false) => call<SignResult>("sign", { word, replaceForeign }),
+  /** Sign the verified plan: after the typed word, or (`biometric`, phones) after `confirmBiometric`. */
+  sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric }),
+  /** Phones: the system biometric prompt that stands in for the typed word of the next signature. */
+  confirmBiometric: (prompt: BiometricPrompt) => call<void>("confirm_biometric", { prompt }),
   /** The wallets checked for another platform's delegation. */
   watchStatus: () => call<WatchView>("watch_status"),
   /** Read the watched wallets' delegation now (start, focus, foreground). */
@@ -380,7 +383,7 @@ export const api = {
   openDashboard: () => call<void>("open_dashboard"),
   grantsLoad: () => call<Listing>("grants_load"),
   grantsPrepare: (grantIds: string[] | null) => call<Pending>("grants_prepare", { grantIds }),
-  grantsConfirm: (word: string) => call<RevokeOutcome>("grants_confirm", { word }),
+  grantsConfirm: (word: string, biometric = false) => call<RevokeOutcome>("grants_confirm", { word, biometric }),
   grantsCancel: () => call<void>("grants_cancel"),
   setupStatus: () => call<SetupView>("setup_status"),
   registerLinks: () => call<Msg>("register_links"),

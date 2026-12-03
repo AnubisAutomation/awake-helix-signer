@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.5 (test build, 2026-12-03; not a GitHub release)
+
+- **The slider first.** A plan opens with how long to authorize (the days
+  slider) on top. Under it, "What you allow" (the facts), "What the bot may
+  do" (the calls and caps) and "Details" (every editable value) are folded
+  until opened. Warnings are never folded.
+- **The folds remember.** Whatever the owner last opened or closed is how
+  every new plan starts on this device. Folded, Details still says how many
+  values differ from the website's recommendation. It opens by itself when
+  the website lowered a hand-set call count or refused a value.
+- **Face ID or fingerprint instead of the typed word (phones).** With strong
+  biometrics set up, a button signs after the system prompt instead of
+  typing ACTIVATE / AUTHORIZE / RESTORE, and REVOKE in grant management.
+  Typing the word still works.
+  - The check is in the app's Rust side: a confirmed prompt lets exactly
+    one signature through within 60 seconds.
+  - A cancelled prompt signs nothing and keeps the plan.
+  - A biometric confirmation never ticks the box that replaces another
+    platform's connection.
+  - Nothing is sealed or read for it: no remembered key is needed.
+
 ## 0.7.4 (test build, 2026-12-02; not a GitHub release)
 
 - **Android: the app opens again.** 0.7.2 and 0.7.3 closed at once on every

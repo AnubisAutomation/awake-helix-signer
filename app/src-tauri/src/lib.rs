@@ -90,6 +90,9 @@ fn biometrics(app: &tauri::AppHandle) -> Option<Arc<dyn crate::vault::Biometrics
         fn unseal(&self, prompt: &crate::vault::Prompt) -> Result<zeroize::Zeroizing<String>, crate::vault::BiometricError> {
             self.0.unseal(prompt)
         }
+        fn confirm(&self, prompt: &crate::vault::Prompt) -> Result<(), crate::vault::BiometricError> {
+            self.0.confirm(prompt)
+        }
         fn clear(&self) {
             self.0.clear()
         }
@@ -280,6 +283,7 @@ fn run_with(options: Options) {
             commands::prepare_request,
             commands::customize,
             commands::sign,
+            commands::confirm_biometric,
             commands::watch_status,
             commands::watch_check,
             commands::watch_set_enabled,

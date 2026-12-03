@@ -62,6 +62,13 @@ impl Biometrics for FakeBiometrics {
         }
         self.sealed.lock().unwrap().clone().map(Zeroizing::new).ok_or(BiometricError::Invalidated)
     }
+    fn confirm(&self, prompt: &Prompt) -> Result<(), BiometricError> {
+        self.prompts.lock().unwrap().push(prompt.clone());
+        match self.next.lock().unwrap().take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
     fn clear(&self) {
         *self.sealed.lock().unwrap() = None;
         *self.cleared.lock().unwrap() += 1;
@@ -232,4 +239,44 @@ fn the_unlocked_key_must_be_the_remembered_one() {
     assert!(vault::same_address(&ADDRESS.to_lowercase(), ADDRESS).is_ok());
     let error = vault::same_address("0x0000000000000000000000000000000000000001", ADDRESS).unwrap_err();
     assert_eq!(error.msg.code, "vault.mismatch");
+}
+
+#[test]
+fn phone_biometrics_confirm_one_signature() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeBiometrics { available: true, ..Default::default() });
+    let vault = Vault::new(dir.path(), Some(fake.clone() as Arc<dyn Biometrics>));
+    // Nothing confirmed yet: no signature without the word.
+    assert!(!vault.take_confirmation());
+    vault.confirm(&prompt()).unwrap();
+    assert_eq!(fake.prompts.lock().unwrap().len(), 1, "the system prompt was shown");
+    assert!(vault.take_confirmation(), "one signature may go ahead");
+    assert!(!vault.take_confirmation(), "and only one");
+    // No key needs to be remembered for it, and nothing is written.
+    assert!(!dir.path().join(FILE_NAME).exists());
+
+    // A cancelled or locked-out prompt confirms nothing, and drops an older confirmation.
+    vault.confirm(&prompt()).unwrap();
+    *fake.next.lock().unwrap() = Some(BiometricError::Cancelled);
+    let error = vault.confirm(&prompt()).unwrap_err();
+    assert_eq!((error.kind, error.msg.code), ("cancelled", "vault.confirmCancelled"));
+    assert!(!vault.take_confirmation());
+    *fake.next.lock().unwrap() = Some(BiometricError::Lockout);
+    assert_eq!(vault.confirm(&prompt()).unwrap_err().msg.code, "vault.confirmLockout");
+    assert!(!vault.take_confirmation());
+}
+
+#[test]
+fn biometric_confirmation_needs_biometrics() {
+    let dir = tempfile::tempdir().unwrap();
+    // Desktop: no biometrics at all.
+    let desktop = Vault::new(dir.path(), None);
+    assert_eq!(desktop.confirm(&prompt()).unwrap_err().msg.code, "vault.noBiometricConfirm");
+    assert!(!desktop.take_confirmation());
+    // A phone without enrolled biometrics.
+    let fake = Arc::new(FakeBiometrics { available: false, ..Default::default() });
+    let phone = Vault::new(dir.path(), Some(fake.clone() as Arc<dyn Biometrics>));
+    assert_eq!(phone.confirm(&prompt()).unwrap_err().msg.code, "vault.noBiometricConfirm");
+    assert!(fake.prompts.lock().unwrap().is_empty(), "no prompt is shown");
+    assert!(!phone.take_confirmation());
 }

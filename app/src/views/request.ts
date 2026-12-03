@@ -4,12 +4,17 @@
 // "Adjust this grant" and the full decoded summary folded below; signing needs
 // the loaded key (the plan's account) and the typed word, and, when the wallet
 // is connected to another platform, the box that replaces that connection.
-// A grant from a website that sends its clock gets one always-visible block:
-// "How long to authorize" in large type (a slider in whole days that re-plans
-// the grant; the call count follows the days unless set by hand), and under it
-// every detailed value as an editable "name: value" line (exact expiry, call
-// limit, each rule's caps), with "Customized" marks and the way back to the
-// recommended values. Older websites keep the folded editor.
+// The order (owner, 2026-12-03): warnings always on top; then, for a grant
+// from a website that sends its clock, "How long to authorize" in large type
+// (a slider in whole days that re-plans the grant; the call count follows the
+// days unless set by hand); then "What you allow" (the facts), "What the bot
+// may do" (the calls and caps) and "Details" (every value as an editable
+// "name: value" line: exact expiry, call limit, each rule's caps, with
+// "Customized" marks and the way back to the recommended values), each folded
+// until opened; the owner's last choice is remembered for the next plans
+// (folds.ts). Older websites keep the folded editor.
+// On a phone with a fingerprint or Face ID set up, the system's biometric
+// prompt can confirm the signature instead of the typed word.
 // A restore plan code (another platform took the wallet) opens here too.
 // Then: done.
 import type { Summary } from "../api";
@@ -29,12 +34,15 @@ import {
   setPlanCode,
   setReplaceForeign,
   sign,
+  biometricSigning,
+  biometricSignKey,
   store,
 } from "../app";
 import { field, h } from "../dom";
 import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZone, LOCAL, outOfRange, ZONES, type EditorPlan, type Fields } from "../editor";
 import { formatDate, formatNumber, formatWhen, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
 import { canSign, foreignOf, isComposingEnter, requestBusy, wordMatches } from "../machines";
+import { remembered, restoreFolds } from "../folds";
 import { autoCalls, daysOf, runsIn, tooLong, untilOf } from "../duration";
 import { short } from "../links";
 import { plainSummary } from "../summary";
@@ -57,27 +65,33 @@ export function originChip(api: string, official: boolean): HTMLElement {
   );
 }
 
-/** The plain summary: warnings, the facts, the calls the bot may make, the note. */
-export function renderPlain(box: HTMLElement, summary: Summary): void {
+/** The plain summary in its three places: the warnings (always shown), the
+ * facts with the note ("What you allow"), the calls the bot may make ("What
+ * the bot may do"). Returns whether there are calls to show. */
+export function renderPlain(boxes: { warnings: HTMLElement; facts: HTMLElement; rules: HTMLElement }, summary: Summary): boolean {
   const plain = plainSummary(summary);
-  const parts: (HTMLElement | null)[] = [
-    ...plain.warnings.map((text) => h("p", { class: "alert" }, text)),
+  boxes.warnings.replaceChildren(...plain.warnings.map((text) => h("p", { class: "alert" }, text)));
+  const facts: HTMLElement[] = [
     h(
       "dl",
       { class: "facts" },
       plain.facts.map((fact) => h("div", { class: "fact" }, h("dt", {}, fact.label), h("dd", { class: fact.data ? "mono" : "", "data-raw": fact.data ? "" : undefined }, fact.value))),
     ),
-    plain.rules.length ? h("h3", { class: "rules-title" }, t("plain.allowed")) : null,
-    plain.rules.length
-      ? h(
-          "ol",
-          { class: "plain-rules" },
-          plain.rules.map((rule) => h("li", {}, h("strong", {}, rule.name), rule.details.map((detail) => h("span", { class: "rule-detail" }, detail)))),
-        )
-      : null,
-    plain.note ? h("p", { class: "hint" }, plain.note) : null,
   ];
-  box.replaceChildren(...parts.filter((part): part is HTMLElement => part !== null));
+  if (plain.note) facts.push(h("p", { class: "hint" }, plain.note));
+  boxes.facts.replaceChildren(...facts);
+  boxes.rules.replaceChildren(
+    ...(plain.rules.length
+      ? [
+          h(
+            "ol",
+            { class: "plain-rules" },
+            plain.rules.map((rule) => h("li", {}, h("strong", {}, rule.name), rule.details.map((detail) => h("span", { class: "rule-detail" }, detail)))),
+          ),
+        ]
+      : []),
+  );
+  return plain.rules.length > 0;
 }
 
 export class RequestView {
@@ -101,8 +115,16 @@ export class RequestView {
   /** A restore: why the bots stopped and what signing does, in one sentence. */
   private lead = h("p", { class: "lead", "data-testid": "request-lead" });
   private reviewStep = h("div", { class: "step" });
-  private reviewTitle = h("h4", { class: "step-title" });
+  /** Warnings of the plan: never folded. */
+  private warnings = h("div", { class: "plain-warnings", "data-testid": "plain-warnings" });
+  // "What you allow" (the facts) and "What the bot may do" (the calls), folded until opened.
+  private reviewTitle = h("summary", { "data-testid": "fold-allowed-title" });
   private plain = h("div", { class: "plain", "data-testid": "plain-summary" });
+  private allowedFold = remembered(h("details", { class: "section fold", "data-testid": "fold-allowed" }, this.reviewTitle, this.plain), "allowed");
+  private rulesTitle = h("summary", {});
+  private rules = h("div", { class: "plain", "data-testid": "plain-rules" });
+  private rulesFold = remembered(h("details", { class: "section fold", "data-testid": "fold-rules" }, this.rulesTitle, this.rules), "rules");
+  private hasRules = false;
   // How long to authorize (websites that send their clock).
   private duration = h("div", { class: "duration", "data-testid": "duration" });
   private durationTitle = h("h4", { class: "duration-title" });
@@ -115,9 +137,16 @@ export class RequestView {
   private durationLong = h("p", { class: "alert", "data-testid": "duration-long" });
   private durationNote = h("p", { class: "hint", "data-testid": "duration-note" });
   private durationBusy = h("p", { class: "hint", role: "status", "data-testid": "duration-updating" });
-  /** The detailed values, always visible under the slider (websites that send their clock). */
+  /** The detailed values (websites that send their clock), folded until opened. */
   private details = h("div", { class: "details", "data-testid": "details" });
-  private detailsTitle = h("h4", { class: "details-title" });
+  private detailsTitle = h("span", { class: "details-title" });
+  private detailsCustomized = h("span", { class: "custom-mark", "data-testid": "details-customized" });
+  private detailsFold = remembered(
+    h("details", { class: "section fold", "data-testid": "fold-details" }, h("summary", {}, this.detailsTitle, this.detailsCustomized), this.details),
+    "details",
+  );
+  /** Whether the last update showed a plan (a new one starts with the blocks as the owner left them). */
+  private hadPlan = false;
   /** Shown only while a typed value waits to be applied (list layout). */
   private applyButton: HTMLButtonElement | null = null;
   private listLayout = false;
@@ -150,6 +179,8 @@ export class RequestView {
   /** A restore of a wallet already connected: nothing to sign. */
   private nothing = h("p", { class: "notice ok", "data-testid": "nothing-to-sign" });
   private wrongKey = h("p", { class: "alert", "data-testid": "sign-wrong-key" });
+  /** Phones with biometrics: the system prompt confirms instead of the typed word. */
+  private bioButton = h("button", { type: "button", class: "primary wide", "data-testid": "sign-biometric" });
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
   private signButton = h("button", { type: "button", class: "primary wide", "data-testid": "sign" });
@@ -172,6 +203,7 @@ export class RequestView {
       if (event.key === "Enter" && !isComposingEnter(event)) void openPlanCode();
     });
     this.signButton.addEventListener("click", () => void this.sign());
+    this.bioButton.addEventListener("click", () => void this.signWithBiometrics());
     this.foreignCheck.addEventListener("change", () => setReplaceForeign(this.foreignCheck.checked));
     this.foreign.append(this.foreignTitle, this.foreignBody, h("label", { class: "check" }, this.foreignCheck, this.foreignLabel));
     this.word.addEventListener("input", () => this.updateSign());
@@ -185,7 +217,6 @@ export class RequestView {
       setDuration(Number(this.durationSlider.value));
       this.showSliderExpiry();
     });
-    this.details.append(this.detailsTitle);
     this.duration.append(
       this.durationTitle,
       this.durationDays,
@@ -196,14 +227,14 @@ export class RequestView {
       this.durationLong,
       this.durationNote,
       this.durationBusy,
-      this.details,
     );
-    this.reviewStep.append(this.reviewTitle, this.plain, this.duration, this.editorDetails, this.technical);
+    this.reviewStep.append(this.warnings, this.duration, this.allowedFold, this.rulesFold, this.detailsFold, this.editorDetails, this.technical);
     this.confirmStep.append(
       this.confirmTitle,
       this.needKey,
       this.wrongKey,
       this.foreign,
+      this.bioButton,
       h("label", { class: "field" }, this.wordLabel, this.word),
       this.dirtyNote,
       this.signButton,
@@ -233,6 +264,10 @@ export class RequestView {
     if (await sign(typed)) this.word.value = "";
   }
 
+  private async signWithBiometrics(): Promise<void> {
+    if (await sign("", true)) this.word.value = "";
+  }
+
   private updateOpen(): void {
     this.openButton.disabled = requestBusy(store.request) || !store.planCode.trim();
   }
@@ -243,8 +278,9 @@ export class RequestView {
     // Enabled once a key is loaded (the plan's account) and the typed word matches.
     const word = state.phase === "verified" ? state.session.confirmWord : "";
     // A re-plan of the chosen days still waiting or running: what is signed must be what is shown.
-    this.signButton.disabled =
-      !canSign(state, dirty || store.duration.pending, store.replaceForeign) || !word || !store.key || !keyMatchesPlan() || !wordMatches(this.word.value, word);
+    const ready = canSign(state, dirty || store.duration.pending, store.replaceForeign) && !!word && !!store.key && keyMatchesPlan();
+    this.signButton.disabled = !ready || !wordMatches(this.word.value, word);
+    this.bioButton.disabled = !ready;
     show(this.dirtyNote, state.phase === "verified" && dirty);
     if (dirty) this.editorDetails.open = true;
     // The list layout offers Apply only when something typed waits for it.
@@ -291,6 +327,9 @@ export class RequestView {
     show(this.lead, restore && !nothing);
 
     show(this.reviewStep, !!session);
+    // A new plan: the blocks start as the owner last left them.
+    if (!!session && !this.hadPlan) restoreFolds(this.allowedFold, this.rulesFold, this.detailsFold);
+    this.hadPlan = !!session;
     this.reviewTitle.textContent =
       session?.kind === "revoke" ? t("step.reviewRevoke") : session?.kind === "restore" ? t("step.reviewRestore") : t("step.reviewGrant");
     // Rendered from the verified data, again after a language change.
@@ -298,12 +337,17 @@ export class RequestView {
     if (!session) {
       this.summaryFor = null;
       renderSummary(this.summary, null);
+      this.warnings.replaceChildren();
       this.plain.replaceChildren();
+      this.rules.replaceChildren();
+      this.hasRules = false;
     } else if (!Array.isArray(this.summaryFor) || this.summaryFor[0] !== summaryKey![0] || this.summaryFor[1] !== summaryKey![1]) {
       this.summaryFor = summaryKey;
       renderSummary(this.summary, session.summaryData);
-      renderPlain(this.plain, session.summaryData);
+      this.hasRules = renderPlain({ warnings: this.warnings, facts: this.plain, rules: this.rules }, session.summaryData);
     }
+    this.rulesTitle.textContent = t("fold.rules");
+    show(this.rulesFold, this.hasRules);
     this.technicalSummary.textContent = t("request.technical");
 
     show(this.confirmStep, !!session && !nothing);
@@ -323,7 +367,13 @@ export class RequestView {
     const mismatch = !!session && !!store.key && !keyMatchesPlan();
     show(this.wrongKey, mismatch);
     this.wrongKey.textContent = mismatch ? t("core.flow.wrongKey", { key: store.key!.address, owner: session!.summaryData.owner }) : "";
-    if (session) this.wordLabel.textContent = t("sign.type", { word: session.confirmWord });
+    // Phones with biometrics: the prompt first, the typed word as the other way.
+    const biometric = biometricSigning();
+    show(this.bioButton, biometric);
+    this.bioButton.textContent = state.phase === "signing" ? t("sign.signing") : t(biometricSignKey());
+    this.bioButton.setAttribute("aria-busy", String(state.phase === "signing"));
+    this.signButton.className = biometric ? "secondary wide" : "primary wide";
+    if (session) this.wordLabel.textContent = t(biometric ? "sign.orType" : "sign.type", { word: session.confirmWord });
     this.word.disabled = state.phase !== "verified";
     this.signButton.textContent = state.phase === "signing" ? t("sign.signing") : t("sign.button");
     this.signButton.setAttribute("aria-busy", String(state.phase === "signing"));
@@ -341,8 +391,13 @@ export class RequestView {
     }
     this.updateDuration();
     show(this.editorDetails, !!plan && !list);
+    show(this.detailsFold, !!plan && list);
     this.editorSummary.textContent = t("editor.title");
     this.detailsTitle.textContent = t("detail.title");
+    // Folded, the details still say how many values differ from the website's recommendation.
+    const customizedCount = plan?.customized?.length ?? 0;
+    this.detailsCustomized.textContent = customizedCount ? t("fold.customized", { n: customizedCount }) : "";
+    show(this.detailsCustomized, customizedCount > 0);
     const automatic = !!plan && autoCalls(plan);
     this.callsMode.textContent = t(store.editor.callsManual ? "editor.callsManual" : "editor.callsAuto");
     show(this.callsMode, automatic);
@@ -351,6 +406,8 @@ export class RequestView {
     const clamped = store.editor.callsClamped;
     this.callsClamped.textContent = clamped !== null ? t("editor.callsClamped", { max: formatNumber(clamped) }) : "";
     show(this.callsClamped, clamped !== null);
+    // What the owner must see is not left folded (not remembered: the owner did not choose it).
+    if (list && (clamped !== null || store.editor.error)) this.detailsFold.open = true;
     this.editorTitle.textContent = t("editor.intro");
     if (plan && (this.editorFor !== plan || this.editorLanguage !== getLanguage())) {
       // A new plan, or another language: build the fields again (typed values stay).

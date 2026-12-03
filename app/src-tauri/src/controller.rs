@@ -313,6 +313,17 @@ impl<C: Core> Controller<C> {
     /// `replace_foreign`: the owner ticked the box to replace another
     /// platform's delegation of the wallet (needed when the plan shows one).
     pub fn sign_replacing(&self, word: &str, replace_foreign: bool) -> CommandResult<SignResult> {
+        self.sign_checked(Some(word), replace_foreign)
+    }
+
+    /// Sign after the owner confirmed with the device's biometrics instead of
+    /// the typed word (phones; the caller took the vault's confirmation).
+    pub fn sign_after_biometrics(&self, replace_foreign: bool) -> CommandResult<SignResult> {
+        self.sign_checked(None, replace_foreign)
+    }
+
+    /// `word`: the typed confirmation word, or None after a biometric confirmation.
+    fn sign_checked(&self, word: Option<&str>, replace_foreign: bool) -> CommandResult<SignResult> {
         let busy = self.begin()?;
         let (session, key) = {
             let mut state = self.lock();
@@ -322,8 +333,10 @@ impl<C: Core> Controller<C> {
                 return Err(CommandError::refused(msg!("app.nothingToSign", "This wallet is already connected to Anubis Automation; there is nothing to sign.")));
             }
             let expected = view.confirm_word;
-            if !helix_signer_core::flow::confirm_word_matches(word, &expected) {
-                return Err(CommandError::refused(msg!("app.mustType", "Type {word} exactly to sign.", word = expected.as_str())));
+            if let Some(word) = word {
+                if !helix_signer_core::flow::confirm_word_matches(word, &expected) {
+                    return Err(CommandError::refused(msg!("app.mustType", "Type {word} exactly to sign.", word = expected.as_str())));
+                }
             }
             if view.foreign_delegation.is_some() && !replace_foreign {
                 return Err(CommandError::refused(msg!(
@@ -429,9 +442,20 @@ impl<C: Core> Controller<C> {
 
     /// Sign, broadcast and confirm the verified revocations one by one.
     pub fn grants_confirm(&self, word: &str) -> CommandResult<RevokeOutcome> {
+        self.grants_confirm_checked(Some(word))
+    }
+
+    /// Revoke after the owner confirmed with the device's biometrics instead of typing REVOKE.
+    pub fn grants_confirm_after_biometrics(&self) -> CommandResult<RevokeOutcome> {
+        self.grants_confirm_checked(None)
+    }
+
+    fn grants_confirm_checked(&self, word: Option<&str>) -> CommandResult<RevokeOutcome> {
         let _busy = self.begin()?;
-        if !helix_signer_core::flow::confirm_word_matches(word, "REVOKE") {
-            return Err(CommandError::refused(msg!("app.mustType", "Type {word} exactly to sign.", word = "REVOKE")));
+        if let Some(word) = word {
+            if !helix_signer_core::flow::confirm_word_matches(word, "REVOKE") {
+                return Err(CommandError::refused(msg!("app.mustType", "Type {word} exactly to sign.", word = "REVOKE")));
+            }
         }
         let (sessions, key, site) = {
             let mut state = self.lock();

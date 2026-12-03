@@ -173,7 +173,7 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     type("confirm-word", "ＡＵＴＨＯＲＩＺＥ");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false });
   });
 
   it("keeps the verified plan when the key is forgotten", async () => {
@@ -451,7 +451,7 @@ describe("Another platform's connection and restore", () => {
     type("confirm-word", "AUTHORIZE");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true, biometric: false });
     expect(store.request.phase).toBe("done");
     // The wallet is checked from now on; a desktop never asks to notify.
     expect(store.watch?.entries.map((entry) => entry.address)).toEqual([OWNER]);
@@ -496,7 +496,7 @@ describe("Another platform's connection and restore", () => {
     $<HTMLInputElement>("foreign-confirm").click();
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true, biometric: false });
     expect($("done-restored").hidden).toBe(false);
     expect($("done-restored").textContent).toContain("connected to Anubis Automation again");
   });
@@ -510,7 +510,7 @@ describe("Another platform's connection and restore", () => {
     type("confirm-word", "restore");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false, biometric: false });
   });
 
   it("has nothing to sign when the wallet is already connected", async () => {
@@ -539,6 +539,84 @@ describe("Another platform's connection and restore", () => {
       expect(store.request.phase).toBe("done");
     }
     expect(backend.permissionAsked).toBe(1);
+  });
+});
+
+describe("Biometrics instead of the typed word (phones)", () => {
+  async function loadKey(): Promise<void> {
+    $<HTMLInputElement>("key-source-privateKey").click();
+    type("key-private", "0x" + "11".repeat(32));
+    await click("key-load");
+  }
+
+  async function phone(biometry: string): Promise<void> {
+    store.info = { ...store.info!, mobile: true };
+    backend.vault = { method: "biometric", biometry, remembered: null };
+    store.vault = { ...backend.vault };
+    try {
+      localStorage.setItem("anubisauto-signer.notify-asked", "1");
+    } catch {
+      // No storage.
+    }
+  }
+
+  it("signs a plan after the system prompt, and keeps the plan when it is cancelled", async () => {
+    await phone("face");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadKey();
+    const button = $<HTMLButtonElement>("sign-biometric");
+    expect(button.hidden).toBe(false);
+    expect(button.textContent).toBe("Sign and broadcast with Face ID");
+    expect(button.disabled).toBe(false);
+    expect(document.body.textContent).toContain("Or type AUTHORIZE to sign");
+    // Cancelled: nothing signed, the plan stays.
+    backend.bioNext = { kind: "cancelled", message: "Cancelled; nothing was signed.", msg: { code: "vault.confirmCancelled", text: "Cancelled; nothing was signed.", params: {} } } as never;
+    await click("sign-biometric");
+    expect(backend.calls.some(([command]) => command === "sign")).toBe(false);
+    expect(store.request.phase).toBe("verified");
+    expect(document.body.textContent).toContain("Cancelled; nothing was signed.");
+    // Confirmed: signed without the word.
+    await click("sign-biometric");
+    expect(backend.prompts.at(-1)!.title).toBe("Confirm signing and broadcasting (AUTHORIZE)");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: true });
+    expect(store.request.phase).toBe("done");
+  });
+
+  it("still signs with the typed word, and names a fingerprint", async () => {
+    await phone("fingerprint");
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadKey();
+    expect($("sign-biometric").textContent).toBe("Sign and broadcast with your fingerprint");
+    type("confirm-word", "AUTHORIZE");
+    await click("sign");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false });
+    expect(store.request.phase).toBe("done");
+  });
+
+  it("revokes grants after the system prompt", async () => {
+    await phone("");
+    await loadPrivateKey();
+    await click("grants-load");
+    await settle();
+    await click("grants-revoke-all");
+    await settle();
+    expect($("grants-biometric").hidden).toBe(false);
+    expect($("grants-biometric").textContent).toBe("Sign and broadcast with fingerprint or Face ID");
+    await click("grants-biometric");
+    await settle();
+    expect(backend.calls.filter(([command]) => command === "grants_confirm").at(-1)![1]).toEqual({ word: "REVOKE", biometric: true });
+    expect(backend.pending).toEqual([]);
+  });
+
+  it("shows no biometric button on a desktop or a phone without biometrics", async () => {
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadKey();
+    expect($("sign-biometric").hidden).toBe(true);
+    store.info = { ...store.info!, mobile: true };
+    store.vault = { method: null, biometry: "", remembered: null };
+    changed();
+    expect($("sign-biometric").hidden).toBe(true);
+    expect(document.body.textContent).toContain("Type AUTHORIZE to sign");
   });
 });
 
@@ -658,10 +736,11 @@ describe("How long to authorize", () => {
     expect($("duration-runs").textContent).toBe("It runs about 60 times in this period");
     expect($("duration-long").hidden).toBe(true);
     expect($("duration-note").textContent).toContain("The website notifies you 7, 3 and 1 days before");
-    // One visible block: the details are always shown under the slider, nothing is folded.
+    // The slider first; What you allow, What the bot may do and Details under it, folded.
     expect($("editor-section").hidden).toBe(true);
-    expect($("details").hidden).toBe(false);
-    expect($("duration").contains($("details"))).toBe(true);
+    expect($("fold-details").hidden).toBe(false);
+    expect($("fold-details").contains($("details"))).toBe(true);
+    expect($("duration").contains($("details"))).toBe(false);
     expect($("details").textContent).toContain("Operation limit");
     expect($<HTMLInputElement>("edit-calls").value).toBe("120");
     expect($("edit-apply").hidden).toBe(true);
@@ -858,6 +937,35 @@ describe("How long to authorize", () => {
     expect($("edit-calls-mode").textContent).toBe("You set this number yourself; it does not change with the days.");
     expect(store.request.phase).toBe("verified");
     expect($("edit-error").textContent).toBe("");
+  });
+
+  it("puts the slider on top and folds the rest, starting every new plan as the owner left it", async () => {
+    localStorage.removeItem("anubisauto-signer.folds");
+    backend.answers.prepare_request = () => sliderSession(serverNow, serverNow + 30 * DAY, 120, ["remainingCalls"]);
+    await open();
+    const step = $("duration").parentElement!;
+    const order = ["plain-warnings", "duration", "fold-allowed", "fold-rules", "fold-details", "editor-section", "technical"].map((id) => [...step.children].indexOf($(id)));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    const folds = ["fold-allowed", "fold-rules", "fold-details"].map((id) => $<HTMLDetailsElement>(id));
+    // Closed at first; their titles say what is inside, and the details how many values were changed.
+    expect(folds.map((fold) => fold.open)).toEqual([false, false, false]);
+    expect(folds.map((fold) => fold.querySelector("summary")!.textContent)).toEqual(["What you allow", "What the bot may do", "Details (you can change any value here)1 customized"]);
+    expect($("plain-summary").textContent).toContain(OWNER);
+    // The owner opens Details and What you allow: remembered for the next plans.
+    folds[2].querySelector("summary")!.click();
+    folds[0].querySelector("summary")!.click();
+    expect(folds.map((fold) => fold.open)).toEqual([true, false, true]);
+    folds[0].querySelector("summary")!.click();
+    expect(JSON.parse(localStorage.getItem("anubisauto-signer.folds")!)).toEqual({ details: true, allowed: false });
+    store.request = initialRequest;
+    changed();
+    folds.forEach((fold) => (fold.open = true));
+    const opening = handleUrl(`anubisauto://sign?plan=${"B".repeat(32)}`);
+    await tick(10);
+    await opening;
+    expect(folds.map((fold) => fold.open)).toEqual([false, false, true]);
+    localStorage.removeItem("anubisauto-signer.folds");
   });
 
   it("keeps the former editor for a website without its clock", async () => {

@@ -367,9 +367,33 @@ export function keySource(): KeySource {
   return { kind: "mnemonic", phrase: typed.mnemonic, index: Number(form.index.trim() || "0") };
 }
 
-/** The system prompt's texts (phones): unlocking or remembering a key. */
-export function biometricPrompt(action: "unlock" | "remember"): BiometricPrompt {
-  return { title: t(action === "unlock" ? "bio.unlock" : "bio.remember"), subtitle: t("app.title"), cancel: t("common.cancel") };
+/** The system prompt's texts (phones): unlocking or remembering a key, or confirming a signature. */
+export function biometricPrompt(action: "unlock" | "remember" | "sign", word = ""): BiometricPrompt {
+  const title = action === "sign" ? t("bio.sign", { word }) : t(action === "unlock" ? "bio.unlock" : "bio.remember");
+  return { title, subtitle: t("app.title"), cancel: t("common.cancel") };
+}
+
+/** Phones with a fingerprint or Face ID set up: a signature can be confirmed with it instead of the typed word. */
+export function biometricSigning(): boolean {
+  return !!store.info?.mobile && store.vault?.method === "biometric";
+}
+
+/** The button that signs with biometrics, named after the device's kind. */
+export function biometricSignKey(): string {
+  const kind = store.vault?.biometry;
+  return kind === "face" ? "sign.bio.face" : kind === "fingerprint" ? "sign.bio.fingerprint" : "sign.bio.any";
+}
+
+/** The system prompt for confirming a signature; false (and said) when it was cancelled or refused. */
+async function confirmedByBiometrics(word: string, scope: "plan" | "grants"): Promise<boolean> {
+  try {
+    await api.confirmBiometric(biometricPrompt("sign", word));
+    return true;
+  } catch (error) {
+    say(errorNote(error as CommandError), scope);
+    changed();
+    return false;
+  }
 }
 
 /** Whether the key form uses the remembered key. */
@@ -771,7 +795,8 @@ export function setReplaceForeign(value: boolean): void {
   changed();
 }
 
-export async function sign(word: string): Promise<boolean> {
+/** Sign the verified plan after the typed word, or (`biometric`, phones) after the system's biometric prompt. */
+export async function sign(word: string, biometric = false): Promise<boolean> {
   const state = store.request;
   if (state.phase !== "verified" || editorDirty() || state.session.nothingToSign) return false;
   // What is signed is what is shown: wait for the re-plan of the chosen days.
@@ -791,7 +816,7 @@ export async function sign(word: string): Promise<boolean> {
     changed();
     return false;
   }
-  if (!wordMatches(word, state.session.confirmWord)) {
+  if (!biometric && !wordMatches(word, state.session.confirmWord)) {
     say(note("sign.mustType", { word: state.session.confirmWord }, "error"), "plan");
     changed();
     return false;
@@ -802,12 +827,18 @@ export async function sign(word: string): Promise<boolean> {
     changed();
     return false;
   }
+  if (biometric) {
+    const session = state.session;
+    if (!(await confirmedByBiometrics(session.confirmWord, "plan"))) return false;
+    // The plan may have changed while the prompt was up: sign only the one confirmed.
+    if (store.request.phase !== "verified" || store.request.session !== session || editorDirty() || store.duration.pending) return false;
+  }
   dispatchRequest({ type: "sign" });
   say(note("sign.signing"), "plan");
   changed();
   try {
     // The canonical word: the typed one may be full-width or lower case.
-    const result = await api.sign(state.session.confirmWord, replaceForeign);
+    const result = await api.sign(state.session.confirmWord, replaceForeign, biometric);
     dispatchRequest({ type: "signed", result });
     resetEditor();
     log("request", note("result.done", { tx: result.txHash, block: result.block }, "ok"));
@@ -900,16 +931,18 @@ export async function prepareRevoke(all: boolean): Promise<void> {
   }
 }
 
-export async function confirmRevoke(word: string): Promise<boolean> {
+/** Revoke the chosen grants after the typed REVOKE, or (`biometric`, phones) after the system's biometric prompt. */
+export async function confirmRevoke(word: string, biometric = false): Promise<boolean> {
   if (store.grants.phase !== "pending") return false;
-  if (!wordMatches(word, "REVOKE")) {
+  if (!biometric && !wordMatches(word, "REVOKE")) {
     say(note("grants.mustType", {}, "error"), "grants");
     changed();
     return false;
   }
+  if (biometric && (!(await confirmedByBiometrics("REVOKE", "grants")) || store.grants.phase !== "pending")) return false;
   dispatchGrants({ type: "confirm" });
   try {
-    const outcome = await api.grantsConfirm("REVOKE");
+    const outcome = await api.grantsConfirm("REVOKE", biometric);
     outcome.lines.forEach((line) => log("grants", msgNote(line)));
     dispatchGrants({ type: "finished", outcome });
     log("grants", note(outcome.done < outcome.total ? "grants.finishedCancelled" : "grants.finished", { done: outcome.done, total: outcome.total }));

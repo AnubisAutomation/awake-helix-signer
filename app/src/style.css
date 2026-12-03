@@ -441,8 +441,8 @@ dialog.modal::backdrop { background: var(--overlay); }
 /* The slider block (websites that send their clock): the days in large type,
    the detailed values under it as one medium "name: value" line each. */
 .duration-days { font-size: 2rem; line-height: 1.2; }
-.details { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-.details-title { margin: 0; font-size: 0.95rem; }
+.details { display: flex; flex-direction: column; gap: 8px; }
+.details-title { margin: 0; }
 .details .editor-body { display: flex; flex-direction: column; gap: 8px; }
 .detail-line { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; align-items: center; gap: 4px 12px; margin: 0; font-size: 1rem; }
 .detail-line .detail-label { font-size: 1rem; color: var(--text, inherit); font-weight: 600; margin: 0; }
@@ -460,3 +460,17 @@ dialog.modal::backdrop { background: var(--overlay); }
   /* A narrow phone: the value under its name. */
   .detail-line { grid-template-columns: 1fr; }
 }
+
+/* The folded blocks under the slider: What you allow, What the bot may do,
+   Details (closed until opened; the owner's last choice is remembered). */
+.plain-warnings:empty { display: none; }
+.plain-warnings .alert { margin: 0 0 8px; }
+details.fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: ""; width: 0.5em; height: 0.5em; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; flex: none; margin-right: 2px; }
+details.fold[open] > summary::before { transform: rotate(45deg); }
+details.fold > summary .custom-mark { margin: 0; }
+details.fold .plain-rules { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
+/* Phones with biometrics: the prompt first, the typed word under it. */
+[data-testid="sign-biometric"] { margin-bottom: 12px; }

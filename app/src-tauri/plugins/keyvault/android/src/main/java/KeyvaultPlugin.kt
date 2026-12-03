@@ -1,4 +1,5 @@
-// The remembered key's biometric seal on Android: an AES-256-GCM key in the
+// The remembered key's biometric seal on Android (and a plain biometric check,
+// `confirm`, that confirms a signature instead of its typed word): an AES-256-GCM key in the
 // Android Keystore that only a strong biometric check unlocks (one use per
 // check, no device-credential fallback) and that Android deletes when
 // biometrics are enrolled again. The sealed secret (a random password the
@@ -130,6 +131,33 @@ class KeyvaultPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** A biometric check only, nothing sealed or read: the owner confirms a signature (instead of typing its word). */
+    @Command
+    fun confirm(invoke: Invoke) {
+        val args = invoke.parseArgs(PromptArgs::class.java)
+        if (!available()) {
+            invoke.reject("No strong biometrics are enrolled.", "unavailable")
+            return
+        }
+        val host = activity as? FragmentActivity
+        if (host == null) {
+            invoke.reject("No activity to show the prompt in.", "failed")
+            return
+        }
+        host.runOnUiThread {
+            val callback = object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    invoke.resolve()
+                }
+
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    invoke.reject(message.toString(), errorKind(code))
+                }
+            }
+            BiometricPrompt(host, ContextCompat.getMainExecutor(host), callback).authenticate(promptInfo(args.title, args.subtitle, args.cancel))
+        }
+    }
+
     @Command
     fun clear(invoke: Invoke) {
         clearAll()
@@ -196,25 +224,29 @@ class KeyvaultPlugin(private val activity: Activity) : Plugin(activity) {
                 }
 
                 override fun onAuthenticationError(code: Int, message: CharSequence) {
-                    val kind = when (code) {
-                        BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON, BiometricPrompt.ERROR_CANCELED -> "cancelled"
-                        BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "lockout"
-                        BiometricPrompt.ERROR_NO_BIOMETRICS, BiometricPrompt.ERROR_HW_NOT_PRESENT, BiometricPrompt.ERROR_HW_UNAVAILABLE -> "unavailable"
-                        else -> "failed"
-                    }
-                    invoke.reject(message.toString(), kind)
+                    invoke.reject(message.toString(), errorKind(code))
                 }
                 // onAuthenticationFailed (one unrecognized finger or face): the prompt stays open.
             }
-            val info = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(title)
-                .apply { if (subtitle.isNotEmpty()) setSubtitle(subtitle) }
-                .setNegativeButtonText(cancel)
-                .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                .setConfirmationRequired(false)
-                .build()
-            BiometricPrompt(host, ContextCompat.getMainExecutor(host), callback).authenticate(info, BiometricPrompt.CryptoObject(cipher))
+            BiometricPrompt(host, ContextCompat.getMainExecutor(host), callback).authenticate(promptInfo(title, subtitle, cancel), BiometricPrompt.CryptoObject(cipher))
         }
+    }
+
+    /** Strong biometrics only, no device-credential fallback. */
+    private fun promptInfo(title: String, subtitle: String, cancel: String): BiometricPrompt.PromptInfo =
+        BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .apply { if (subtitle.isNotEmpty()) setSubtitle(subtitle) }
+            .setNegativeButtonText(cancel)
+            .setAllowedAuthenticators(BIOMETRIC_STRONG)
+            .setConfirmationRequired(false)
+            .build()
+
+    private fun errorKind(code: Int): String = when (code) {
+        BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON, BiometricPrompt.ERROR_CANCELED -> "cancelled"
+        BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "lockout"
+        BiometricPrompt.ERROR_NO_BIOMETRICS, BiometricPrompt.ERROR_HW_NOT_PRESENT, BiometricPrompt.ERROR_HW_UNAVAILABLE -> "unavailable"
+        else -> "failed"
     }
 
     private fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)

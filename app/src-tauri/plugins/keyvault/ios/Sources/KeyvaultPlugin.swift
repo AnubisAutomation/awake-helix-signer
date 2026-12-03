@@ -2,6 +2,8 @@
 // after Face ID / Touch ID on this device (.biometryCurrentSet: no passcode
 // fallback, invalidated when the enrolled faces or fingers change). The
 // sealed secret is a random password the app made, never the private key.
+// `confirm` is a plain Face ID / Touch ID check that confirms a signature
+// instead of its typed word.
 import Foundation
 import LocalAuthentication
 import Security
@@ -132,6 +134,26 @@ class KeyvaultPlugin: Plugin {
       default:
         invoke.reject("Keychain error \(status).", code: "failed")
       }
+    }
+  }
+
+  /// A biometric check only, nothing sealed or read: the owner confirms a signature (instead of typing its word).
+  @objc public func confirm(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(PromptArgs.self)
+    let context = self.context(cancel: args.cancel)
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+      invoke.reject("Biometrics are not available.", code: KeyvaultPlugin.code(error))
+      return
+    }
+    let detail = args.subtitle ?? ""
+    let reason = detail.isEmpty ? args.title : "\(args.title)\n\(detail)"
+    context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, evaluateError in
+      guard ok else {
+        invoke.reject(evaluateError?.localizedDescription ?? "Cancelled.", code: KeyvaultPlugin.code(evaluateError))
+        return
+      }
+      invoke.resolve()
     }
   }
 

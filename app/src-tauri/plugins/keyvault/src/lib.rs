@@ -8,6 +8,10 @@
 //! * iOS: a Keychain item with `.biometryCurrentSet` access control (this
 //!   device only, Face ID / Touch ID only, invalidated by a biometry change).
 //!
+//! `confirm` is a plain biometric check (nothing sealed or read) with which
+//! the owner confirms a signature instead of typing its word; the app asks
+//! for it from Rust and lets one signature through after it.
+//!
 //! The secret the app seals is a random password that encrypts the remembered
 //! keystore; the private key itself is never handed to the platform code.
 //! Nothing here is callable from the page: there are no Tauri commands and no

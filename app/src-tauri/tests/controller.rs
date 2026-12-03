@@ -462,6 +462,8 @@ fn another_platforms_delegation_is_replaced_only_with_the_box_ticked() {
     assert!(controller.sign("AUTHORIZE").is_err());
     // A wrong word is still refused with the box ticked.
     assert!(controller.sign_replacing("AUTHORIZ", true).unwrap_err().message.contains("Type AUTHORIZE exactly"));
+    // A biometric confirmation (phones) stands in for the word, not for the box.
+    assert_eq!(controller.sign_after_biometrics(false).unwrap_err().msg.code, "app.confirmReplace");
     let result = controller.sign_replacing("AUTHORIZE", true).unwrap();
     assert_eq!(result.kind, "grant");
     assert_eq!(mock.called("execute 256 replacing"), 1);
@@ -518,6 +520,10 @@ fn grants_sign_in_once_list_and_revoke_one() {
     // The key stays for more work; nothing is pending any more.
     assert!(controller.key_status().is_some());
     assert!(controller.grants_confirm("REVOKE").is_err());
+    // After a biometric confirmation (phones) no word is typed.
+    controller.grants_prepare(Some(vec!["0xb2".into()])).unwrap();
+    let outcome = controller.grants_confirm_after_biometrics().unwrap();
+    assert_eq!((outcome.done, outcome.total), (1, 1));
 }
 
 fn extra_row(id: &str, status: &str, revocable: bool, active: bool, reason: &str) -> GrantRowView {

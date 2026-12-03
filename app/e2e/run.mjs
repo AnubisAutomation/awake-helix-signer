@@ -164,7 +164,8 @@ const LOCALIZED = {
   es: { editCalls: "Límite de operaciones", calls: "Operaciones permitidas", summary: "Operaciones permitidas: como máximo 256 operaciones del bot en total", refused: "Las operaciones permitidas deben estar entre", grants: "Gestión de permisos", settings: "Ajustes" },
 };
 const SHOT_LANGUAGES = Object.keys(LOCALIZED);
-// The adjust and technical sections are folded: open them to read or type in them.
+// The folded blocks (What you allow, What the bot may do, Details, the former
+// editor, Technical details): open them to read or type in them.
 const unfold = () => script("document.querySelectorAll('details.section').forEach((section) => { section.open = true; })");
 
 function assert(condition, message) {
@@ -179,7 +180,10 @@ try {
   assert((await script("return document.querySelector('[data-testid=plan-code]').value")).includes(fake.signToken), "the plan code fills the field");
   assert((await text("origin")).includes(new URL(fake.api).host), "the window names the plan's website");
   assert((await text("origin")).includes("NOT the official site"), "and warns it is not the official one");
-  await waitFor("the plan verified before any key", async () => (await text("plain-summary")).includes(fake.owner));
+  await waitFor("the plan verified before any key", async () => {
+    await unfold();
+    return (await text("plain-summary")).includes(fake.owner);
+  });
   assert((await script("return document.querySelector('[data-testid=key-loaded]').hidden")) === true, "no key is loaded yet");
   assert(!(await wd("GET", s(`/element/${await find("sign")}/enabled`))), "Sign is disabled without a key");
   await shot("0-plan-before-key");
@@ -269,6 +273,12 @@ try {
   await waitFor("the slider plan verified", async () => (await text("duration-days")) === "Authorize for 7 days");
   assert((await text("duration-until")).startsWith("The bot can run on its own until"), "the slider says until when the bot runs");
   assert((await text("duration-runs")) === "It runs about 14 times in this period", "and about how often");
+  // The slider first; What you allow, What the bot may do and Details under it, folded (a new plan starts as the owner left them).
+  const layout = await script(`
+    const ids = ['duration', 'fold-allowed', 'fold-rules', 'fold-details'];
+    const step = document.querySelector('[data-testid=duration]').parentElement;
+    return { order: ids.map((id) => [...step.children].indexOf(document.querySelector('[data-testid=' + id + ']'))), open: ids.slice(1).map((id) => document.querySelector('[data-testid=' + id + ']').open) };`);
+  assert(layout.order.every((index, i) => index >= 0 && (i === 0 || index > layout.order[i - 1])) && layout.open.every((open) => !open), `slider on top, the rest folded ${JSON.stringify(layout)}`);
   const sliderRange = await script("const s = document.querySelector('[data-testid=duration-slider]'); return [s.min, s.max, s.value]");
   assert(sliderRange[0] === "1" && ["89", "90"].includes(sliderRange[1]) && sliderRange[2] === "7", `whole days from the website's range ${JSON.stringify(sliderRange)}`);
   await script("const s = document.querySelector('[data-testid=duration-slider]'); s.value = '30'; s.dispatchEvent(new Event('input'))");
@@ -292,6 +302,7 @@ try {
       .map((element) => element.tagName + '.' + element.className + '#' + (element.getAttribute('data-testid') || ''));
     return { scroll: document.documentElement.scrollWidth, width, over: over.slice(0, 8) };`);
   assert(narrow.scroll <= narrow.width + 1 && narrow.over.length === 0, `the slider block fits a 390 px phone ${JSON.stringify(narrow)}`);
+  await unfold();
   await script("document.querySelector('[data-testid=details]').scrollIntoView()");
   await shot("1b-slider-phone-zh-Hant");
   await wd("POST", s("/window/rect"), { width: wide.width, height: wide.height });
@@ -352,7 +363,10 @@ try {
   await type("plan-code", `anubisauto://restore?plan=${takeover.token}&api=${encodeURIComponent(fake.api)}`);
   await click("plan-open");
   await waitFor("the restore request", async () => (await text("request-heading")) === "Restore Anubis Automation's connection");
-  await waitFor("the restore verified", async () => (await text("plain-summary")).includes(fake.owner));
+  await waitFor("the restore verified", async () => {
+    await unfold();
+    return (await text("plain-summary")).includes(fake.owner);
+  });
   assert((await text("request-lead")).includes("so your bots stopped"), "it says why the bots stopped");
   assert((await text("foreign")).includes("This wallet is being used by another platform"), "the plain warning about the other platform");
   assert((await text("foreign-body")).includes("0xd313…852a"), "naming its contract by its short address");
