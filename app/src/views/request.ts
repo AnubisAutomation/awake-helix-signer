@@ -43,7 +43,7 @@ import { buildRequest, combineExpiry, EditError, expiryParts, fieldsOf, isLocalZ
 import { formatDate, formatNumber, formatWhen, getLanguage, t, tParts, unitName, type Parts } from "../i18n";
 import { canSign, foreignOf, isComposingEnter, requestBusy, wordMatches } from "../machines";
 import { remembered, restoreFolds } from "../folds";
-import { autoCalls, daysOf, runsIn, tooLong, untilOf } from "../duration";
+import { autoCalls, daysOf, longStop, LONG_TERM_DAYS, runsIn, stopIndex, stopsOf, tooLong, untilOf } from "../duration";
 import { short } from "../links";
 import { plainSummary } from "../summary";
 import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
@@ -94,6 +94,20 @@ export function renderPlain(boxes: { warnings: HTMLElement; facts: HTMLElement; 
   return plain.rules.length > 0;
 }
 
+/** "Authorize for N days", or half a year / N years for the long stops. */
+function durationText(days: number): string {
+  const stop = longStop(days);
+  if (stop) return stop.years === 0.5 ? t("duration.halfYear") : stop.years === 1 ? t("duration.oneYear") : t("duration.years", { years: stop.years });
+  return days === 1 ? t("duration.oneDay") : t("duration.days", { days });
+}
+
+/** The short form under the slider and on the quick buttons ("30 d", "1 yr"). */
+function durationUnit(days: number): string {
+  const stop = longStop(days);
+  if (stop) return stop.years === 0.5 ? t("duration.halfYearUnit") : stop.years === 1 ? t("duration.oneYearUnit") : t("duration.yearUnit", { years: stop.years });
+  return t("duration.dayUnit", { days });
+}
+
 export class RequestView {
   readonly root = h("section", { class: "card section", id: "section-plan", "data-testid": "page-request" });
   private title = h("h2", { class: "section-title" });
@@ -135,6 +149,12 @@ export class RequestView {
   private durationUntil = h("p", { class: "duration-until", "data-testid": "duration-until" });
   private durationRuns = h("p", { class: "hint", "data-testid": "duration-runs" });
   private durationLong = h("p", { class: "alert", "data-testid": "duration-long" });
+  /** Half a year to 10 years at one tap (when the website offers them). */
+  private durationQuick = h("div", { class: "duration-quick", role: "group", "data-testid": "duration-quick" });
+  private durationQuickKey = "";
+  private durationLongTerm = h("p", { class: "duration-longterm", "data-testid": "duration-longterm" });
+  /** The slider's stops in days (its value minus the first stop is the position in them). */
+  private durationStops: number[] = [];
   private durationNote = h("p", { class: "hint", "data-testid": "duration-note" });
   private durationBusy = h("p", { class: "hint", role: "status", "data-testid": "duration-updating" });
   /** The detailed values (websites that send their clock), folded until opened. */
@@ -214,7 +234,9 @@ export class RequestView {
     this.editorDetails.append(this.editorSummary, this.editorBox);
     this.technical.append(this.technicalSummary, this.summary, this.logTitle, this.logBox);
     this.durationSlider.addEventListener("input", () => {
-      setDuration(Number(this.durationSlider.value));
+      // Day by day the value is the days; the long stops follow the last day.
+      const value = Number(this.durationSlider.value);
+      setDuration(this.durationStops[value - (this.durationStops[0] ?? 0)] ?? value);
       this.showSliderExpiry();
     });
     this.duration.append(
@@ -222,7 +244,9 @@ export class RequestView {
       this.durationDays,
       this.durationSlider,
       h("div", { class: "duration-ends", "aria-hidden": "true" }, this.durationMin, h("span", { class: "spacer" }), this.durationMax),
+      this.durationQuick,
       this.durationUntil,
+      this.durationLongTerm,
       this.durationRuns,
       this.durationLong,
       this.durationNote,
@@ -483,16 +507,24 @@ export class RequestView {
     // The plan's own expiry while the slider rests; the chosen days' while it moves.
     const until = store.duration.days === null ? shown : untilOf(days, window);
     this.durationTitle.textContent = t("duration.title");
-    this.durationSlider.min = String(window.minDays);
-    this.durationSlider.max = String(window.maxDays);
+    // Day by day up to 90 days, then half a year, 1, 3, 5 and 10 years (as far as the website allows).
+    const stops = stopsOf(window);
+    this.durationStops = stops;
+    // The value is the days day by day, then one step per long stop.
+    this.durationSlider.min = String(stops[0]);
+    this.durationSlider.max = String(stops[0] + stops.length - 1);
     // Not while the finger is on it: the value it shows is the one being chosen.
-    if (document.activeElement !== this.durationSlider || store.duration.days === null) this.durationSlider.value = String(days);
-    this.durationSlider.disabled = state.phase !== "verified" && state.phase !== "applying";
+    if (document.activeElement !== this.durationSlider || store.duration.days === null) this.durationSlider.value = String(stops[0] + stopIndex(days, stops));
+    const movable = state.phase === "verified" || state.phase === "applying";
+    this.durationSlider.disabled = !movable;
     this.durationSlider.setAttribute("aria-label", t("duration.title"));
-    this.durationSlider.setAttribute("aria-valuetext", days === 1 ? t("duration.oneDay") : t("duration.days", { days }));
-    this.durationDays.textContent = days === 1 ? t("duration.oneDay") : t("duration.days", { days });
-    this.durationMin.textContent = t("duration.dayUnit", { days: window.minDays });
-    this.durationMax.textContent = t("duration.dayUnit", { days: window.maxDays });
+    this.durationSlider.setAttribute("aria-valuetext", durationText(days));
+    this.durationDays.textContent = durationText(days);
+    this.durationMin.textContent = durationUnit(stops[0]);
+    this.durationMax.textContent = durationUnit(stops[stops.length - 1]);
+    this.updateQuick(stops, days, movable);
+    this.durationLongTerm.textContent = days >= LONG_TERM_DAYS ? t("duration.longTerm") : "";
+    show(this.durationLongTerm, days >= LONG_TERM_DAYS);
     this.durationUntil.textContent = t("duration.until", { when: formatWhen(until) });
     const runs = runsIn(days, window);
     this.durationRuns.textContent = window.oneRun ? t("duration.oneRun") : runs !== null ? t("duration.runs", { n: formatNumber(runs) }) : "";
@@ -504,6 +536,31 @@ export class RequestView {
     const busy = store.duration.pending || state.phase === "applying";
     this.durationBusy.textContent = busy ? t("duration.updating") : "";
     show(this.durationBusy, busy);
+  }
+
+  /** The quick choices: one button per long stop the slider has, the chosen one pressed. */
+  private updateQuick(stops: number[], days: number, movable: boolean): void {
+    const long = stops.filter((stop) => longStop(stop) !== null);
+    const key = `${getLanguage()}|${long.join(",")}`;
+    if (key !== this.durationQuickKey) {
+      this.durationQuickKey = key;
+      this.durationQuick.replaceChildren(
+        ...long.map((stop) => {
+          const button = h("button", { type: "button", class: "duration-chip", "data-testid": `duration-chip-${stop}`, "data-days": String(stop) }, durationUnit(stop));
+          button.addEventListener("click", () => {
+            setDuration(stop);
+            this.showSliderExpiry();
+          });
+          return button;
+        }),
+      );
+    }
+    this.durationQuick.setAttribute("aria-label", t("duration.quick"));
+    for (const button of this.durationQuick.querySelectorAll<HTMLButtonElement>("button")) {
+      button.disabled = !movable;
+      button.setAttribute("aria-pressed", String(Number(button.dataset.days) === days));
+    }
+    show(this.durationQuick, long.length > 0);
   }
 
   // ---------------------------------------------------------------- editor

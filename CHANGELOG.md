@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.6 (test build, 2026-12-03; not a GitHub release)
+
+- **Half a year to 10 years.** After its 90 days the slider steps to half a
+  year, 1, 3, 5 and 10 years, and the same five sit under it as buttons. A
+  year or more says the bot keeps running within its per-call and daily caps
+  without asking again, and that Grant management revokes it any time.
+- **Longer grants pass the checks.** The pinned maximum lifetime is 3653 days
+  plus an hour (90 days before) and the call count may reach the contract's
+  uint32 maximum (65536 before): the count follows the days, and 10 years of
+  two hourly Burn claim pools is about 1.75 million. The per-call and daily
+  caps, not the length, bound what a grant can spend. The constants hash
+  changes with them.
+- **The signer says what it accepts.** Plan requests carry
+  `X-Anubisauto-Grant-Days: 3653`; the website offers more than 90 days only
+  to a signer that sends it, so older signers never get a plan they refuse.
+
 ## 0.7.5 (test build, 2026-12-03; not a GitHub release)
 
 - **The slider first.** A plan opens with how long to authorize (the days

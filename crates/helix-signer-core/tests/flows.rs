@@ -971,18 +971,25 @@ fn restore_plans_are_checked_like_the_others() {
 }
 
 #[test]
-fn a_grant_may_allow_up_to_65536_calls() {
-    // 0.7.3: the call count follows the authorization days (an hourly bot for
-    // 90 days needs more than the former 4096); the contract stores a uint32.
-    assert_eq!(c::MAX_CALLS, 65536);
+fn a_grant_may_last_10_years_and_allow_every_uint32_call_count() {
+    // 0.7.6: the owner may choose up to 10 years (3653 days; 90 before) and
+    // the call count follows the days up to the contract's uint32 (65536
+    // from 0.7.3, 4096 before).
+    assert_eq!(c::MAX_CALLS, 4_294_967_295);
+    assert_eq!((c::MAX_GRANT_DAYS, c::MAX_VALIDITY_SECONDS), (3653, 3653 * 86400 + 3600));
     let world = world();
-    for (calls, accepted) in [(65536u64, true), (65537, false), (4097, true)] {
-        let plan = grant_plan(&world.owner, dai_power(), 90 * 86400, calls);
+    for (calls, accepted) in [(4_294_967_295u64, true), (65537, true), (0, false)] {
+        let plan = grant_plan(&world.owner, dai_power(), 3652 * 86400, calls);
         let verified = helix_signer_core::verify_grant_plan(&plan, &constants(), None);
         match (accepted, verified) {
             (true, Ok(plan)) => assert_eq!(plan.remaining_calls, calls),
-            (false, Err(error)) => assert!(error.message().contains("Grant allows 65537 calls; the maximum is 65536."), "{error}"),
+            (false, Err(error)) => assert!(error.message().contains("Grant allows 0 calls; the maximum is 4294967295."), "{error}"),
             (_, other) => panic!("{calls}: {other:?}"),
         }
     }
+    let ten_years = grant_plan(&world.owner, dai_power(), 3653 * 86400 + 3000, 256);
+    assert!(helix_signer_core::verify_grant_plan(&ten_years, &constants(), None).is_ok());
+    let longer = grant_plan(&world.owner, dai_power(), 3653 * 86400 + 3700, 256);
+    let error = helix_signer_core::verify_grant_plan(&longer, &constants(), None).unwrap_err();
+    assert!(error.message().contains("Grant lasts too long") && error.message().contains("(3653 days)"), "{error}");
 }

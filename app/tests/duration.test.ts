@@ -1,7 +1,7 @@
 // The "how long to authorize" slider's arithmetic: the website's clock (not
 // the device's), whole days, clamping to the website's range, the estimate,
 // the too-long warning, and the request a slider move sends.
-import { autoCalls, DAY, daysOf, durationOf, durationRequest, runsIn, serverNow, tooLong, untilOf } from "../src/duration";
+import { autoCalls, DAY, daysOf, durationOf, durationRequest, longStop, runsIn, serverNow, stopIndex, stopsOf, tooLong, untilOf } from "../src/duration";
 import type { EditorPlan } from "../src/editor";
 
 const NOW = 1_796_200_000;
@@ -70,6 +70,32 @@ describe("days and expiry", () => {
     expect(untilOf(90, window)).toBe(NOW + 90 * DAY); // clamped to the maximum
     expect(untilOf(0, window)).toBe(NOW + 3600); // clamped to the minimum
     expect(untilOf(2.4, window)).toBe(NOW + 45 + 2 * DAY);
+  });
+});
+
+describe("half a year to 10 years (0.7.6)", () => {
+  const days = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+  it("moves day by day up to 90 days, then to the long stops the website allows", () => {
+    // A website that offers 90 days (to any signer before 0.7.6): days only.
+    expect(stopsOf(durationOf(plan(), NOW, NOW)!)).toEqual(days(1, 90));
+    // Ten years (3653 days): half a year, 1, 3, 5 and 10 years after the 90th day, even a while after the plan arrived.
+    const ten = durationOf(plan({ validUntil: { min: NOW + 3600, max: NOW + 3653 * DAY } }), NOW, NOW + 600)!;
+    expect(stopsOf(ten)).toEqual([...days(1, 90), 182, 365, 1096, 1826, 3652]);
+    // A shorter range keeps the stops within it.
+    expect(stopsOf(durationOf(plan({ validUntil: { min: NOW + 3600, max: NOW + 400 * DAY } }), NOW, NOW)!)).toEqual([...days(1, 90), 182, 365]);
+    expect(untilOf(3652, ten)).toBe(NOW + 600 + 3652 * DAY);
+  });
+
+  it("places any days on the nearest stop and names the long ones", () => {
+    const stops = [...days(1, 90), 182, 365, 1096, 1826, 3652];
+    expect(stops[stopIndex(30, stops)]).toBe(30);
+    expect(stops[stopIndex(200, stops)]).toBe(182);
+    expect(stops[stopIndex(300, stops)]).toBe(365);
+    expect(stops[stopIndex(9999, stops)]).toBe(3652);
+    expect(longStop(182)).toEqual({ days: 182, years: 0.5 });
+    expect(longStop(3652)).toEqual({ days: 3652, years: 10 });
+    expect(longStop(90)).toBeNull();
   });
 });
 

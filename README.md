@@ -44,7 +44,7 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   the pinned EIP-7702 delegates and their runtime code hashes (the version 2
   Diamond for every grant; the version 1 Diamond only for wallets still on
   it), the EntryPoint, an allow-list of HELIX and Origin contracts and
-  methods, and bounds on lifetime (90 days),
+  methods, and bounds on lifetime (10 years since 0.7.6, 90 days before),
   call count and caps. The calldata is decoded and re-encoded byte for byte.
 - **Session keys are attested.** Each bot's session key must carry an EIP-712
   attestation recovering to the platform attestation address pinned at build

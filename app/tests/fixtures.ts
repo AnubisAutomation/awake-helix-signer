@@ -167,7 +167,8 @@ export function session(calls: number, perCall = "10"): SessionView {
 /** A grant plan from a website that sends its clock and recommendations:
  * the "how long" slider (30 recommended days, 2 runs a day, the
  * recommended calls cover 85 days). `serverNow` is the website's clock. */
-export function sliderSession(serverNow: number, validUntil: number, calls: number, customized: string[] = []): SessionView {
+/** A plan whose website sends its clock; `maxDays` is the longest grant it offers (90 before signer 0.7.6, up to 3653 since). */
+export function sliderSession(serverNow: number, validUntil: number, calls: number, customized: string[] = [], maxDays = 90): SessionView {
   const view = session(calls);
   const day = 86400;
   return {
@@ -179,7 +180,7 @@ export function sliderSession(serverNow: number, validUntil: number, calls: numb
       remainingCalls: calls,
       bounds: {
         now: serverNow,
-        validUntil: { min: serverNow + 3600, max: serverNow + 90 * day, default: serverNow + 30 * day, defaultDays: 30, fullCallsUntil: serverNow + 85 * day + 600 },
+        validUntil: { min: serverNow + 3600, max: serverNow + maxDays * day, default: serverNow + 30 * day, defaultDays: 30, fullCallsUntil: maxDays > 90 ? serverNow + maxDays * day : serverNow + 85 * day + 600 },
         remainingCalls: { min: 2, max: 4096, default: calls },
         runsPerDay: 2,
         oneRun: false,

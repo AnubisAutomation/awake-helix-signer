@@ -33,6 +33,12 @@
 //! expectations whose answer changed on purpose: the two grants with 4097
 //! calls now verify, the grant with 0 calls names the new maximum, and the
 //! three constants hashes (they hash `maxCalls`).
+//!
+//! Signer 0.7.6 (grants up to 10 years and the contract's uint32 call count,
+//! were 90 days and 65536) rewrote the 5 expectations whose answer changed on
+//! purpose: the grant with 0 calls names the new maximum, the grant ending 90
+//! days and a second from now verifies, and the three constants hashes (they
+//! hash `maxValiditySeconds` and `maxCalls`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

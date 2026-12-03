@@ -60,6 +60,45 @@ export function durationOf(plan: EditorPlan | null | undefined, receivedAt: numb
   };
 }
 
+/** The slider moves day by day up to this many days, then jumps to the long stops. */
+export const DAILY_STOPS = 90;
+/** Half a year, 1, 3, 5 and 10 years, in days (from 0.7.6; the website
+ * offers more than 90 days only to a signer that declares it accepts them,
+ * up to 3653 days: 10 years is a day short of it, so it stays within the
+ * range while the website's clock moves on). */
+export const LONG_STOPS: readonly { days: number; years: number }[] = [
+  { days: 182, years: 0.5 },
+  { days: 365, years: 1 },
+  { days: 1096, years: 3 },
+  { days: 1826, years: 5 },
+  { days: 3652, years: 10 },
+];
+/** From this many days on, the slider says the grant is long-term (revoke it when no longer needed). */
+export const LONG_TERM_DAYS = 365;
+
+/** The slider's stops in days: each day up to `DAILY_STOPS`, then the long
+ * stops within the range. */
+export function stopsOf(window: DurationWindow): number[] {
+  const stops: number[] = [];
+  for (let day = window.minDays; day <= Math.min(window.maxDays, DAILY_STOPS); day += 1) stops.push(day);
+  const last = stops.length ? stops[stops.length - 1] : window.minDays - 1;
+  for (const stop of LONG_STOPS) if (stop.days > last && stop.days <= window.maxDays) stops.push(stop.days);
+  if (stops.length === 0) stops.push(window.minDays);
+  return stops;
+}
+
+/** The slider position of a number of days: the nearest stop. */
+export function stopIndex(days: number, stops: number[]): number {
+  let best = 0;
+  for (let index = 1; index < stops.length; index += 1) if (Math.abs(stops[index] - days) < Math.abs(stops[best] - days)) best = index;
+  return best;
+}
+
+/** The long stop a number of days is exactly, if any. */
+export function longStop(days: number): { days: number; years: number } | null {
+  return LONG_STOPS.find((stop) => stop.days === days) ?? null;
+}
+
 /** Whole days from now to an expiry, within the slider's range. */
 export function daysOf(validUntil: number, window: DurationWindow): number {
   return Math.min(window.maxDays, Math.max(window.minDays, Math.round((validUntil - window.now) / DAY)));

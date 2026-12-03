@@ -240,7 +240,8 @@ class SignTests(CliCase):
             "former shared hosted key": fakes.grant_plan(self.owner, session_key=c.LEGACY_SESSION_KEY) | {"sessionKey": c.LEGACY_SESSION_KEY},
             "not on the HELIX allow-list": fakes.grant_plan(self.owner, rules=[fakes.rule(0, c.DAI, 10**18, counterparty=attacker)]),
             "native value": {**fakes.grant_plan(self.owner), "value": "0x1"},
-            "90 days": fakes.grant_plan(self.owner, valid_seconds=91 * 86400),
+            # Longer than 10 years (3653 days and an hour since 0.7.6; 90 days before).
+            "3653 days": fakes.grant_plan(self.owner, valid_seconds=3654 * 86400),
         }
         for index, (fragment, plan) in enumerate(tampered.items()):
             with self.subTest(fragment=fragment):

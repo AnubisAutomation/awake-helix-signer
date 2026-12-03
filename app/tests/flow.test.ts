@@ -749,6 +749,9 @@ describe("How long to authorize", () => {
     const slider = $<HTMLInputElement>("duration-slider");
     // 90 days from the website's clock when it planned: a moment later 89 whole days fit.
     expect([slider.min, slider.max, slider.value]).toEqual(["1", "89", "30"]);
+    // A website offering 90 days (to signers before 0.7.6 it always does): no longer periods.
+    expect($("duration-quick").hidden).toBe(true);
+    expect($("duration-longterm").hidden).toBe(true);
     type("confirm-word", "AUTHORIZE");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
 
@@ -782,6 +785,55 @@ describe("How long to authorize", () => {
     expect($("duration-long").hidden).toBe(true);
     type("confirm-word", "AUTHORIZE");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
+  });
+
+  it("offers half a year to 10 years when the website allows them, and says a long grant can be revoked any time", async () => {
+    backend.answers.prepare_request = () => sliderSession(serverNow, serverNow + 30 * DAY, 120, [], 3653);
+    backend.answers.customize = ({ request }) => {
+      const body = request as { validUntil: number; remainingCalls?: number };
+      customized.push(body);
+      const days = Math.round((body.validUntil - serverNow) / DAY);
+      return sliderSession(serverNow, body.validUntil, body.remainingCalls ?? days * 4, [], 3653);
+    };
+    await open();
+    const slider = $<HTMLInputElement>("duration-slider");
+    // Day by day to 90, then one step each for half a year, 1, 3, 5 and 10 years.
+    expect([slider.min, slider.max, slider.value]).toEqual(["1", "95", "30"]);
+    expect($("duration-quick").hidden).toBe(false);
+    const chips = [...$("duration-quick").querySelectorAll("button")];
+    expect(chips.map((chip) => chip.textContent)).toEqual(["6 mo", "1 yr", "3 yr", "5 yr", "10 yr"]);
+    expect(chips.every((chip) => chip.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect($("duration-longterm").hidden).toBe(true);
+
+    // One tap: a year at once, re-planned after the pause, with the long-term note.
+    $<HTMLButtonElement>("duration-chip-365").click();
+    expect($("duration-days").textContent).toBe("Authorize for 1 year");
+    expect($("duration-chip-365").getAttribute("aria-pressed")).toBe("true");
+    expect(slider.value).toBe("92");
+    expect($("duration-longterm").hidden).toBe(false);
+    expect($("duration-longterm").textContent).toContain("Revoke it in Grant management below");
+    await tick(410);
+    expect(customized.at(-1)).toMatchObject({ validUntil: serverNow + 365 * DAY });
+    expect($("duration-days").textContent).toBe("Authorize for 1 year");
+    expect($("duration-runs").textContent).toBe("It runs about 730 times in this period");
+
+    // The slider's last step is 10 years.
+    slide(95);
+    expect($("duration-days").textContent).toBe("Authorize for 10 years");
+    await tick(410);
+    expect(customized.at(-1)).toMatchObject({ validUntil: serverNow + 3652 * DAY });
+    expect($("duration-chip-3652").getAttribute("aria-pressed")).toBe("true");
+    setLanguage("zh-Hant");
+    expect($("duration-days").textContent).toBe("授權 10 年");
+    expect([...$("duration-quick").querySelectorAll("button")].map((chip) => chip.textContent)).toEqual(["半年", "1 年", "3 年", "5 年", "10 年"]);
+    expect($("duration-longterm").textContent).toContain("隨時可以在下方「授權管理」撤銷");
+    setLanguage("en");
+
+    // Back under a year: days again, no note.
+    slide(45);
+    expect($("duration-days").textContent).toBe("Authorize for 45 days");
+    expect($("duration-longterm").hidden).toBe(true);
+    expect([...$("duration-quick").querySelectorAll("button")].every((chip) => chip.getAttribute("aria-pressed") === "false")).toBe(true);
   });
 
   it("keeps a call count set by hand when the days change, until the recommended value is chosen again", async () => {

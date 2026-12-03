@@ -22,6 +22,21 @@ pub fn user_agent() -> String {
     format!("anubisauto-signer/{}", crate::VERSION)
 }
 
+/// The header the signer declares its longest accepted grant in (whole days,
+/// `constants::MAX_GRANT_DAYS`) on the website's plan requests: the website
+/// offers a signer without it (before 0.7.6) at most 90 days.
+pub const GRANT_DAYS_HEADER: &str = "X-Anubisauto-Grant-Days";
+
+/// The headers of a JSON request to `url`: plan requests (`/api/signer/plans/…`)
+/// also declare the longest grant this signer accepts.
+fn json_headers(url: &str) -> Vec<(String, String)> {
+    let mut headers = vec![("Accept".to_string(), "application/json".to_string()), ("User-Agent".to_string(), user_agent())];
+    if urlsplit(url).map(|parts| parts.path.starts_with("/api/signer/plans/")).unwrap_or(false) {
+        headers.push((GRANT_DAYS_HEADER.to_string(), crate::constants::MAX_GRANT_DAYS.to_string()));
+    }
+    headers
+}
+
 /// Largest JSON answer read.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 65536;
@@ -503,7 +518,7 @@ pub fn http_json(client: &dyn HttpClient, url: &str, method: &str, body: Option<
     let mut current = HttpRequest {
         method: method.to_string(),
         url: url.to_string(),
-        headers: vec![("Accept".into(), "application/json".into()), ("User-Agent".into(), user_agent())],
+        headers: json_headers(url),
         body: data.clone(),
         connect_timeout: CONNECT_TIMEOUT.min(timeout),
         timeout,
@@ -613,6 +628,17 @@ mod tests {
         assert_eq!(parsed[1], ("api".to_string(), vec!["https://x.example".to_string()]));
         assert_eq!(parsed.len(), 2);
         assert_eq!(unquote("a%20b%zz%4"), "a b%zz%4");
+    }
+
+    #[test]
+    fn plan_requests_declare_the_longest_grant() {
+        // 0.7.6: the website offers more than 90 days only to a signer that says it accepts them.
+        let declared = |url: &str| json_headers(url).into_iter().find(|(name, _)| name == GRANT_DAYS_HEADER).map(|(_, value)| value);
+        assert_eq!(declared("https://anubis.sivilization.com/api/signer/plans/tok_x").as_deref(), Some("3653"));
+        assert_eq!(declared("https://anubis.sivilization.com/api/signer/plans/tok_x/customize").as_deref(), Some("3653"));
+        assert_eq!(declared("https://rpc.example/"), None);
+        assert_eq!(declared("https://anubis.sivilization.com/api/signer/install-checks/x/ping"), None);
+        assert!(json_headers("https://rpc.example/").iter().any(|(name, value)| name == "User-Agent" && value.starts_with("anubisauto-signer/")));
     }
 
     fn get(url: String, connect: Duration, read: Duration) -> HttpRequest {

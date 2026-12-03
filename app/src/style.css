@@ -434,6 +434,13 @@ dialog.modal::backdrop { background: var(--overlay); }
 .duration-slider::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel, #fff); }
 .duration-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .duration-slider:disabled { opacity: 0.5; cursor: default; }
+/* Half a year to 10 years at one tap, under the slider (the same days as its
+   last stops); the chosen one is filled. */
+.duration-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; }
+button.duration-chip { min-height: 36px; padding: 4px 14px; border-radius: 999px; border-color: var(--line-strong); background: var(--panel); font-size: 0.9rem; font-weight: 600; }
+button.duration-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.duration-chip:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--panel-soft); }
+.duration-longterm { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--warning-soft); color: var(--warning); font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
 .calls-mode { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 4px 0 8px; }
 .calls-mode .field-help { margin: 0; }
 .custom-mark { display: inline-block; margin: 2px 0 0; padding: 0 6px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: 0.75rem; font-weight: 600; align-self: flex-start; }

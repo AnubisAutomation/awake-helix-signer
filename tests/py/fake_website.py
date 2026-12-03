@@ -24,7 +24,11 @@ from eth_utils import to_checksum_address
 
 import fakes
 import signer_constants as c
-from signer_constants import MAX_CALLS, amount
+from signer_constants import amount
+
+# The fake website offers what the website offered before 0.7.6 (90 days,
+# 65536 calls): what the signer accepts is pinned in signer_constants.
+MAX_CALLS = 65536
 
 # The website's recommendation for the fakes: the bot runs twice a day, each
 # run uses one operation per rule; calls = rules x 2 x (days + 1).
