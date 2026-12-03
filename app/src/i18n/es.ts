@@ -404,6 +404,7 @@ export const es: Dictionary = {
   "core.login.failed": "Falló el inicio de sesión en el sitio web. {cause}",
   "core.login.notOurs": "El mensaje de inicio de sesión del sitio web no es para esta cuenta; no se firmó nada.",
   "core.login.otherAccount": "El sitio web inició sesión con otra cuenta.",
+  "core.login.noAccount": "Esta billetera aún no tiene cuenta en el sitio web, así que no tiene permisos que gestionar. La cuenta se crea cuando envías gas por primera vez a tu billetera de gas en el sitio web.",
   "core.login.otherListing": "El sitio web mostró los permisos de otra cuenta.",
   "core.login.refused": "El sitio web rechazó el inicio de sesión: {error}",
   "core.network.busy": "{site} no respondió a tiempo; puede estar ocupado, inténtalo de nuevo en un momento.",

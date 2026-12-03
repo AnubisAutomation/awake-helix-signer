@@ -20,6 +20,10 @@
   - A biometric confirmation never ticks the box that replaces another
     platform's connection.
   - Nothing is sealed or read for it: no remembered key is needed.
+- **A wallet without a website account is told so.** Since 2026-12-03 the
+  website creates an account only with the first gas deposit. Loading grants
+  with such a wallet said "The website signed in another account"; it now
+  says the wallet has no account yet, so there are no grants to manage.
 
 ## 0.7.4 (test build, 2026-12-02; not a GitHub release)
 

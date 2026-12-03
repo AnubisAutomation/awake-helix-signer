@@ -404,6 +404,7 @@ export const zhHant: Dictionary = {
   "core.login.failed": "登入網站失敗。{cause}",
   "core.login.notOurs": "網站的登入訊息不是給此帳戶的；沒有簽署任何東西。",
   "core.login.otherAccount": "網站登入了另一個帳戶。",
+  "core.login.noAccount": "這個錢包在網站上還沒有帳號，所以沒有授權可以管理。在網站上第一次轉入 gas 到你的 gas 錢包後，帳號才會建立。",
   "core.login.otherListing": "網站列出了另一個帳戶的授權。",
   "core.login.refused": "網站拒絕登入：{error}",
   "core.network.busy": "{site} 沒有及時回應，可能正忙碌中，請稍後再試。",

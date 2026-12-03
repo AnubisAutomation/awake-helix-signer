@@ -404,6 +404,7 @@ export const ja: Dictionary = {
   "core.login.failed": "ウェブサイトへのサインインに失敗しました。{cause}",
   "core.login.notOurs": "ウェブサイトのサインインメッセージはこのアカウント宛てではありません。何も署名していません。",
   "core.login.otherAccount": "ウェブサイトは別のアカウントでサインインしました。",
+  "core.login.noAccount": "このウォレットにはまだウェブサイトのアカウントがないため、管理する権限はありません。ウェブサイトで初めて gas ウォレットに gas を送ると、アカウントが作成されます。",
   "core.login.otherListing": "ウェブサイトは別のアカウントの権限を表示しました。",
   "core.login.refused": "ウェブサイトがサインインを拒否しました：{error}",
   "core.network.busy": "{site} が時間内に応答しませんでした。混み合っている可能性があります。しばらくしてからもう一度お試しください。",

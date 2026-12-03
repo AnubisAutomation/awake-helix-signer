@@ -404,6 +404,7 @@ export const en = {
   "core.login.failed": "Signing in to the website failed. {cause}",
   "core.login.notOurs": "The website's sign-in message is not for this account; nothing was signed.",
   "core.login.otherAccount": "The website signed in another account.",
+  "core.login.noAccount": "This wallet has no account on the website yet, so it has no grants to manage. The account is created when you first send gas to your gas wallet on the website.",
   "core.login.otherListing": "The website listed the grants of another account.",
   "core.login.refused": "The website refused the sign-in: {error}",
   "core.network.busy": "{site} did not answer in time; it may be busy, try again in a moment.",

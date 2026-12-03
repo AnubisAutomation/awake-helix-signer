@@ -404,6 +404,7 @@ export const ko: Dictionary = {
   "core.login.failed": "웹사이트 로그인에 실패했습니다. {cause}",
   "core.login.notOurs": "웹사이트의 로그인 메시지가 이 계정용이 아닙니다. 아무것도 서명하지 않았습니다.",
   "core.login.otherAccount": "웹사이트가 다른 계정으로 로그인했습니다.",
+  "core.login.noAccount": "이 지갑은 아직 웹사이트에 계정이 없어 관리할 권한이 없습니다. 웹사이트에서 처음으로 gas 지갑에 gas를 보내면 계정이 만들어집니다.",
   "core.login.otherListing": "웹사이트가 다른 계정의 권한을 보여 주었습니다.",
   "core.login.refused": "웹사이트가 로그인을 거부했습니다: {error}",
   "core.network.busy": "{site}이(가) 제시간에 응답하지 않았습니다. 혼잡할 수 있으니 잠시 후 다시 시도하세요.",

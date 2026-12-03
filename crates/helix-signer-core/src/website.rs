@@ -563,7 +563,19 @@ impl Website {
             ),
             _ => error,
         })?;
-        if answer.get("wallet").map(py_str).unwrap_or_default().to_lowercase() != owner.to_lower() {
+        let field = |name: &str| answer.get(name).filter(|value| !value.is_null()).map(py_str).unwrap_or_default().to_lowercase();
+        // Since 2026-12-03 the website creates an account only with the first gas
+        // deposit: a wallet without one is signed in as "pending", with no grants.
+        if field("wallet").is_empty() && field("pendingWallet") == owner.to_lower() {
+            return Err(Error::coded(
+                ErrorKind::Login,
+                crate::msg!(
+                    "login.noAccount",
+                    "This wallet has no account on the website yet, so it has no grants to manage. The account is created when you first send gas to your gas wallet on the website."
+                ),
+            ));
+        }
+        if field("wallet") != owner.to_lower() {
             return Err(Error::coded(ErrorKind::Login, crate::msg!("login.otherAccount", "The website signed in another account.")));
         }
         if let Ok(mut state) = self.state.lock() {
@@ -850,6 +862,26 @@ mod tests {
         let script = Script::new(vec![answer(403, json!({"error": "x"}))]);
         let site = Website::new("https://anubis.sivilization.com", script.clone()).unwrap();
         assert_eq!(site.login(&material, &|_| {}).unwrap_err().msg().code, "login.refused");
+    }
+
+    #[test]
+    fn a_wallet_without_an_account_is_told_so() {
+        let material = KeyMaterial::from_private_key(&"11".repeat(32)).unwrap();
+        let owner = material.address().to_lower();
+        let message = format!(
+            "anubis.sivilization.com wants you to sign in with your Ethereum account:\n{owner}\n\nx\n\nURI: https://anubis.sivilization.com\nVersion: 1\nChain ID: 6714\nNonce: 1"
+        );
+        let verified = |body: Value| {
+            let script = Script::new(vec![answer(200, json!({})), answer(200, json!({"message": message.clone()})), answer(200, body)]);
+            let site = Website::new("https://anubis.sivilization.com", script).unwrap();
+            site.login(&material, &|_| {}).map(|address| address.to_lower()).map_err(|error| error.msg().code)
+        };
+        // No account yet (signing up by deposit): said plainly, not "another account".
+        assert_eq!(verified(json!({"wallet": null, "pendingWallet": owner.clone()})), Err("login.noAccount"));
+        // Another wallet is still another account.
+        assert_eq!(verified(json!({"wallet": null, "pendingWallet": format!("0x{}", "22".repeat(20))})), Err("login.otherAccount"));
+        assert_eq!(verified(json!({"wallet": format!("0x{}", "22".repeat(20))})), Err("login.otherAccount"));
+        assert_eq!(verified(json!({"wallet": owner.clone()})), Ok(owner.clone()));
     }
 
     /// A real connection: a server that accepts and never answers is busy,

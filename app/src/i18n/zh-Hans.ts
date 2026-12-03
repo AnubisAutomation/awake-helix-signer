@@ -404,6 +404,7 @@ export const zhHans: Dictionary = {
   "core.login.failed": "登录网站失败。{cause}",
   "core.login.notOurs": "网站的登录信息不是给此账户的；没有签名任何东西。",
   "core.login.otherAccount": "网站登录了另一个账户。",
+  "core.login.noAccount": "这个钱包在网站上还没有账户，所以没有授权可以管理。在网站上第一次转入 gas 到你的 gas 钱包后，账户才会创建。",
   "core.login.otherListing": "网站列出了另一个账户的授权。",
   "core.login.refused": "网站拒绝登录：{error}",
   "core.network.busy": "{site} 没有及时响应，可能正繁忙，请稍后再试。",
