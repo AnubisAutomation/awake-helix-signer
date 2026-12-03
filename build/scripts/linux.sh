@@ -32,8 +32,9 @@ if [ "$what" = app ]; then
   (cd app && npx tauri build $TAURI_PROFILE_FLAG --target "$triple" --bundles deb,appimage \
       --config src-tauri/tauri.desktop-cli.conf.json --ci)
   bundle=$CARGO_TARGET_DIR/$triple/$PROFILE/bundle
-  deb=$(ls "$bundle"/deb/*.deb | head -n 1)
-  image=$(ls "$bundle"/appimage/*.AppImage | head -n 1)
+  # This version's bundles only: a kept cache (--keep-cache) still holds earlier versions' ones.
+  deb=$(ls "$bundle"/deb/*_"$APP_VERSION"_*.deb | head -n 1)
+  image=$(ls "$bundle"/appimage/*_"$APP_VERSION"_*.AppImage | head -n 1)
   if [ ! -f "$deb" ] || [ ! -f "$image" ]; then die "tauri produced no .deb or AppImage in $bundle"; fi
   cp "$deb" "$out/$(release_name "linux-$arch.deb")"
   cp "$image" "$out/$(release_name "linux-$arch.AppImage")"

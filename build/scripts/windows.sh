@@ -38,7 +38,8 @@ if [ "$what" = app ]; then
   (cd app && npx tauri build $TAURI_PROFILE_FLAG --runner cargo-xwin --target "$triple" --bundles nsis \
       --config src-tauri/tauri.desktop-cli.conf.json --ci)
   bundle=$CARGO_TARGET_DIR/$triple/$PROFILE/bundle
-  setup=$(ls "$bundle"/nsis/*-setup.exe | head -n 1)
+  # This version's installer only: a kept cache (--keep-cache) still holds earlier versions' ones.
+  setup=$(ls "$bundle"/nsis/*_"$APP_VERSION"_*-setup.exe | head -n 1)
   [ -f "$setup" ] || die "tauri produced no NSIS installer in $bundle"
   file "$setup" | grep -q 'PE32' || die "$setup is not a Windows executable"
   app_exe=$CARGO_TARGET_DIR/$triple/$PROFILE/$NAME-app.exe

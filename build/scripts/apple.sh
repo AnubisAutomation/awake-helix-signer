@@ -75,7 +75,8 @@ if [ "$platform" = macos ]; then
       --config src-tauri/tauri.desktop-cli.conf.json --ci)
   bundle=$CARGO_TARGET_DIR/$tauri_target/$PROFILE/bundle
   app_dir=$(ls -d "$bundle"/macos/*.app | head -n 1)
-  dmg=$(ls "$bundle"/dmg/*.dmg | head -n 1)
+  # This version's disk image only: a kept cache still holds earlier versions' ones.
+  dmg=$(ls "$bundle"/dmg/*_"$APP_VERSION"_*.dmg | head -n 1)
   if [ ! -d "$app_dir" ] || [ ! -f "$dmg" ]; then die "tauri produced no .app or .dmg in $bundle"; fi
   say "verify: ad-hoc signature, URL schemes, bundle identifier, bundled CLI"
   codesign --verify --deep --strict --verbose=2 "$app_dir"
