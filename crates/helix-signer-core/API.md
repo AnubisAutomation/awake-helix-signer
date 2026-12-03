@@ -182,6 +182,11 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         // schema "anubisauto-signer-plan/2" (constants::PLAN_SCHEMA) only;
         // names the version 2 Diamond; rules checked like Helix7702AccountV2 (floors, deadlines, the
         // activation DAI cap, counted kinds); the website's preview matched by kind, method and target
+pub struct BundlePlan { pub owner: Address, pub implementation: Address, pub items: Vec<GrantPlan>,
+                        pub valid_until: u64 /* shared by every item */, pub plan: Value }
+pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<BundlePlan>;
+        // schema "anubisauto-signer-plan/bundle-1" (constants::BUNDLE_PLAN_SCHEMA), kind "bundle", 1 to
+        // constants::MAX_BUNDLE_ITEMS (8) items, each verify_grant_plan'd ("Grant i of n: …" on failure)
 pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokePlan>;   // v1 or v2 named
         // schema "anubisauto-signer-plan/1" or "/2", or the legacy "awake-helix-signer-plan/1" or "/2"
         // (constants::REVOKE_PLAN_SCHEMAS), so grants made with the old app can still be revoked
@@ -253,7 +258,7 @@ pub mod custom {
 ## Flows
 
 ```rust
-pub enum VerifiedPlan { Grant(GrantPlan), Revoke(RevokePlan), Restore(RestorePlan) }  // owner(), grant_id(), data()
+pub enum VerifiedPlan { Grant(GrantPlan), Revoke(RevokePlan), Restore(RestorePlan), Bundle(BundlePlan) }  // owner(), grant_id(), data()
 pub struct Session {                             // Clone; nothing is signed yet
     pub kind: PlanKind, pub plan: VerifiedPlan, pub rpc: net::Rpc, pub constants: Constants,
     pub state: AccountState, pub summary: Summary, pub api: Option<String>, pub token: Option<String>,
@@ -263,17 +268,24 @@ pub struct Session {                             // Clone; nothing is signed yet
 impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "REVOKE" | "RESTORE"
                pub fn owner(&self) -> Address; pub fn grant(&self) -> Option<&GrantPlan>;
                pub fn restore(&self) -> Option<&RestorePlan>;
+               pub fn bundle(&self) -> Option<&BundlePlan>;          // several bots' grants (0.8.0)
                pub fn foreign_delegation(&self) -> Option<&str>;   // grant/restore over another platform's contract
                pub fn confirm_replace_foreign(&mut self);          // the owner's explicit confirmation
                pub fn require_replace_confirmation(&self) -> Result<()>;  // Err(Flow, chain.otherDelegationReplace) without it
                pub fn nothing_to_sign(&self) -> bool;              // a restore of a wallet already on v2
                pub fn summary_text(&self) -> String; }
 pub struct Outcome { pub tx_hash: String, pub tx_type: u8, pub block: u64, pub reported: bool,
-                     pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value> }
+                     pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value>,
+                     pub items: Vec<Outcome> /* a bundle: each grant's, in order; the fields above are the last one's */ }
 
 pub fn prepare_sign(token: &str, api: &str, rpc_url: &str, constants: &Constants,
                     material: Option<&KeyMaterial>, transport: &Transport, log: Log) -> Result<Session>;
+pub fn prepare_sign(...)  // also takes a bundle (kind "bundle", anubisauto-signer-plan/bundle-1, 1-8 items):
+        // each item verified exactly like a grant plan; one owner and the pinned delegate; no grant or bot
+        // twice; every item's validUntil equal. Session.kind == PlanKind::Bundle, confirm word AUTHORIZE.
 pub fn customize(session: &Session, request: &CustomizeRequest, log: Log) -> Result<Session>;
+        // a bundle: only request.valid_until, POSTed as {"bundle": {"validUntil"}}; every item of the
+        // answer must differ from its old self only in the expiry and the call count (check_answer)
         // ErrorKind::CustomizeRefused: out of bounds / rate limited, the old session can still be signed;
         // ErrorKind::Flow: plan gone, or the answer failed verification ("The website's new plan was refused: …")
 pub enum RevokeSource { Plan { token: String, api: String },
@@ -285,6 +297,9 @@ pub fn prepare_restore(token: &str, api: &str, rpc_url: &str, constants: &Consta
         // anubisauto-signer-plan/restore-1: kind "restore", chainId, owner, implementation = the pinned v2
         // Diamond, to = owner, data = "0x", value 0, expiresAt (ISO 8601) not passed; v2 code hash checked
 pub fn execute_sign(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
+        // a bundle: the items in order, one transaction each (only the first delegates when needed), each
+        // reported as {"txHash", "grantId"}; the first failure stops the rest (flow.bundlePartial says how
+        // many were authorized before it)
 pub fn execute_revoke(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
 pub fn execute_restore(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
         // restore: one type-4 self-call with no data authorizing the v2 Diamond (plain, v1, or another
