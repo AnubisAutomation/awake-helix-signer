@@ -36,6 +36,7 @@ fn summary(kind: PlanKind) -> Summary {
         grant: None,
         revoke: None,
         restore: None,
+        bundle: None,
     }
 }
 
