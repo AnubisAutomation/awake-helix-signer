@@ -184,10 +184,22 @@ pub struct SignResult {
     pub block: u64,
     pub reported: bool,
     pub report_message: String,
-    /// `grant`, `revoke` or `restore`.
+    /// `grant`, `revoke`, `restore` or `bundle`.
     pub kind: String,
     /// The plan's account (checksummed).
     pub owner: String,
+    /// A bundle: each grant's transaction, in order (the fields above are the last one's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<SignedItem>,
+}
+
+/// One grant of a signed bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedItem {
+    pub tx_hash: String,
+    pub block: u64,
+    pub reported: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

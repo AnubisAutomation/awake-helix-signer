@@ -8,7 +8,7 @@ import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from ".
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
+import { $, bundleSession, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -834,6 +834,49 @@ describe("How long to authorize", () => {
     expect($("duration-days").textContent).toBe("Authorize for 45 days");
     expect($("duration-longterm").hidden).toBe(true);
     expect([...$("duration-quick").querySelectorAll("button")].every((chip) => chip.getAttribute("aria-pressed") === "false")).toBe(true);
+  });
+
+  it("shows a bundle as one length for every bot and one block per bot, and lists each transaction when done", async () => {
+    backend.answers.prepare_request = () => bundleSession(serverNow, serverNow + 365 * DAY, ["dai-power", "origin-burn-claim"]);
+    backend.answers.customize = ({ request }) => {
+      const body = request as { validUntil: number };
+      customized.push(body);
+      return bundleSession(serverNow, body.validUntil, ["dai-power", "origin-burn-claim"]);
+    };
+    await open();
+    expect($("request-heading").textContent).toBe("Authorize 2 hosted bots");
+    expect($("bundle-note").hidden).toBe(false);
+    expect($("bundle-note").textContent).toContain("2 transactions, one per bot");
+    const items = [...document.querySelectorAll('[data-testid="bundle-item"]')];
+    expect(items.map((item) => item.querySelector(".bundle-item-title")!.textContent)).toEqual(["Bot 1 of 2dai-power", "Bot 2 of 2origin-burn-claim"]);
+    expect(items[0].querySelector('[data-testid="bundle-fold-allowed"]')!.textContent).toContain("dai-power");
+    // One block for the length; no single-grant blocks, no calls or caps to edit, no run estimate.
+    expect($("duration").hidden).toBe(false);
+    expect($("duration-days").textContent).toBe("Authorize for 1 year");
+    expect($("fold-allowed").hidden).toBe(true);
+    expect($("fold-details").hidden).toBe(true);
+    expect($("duration-runs").hidden).toBe(true);
+    // The length is the only edit, for every bot.
+    $<HTMLButtonElement>("duration-chip-1826").click();
+    await tick(410);
+    expect(customized.at(-1)).toMatchObject({ validUntil: serverNow + 1826 * DAY });
+    expect($("duration-days").textContent).toBe("Authorize for 5 years");
+    setLanguage("zh-Hant");
+    expect($("request-heading").textContent).toBe("授權 2 個託管 Bot");
+    expect([...document.querySelectorAll(".bundle-item-title")].map((title) => title.textContent)).toEqual(["第 1 個 Bot（共 2 個）dai-power", "第 2 個 Bot（共 2 個）origin-burn-claim"]);
+    setLanguage("en");
+    backend.answers.sign = () => ({
+      txHash: "0x" + "bb".repeat(32), block: 102, reported: true, reportMessage: "", kind: "bundle", owner: OWNER,
+      items: [{ txHash: "0x" + "aa".repeat(32), block: 101, reported: true }, { txHash: "0x" + "bb".repeat(32), block: 102, reported: true }],
+    });
+    type("confirm-word", "AUTHORIZE");
+    $<HTMLButtonElement>("sign").click();
+    await tick(10);
+    expect($("result").textContent).toContain("Done: 2 bots authorized.");
+    expect([...document.querySelectorAll('[data-testid="result-item"]')].map((line) => line.textContent)).toEqual([
+      `Bot 1: transaction 0x${"aa".repeat(32)} (block 101).`,
+      `Bot 2: transaction 0x${"bb".repeat(32)} (block 102).`,
+    ]);
   });
 
   it("keeps a call count set by hand when the days change, until the recommended value is chosen again", async () => {

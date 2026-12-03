@@ -74,8 +74,31 @@ export interface RestoreSummary {
   alreadyConnected: boolean;
 }
 
+/** What one grant installs. */
+export interface GrantSummary {
+  delegates: boolean;
+  /** The version 2 Diamond. */
+  delegate: string;
+  /** The version 1 Diamond the account moves from in the same transaction, or null. */
+  movesFrom: string | null;
+  /** Another platform's contract the transaction replaces (after the owner ticks the box), or null. */
+  replaces?: string | null;
+  /** A rule is of an Origin kind (10-26). */
+  originRules: boolean;
+  codeHashVerified: boolean;
+  sessionKey: string;
+  botScript: string | null;
+  botId: string;
+  grantId: string;
+  validAfter: number;
+  validUntil: number;
+  remainingCalls: number;
+  rules: RuleSummary[];
+  customized: string[];
+}
+
 export interface Summary {
-  kind: "grant" | "revoke" | "restore";
+  kind: "grant" | "revoke" | "restore" | "bundle";
   signerVersion: string;
   website: string | null;
   officialWebsite: boolean;
@@ -85,27 +108,9 @@ export interface Summary {
   owner: string;
   transaction: string;
   balance: string;
-  grant: {
-    delegates: boolean;
-    /** The version 2 Diamond. */
-    delegate: string;
-    /** The version 1 Diamond the account moves from in the same transaction, or null. */
-    movesFrom: string | null;
-    /** Another platform's contract the transaction replaces (after the owner ticks the box), or null. */
-    replaces?: string | null;
-    /** A rule is of an Origin kind (10-26). */
-    originRules: boolean;
-    codeHashVerified: boolean;
-    sessionKey: string;
-    botScript: string | null;
-    botId: string;
-    grantId: string;
-    validAfter: number;
-    validUntil: number;
-    remainingCalls: number;
-    rules: RuleSummary[];
-    customized: string[];
-  } | null;
+  /** A bundle: every grant, in the order they are sent (each like `grant`). */
+  bundle?: GrantSummary[];
+  grant: GrantSummary | null;
   revoke: {
     method: string;
     grantId: string;
@@ -174,7 +179,7 @@ export interface BiometricPrompt {
 }
 
 export interface SessionView {
-  kind: "grant" | "revoke" | "restore";
+  kind: "grant" | "revoke" | "restore" | "bundle";
   confirmWord: string;
   /** English text (as the command line prints it). */
   summary: string;
@@ -193,8 +198,10 @@ export interface SignResult {
   block: number;
   reported: boolean;
   reportMessage: string;
-  kind?: "grant" | "revoke" | "restore";
+  kind?: "grant" | "revoke" | "restore" | "bundle";
   owner?: string;
+  /** A bundle: each grant's transaction, in order. */
+  items?: { txHash: string; block: number; reported: boolean }[];
 }
 
 /** One wallet checked for another platform's delegation. */

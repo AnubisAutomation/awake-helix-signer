@@ -309,6 +309,13 @@ pub const REVOKE_PLAN_SCHEMAS: [&str; 4] = [REVOKE_PLAN_SCHEMA, PLAN_SCHEMA, LEG
 /// Restore plan schema (app 0.7.2): re-delegate a wallet another platform
 /// took over to the version 2 Diamond; the only one a restore plan may name.
 pub const RESTORE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/restore-1";
+/// Bundle plan schema (app 0.8.0): several bots' grants in one request from
+/// the website's bot board. Every item is a complete grant plan
+/// ([`PLAN_SCHEMA`]) verified on its own; the owner confirms once and each is
+/// sent as its own transaction.
+pub const BUNDLE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/bundle-1";
+/// Most grants one bundle may hold.
+pub const MAX_BUNDLE_ITEMS: usize = 8;
 
 /// Session key attestation document version.
 pub const ATTESTATION_VERSION: u64 = 1;

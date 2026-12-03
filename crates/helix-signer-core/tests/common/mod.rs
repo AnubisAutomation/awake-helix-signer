@@ -115,7 +115,22 @@ pub fn attestation(owner: &Address, bot: &[u8; 16], session: &Address, signer: &
 
 /// A grant plan as the website serves it.
 pub fn grant_plan(owner: &Address, rules: Vec<RawRule>, valid_seconds: u64, calls: u64) -> Value {
+    grant_plan_at(owner, rules, now(), valid_seconds, calls)
+}
+
+/// A bundle as the website's bot board serves it: every item ends at the same time.
+pub fn bundle_plan(owner: &Address, items: Vec<Vec<RawRule>>, valid_seconds: u64) -> Value {
     let current = now();
+    let items: Vec<Value> = items.into_iter().map(|rules| grant_plan_at(owner, rules, current, valid_seconds, 256)).collect();
+    json!({
+        "schema": c::BUNDLE_PLAN_SCHEMA, "kind": "bundle", "chainId": 6714, "owner": owner.to_checksum(),
+        "implementation": c::IMPLEMENTATION, "items": items,
+        "reportUrl": format!("{API}/api/signer/plans/{TOKEN}/report"),
+    })
+}
+
+/// A grant plan whose clock is ``current``.
+pub fn grant_plan_at(owner: &Address, rules: Vec<RawRule>, current: u64, valid_seconds: u64, calls: u64) -> Value {
     let mut grant_id = [0u8; 32];
     getrandom::getrandom(&mut grant_id).unwrap();
     let mut bot = [0u8; 16];
@@ -287,6 +302,8 @@ pub struct State {
     pub plans: HashMap<String, Value>,
     pub fetched: HashSet<String>,
     pub reports: Vec<(String, String)>,
+    /// Every report's body (a bundle's carries ``grantId``).
+    pub report_bodies: Vec<Value>,
     pub report_status: u16,
     pub customize: Option<CustomizeAnswer>,
     pub customized: Vec<Value>,
@@ -299,6 +316,8 @@ pub struct State {
     pub login_domain: String,
     /// The chain drops every EIP-7702 authorization (to test the checks after a revocation).
     pub ignore_authorizations: bool,
+    /// The install of this grant ID reverts (to test a bundle that stops half way).
+    pub revert_grant: Option<String>,
 }
 
 #[derive(Clone)]
@@ -494,6 +513,9 @@ fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
         && on_v1
         && data_hex.starts_with(&c::install_selector())
         && helix_signer_core::abi::decode_install(&data[4..]).map(|call| call.rules.iter().any(|rule| rule.kind >= c::FIRST_VERSION_2_KIND)).unwrap_or(false);
+    let reverts = reverts
+        || (data_hex.starts_with(&c::install_selector())
+            && state.revert_grant.as_deref().map(|grant| data_hex[10..].starts_with(&grant[2..])).unwrap_or(false));
     let status = if reverts { "0x0" } else { "0x1" };
     if reverts {
         // Nothing changes.
@@ -534,13 +556,15 @@ impl Fake {
             }
             if parts.get(4) == Some(&"report") {
                 state.reports.push((token, body["txHash"].as_str().unwrap_or_default().to_string()));
+                state.report_bodies.push(body.clone());
                 let code = state.report_status;
                 return if code == 200 { ok(json!({"ok": true, "status": "done"})) } else { status(code, json!({"error": "rejected"})) };
             }
             if parts.get(4) == Some(&"customize") {
-                state.customized.push(body["grant"].clone());
+                let request = body.get("bundle").cloned().unwrap_or_else(|| body["grant"].clone());
+                state.customized.push(request.clone());
                 let plan = state.plans.get(&token).cloned().unwrap_or(Value::Null);
-                let (code, answer) = (state.customize.as_ref().expect("customize answer"))(&plan, &body["grant"]);
+                let (code, answer) = (state.customize.as_ref().expect("customize answer"))(&plan, &request);
                 return status(code, answer);
             }
         }

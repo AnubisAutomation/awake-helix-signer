@@ -242,6 +242,7 @@ impl Core for MockCore {
             report_message: String::new(),
             kind: session.kind.into(),
             owner: OWNER.into(),
+            items: Vec::new(),
         })
     }
     fn website(&self, api: &str) -> Result<Site, CommandError> {

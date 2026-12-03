@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::address::Address;
 use crate::chain::{AccountKind, AccountState};
 use crate::constants::{self as c, Constants, GrantKind};
-use crate::plan::{amount, GrantPlan, RestorePlan, RevokePlan, Rule};
+use crate::plan::{amount, BundlePlan, GrantPlan, RestorePlan, RevokePlan, Rule};
 use crate::pyfmt::{py_str, shifted_plain, truthy};
 
 /// Whether a session installs a grant or revokes one.
@@ -26,6 +26,8 @@ pub enum PlanKind {
     Revoke,
     /// Re-delegate the account to the version 2 Diamond (RESTORE).
     Restore,
+    /// Several bots' grants, one transaction each (AUTHORIZE once).
+    Bundle,
 }
 
 impl PlanKind {
@@ -35,6 +37,7 @@ impl PlanKind {
             PlanKind::Grant => "grant",
             PlanKind::Revoke => "revoke",
             PlanKind::Restore => "restore",
+            PlanKind::Bundle => "bundle",
         }
     }
 }
@@ -333,6 +336,9 @@ pub struct Summary {
     pub revoke: Option<RevokeSummary>,
     /// Restore details.
     pub restore: Option<RestoreSummary>,
+    /// A bundle's grants, in the order they are sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<Vec<GrantSummary>>,
 }
 
 fn is_official(api: &str) -> bool {
@@ -353,6 +359,53 @@ impl Summary {
         lines
     }
 
+    fn grant_lines(&self, grant: &GrantSummary) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "Delegate:    {} (Helix7702 implementation, pinned{}",
+            grant.delegate,
+            if grant.code_hash_verified { ", code hash verified)" } else { ")" }
+        ));
+        if let Some(from) = &grant.moves_from {
+            lines.push(format!(
+                "Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"
+            ));
+        }
+        if let Some(foreign) = &grant.replaces {
+            lines.push(format!(
+                "Replaces:    {foreign} (another platform's contract; its features on Anubis Chain stop for this wallet)"
+            ));
+        }
+        lines.push(format!("Session key: {} (this bot's own key, attested by the platform)", grant.session_key));
+        match &grant.bot_script {
+            Some(script) => lines.push(format!("Bot:         {script} (bot ID {})", grant.bot_id)),
+            None => lines.push(format!("Bot ID:      {}", grant.bot_id)),
+        }
+        lines.push(format!("Grant ID:    {}", grant.grant_id));
+        lines.push(format!("Valid from:  {}", grant.valid_after_text));
+        lines.push(format!("Expires:     {}", grant.valid_until_text));
+        lines.push(format!("Calls:       at most {} bot operations in total", grant.remaining_calls));
+        lines.push(if grant.origin_rules {
+            "Rules (decoded from the calldata; every target is on the pinned HELIX and Origin allow-list):".into()
+        } else {
+            "Rules (decoded from the calldata; every target is on the pinned HELIX allow-list):".into()
+        });
+        for rule in &grant.rules {
+            lines.extend(rule.lines());
+        }
+        if !grant.customized.is_empty() {
+            lines.push(format!(
+                "You customized: {} (the values above are decoded from the calldata)",
+                grant.customized.join(", ")
+            ));
+        }
+        lines.push("Value:       0 (no native value is sent)".into());
+        lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, self.balance));
+        lines.push("The bot can only make these calls, within these limits, until the expiry.".into());
+        lines.push("You can revoke the grant at any time (anubisauto-signer revoke).".into());
+        lines
+    }
+
     /// The text summary, line for line as the Python signer printed it.
     pub fn text(&self) -> String {
         self.lines().join("\n")
@@ -364,48 +417,15 @@ impl Summary {
         lines.push(format!("Owner:       {}", self.owner));
         lines.push(format!("Transaction: {}", self.transaction));
         if let Some(grant) = &self.grant {
-            lines.push(format!(
-                "Delegate:    {} (Helix7702 implementation, pinned{}",
-                grant.delegate,
-                if grant.code_hash_verified { ", code hash verified)" } else { ")" }
-            ));
-            if let Some(from) = &grant.moves_from {
-                lines.push(format!(
-                    "Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"
-                ));
+            lines.extend(self.grant_lines(grant));
+        }
+        if let Some(items) = &self.bundle {
+            let total = items.len();
+            lines.push(format!("Bots:        {total} grants, confirmed once, each sent as its own transaction in this order"));
+            for (index, grant) in items.iter().enumerate() {
+                lines.push(format!("--- Grant {} of {total} ---", index + 1));
+                lines.extend(self.grant_lines(grant));
             }
-            if let Some(foreign) = &grant.replaces {
-                lines.push(format!(
-                    "Replaces:    {foreign} (another platform's contract; its features on Anubis Chain stop for this wallet)"
-                ));
-            }
-            lines.push(format!("Session key: {} (this bot's own key, attested by the platform)", grant.session_key));
-            match &grant.bot_script {
-                Some(script) => lines.push(format!("Bot:         {script} (bot ID {})", grant.bot_id)),
-                None => lines.push(format!("Bot ID:      {}", grant.bot_id)),
-            }
-            lines.push(format!("Grant ID:    {}", grant.grant_id));
-            lines.push(format!("Valid from:  {}", grant.valid_after_text));
-            lines.push(format!("Expires:     {}", grant.valid_until_text));
-            lines.push(format!("Calls:       at most {} bot operations in total", grant.remaining_calls));
-            lines.push(if grant.origin_rules {
-                "Rules (decoded from the calldata; every target is on the pinned HELIX and Origin allow-list):".into()
-            } else {
-                "Rules (decoded from the calldata; every target is on the pinned HELIX allow-list):".into()
-            });
-            for rule in &grant.rules {
-                lines.extend(rule.lines());
-            }
-            if !grant.customized.is_empty() {
-                lines.push(format!(
-                    "You customized: {} (the values above are decoded from the calldata)",
-                    grant.customized.join(", ")
-                ));
-            }
-            lines.push("Value:       0 (no native value is sent)".into());
-            lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, self.balance));
-            lines.push("The bot can only make these calls, within these limits, until the expiry.".into());
-            lines.push("You can revoke the grant at any time (anubisauto-signer revoke).".into());
         }
         if let Some(revoke) = &self.revoke {
             lines.push(format!("Grant ID:    {} ({} grant)", revoke.grant_id, revoke.grant_kind.as_str()));
@@ -461,24 +481,53 @@ fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>,
         grant: None,
         revoke: None,
         restore: None,
+        bundle: None,
     }
 }
 
 /// Summarize a verified grant install.
 pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Grant, plan.owner, state, api, rpc_url, constants);
-    let delegates = state.needs_authorization(true);
-    let moves_from = (state.kind == AccountKind::V1).then_some(constants.implementation_v1);
-    let replaces = state.foreign().map(str::to_string);
-    summary.transaction = if replaces.is_some() {
+    let grant = grant_details(plan, state, constants, true);
+    summary.transaction = if grant.replaces.is_some() {
         "ONE EIP-7702 type-4 transaction from the owner to itself: replace another platform's delegation with the version 2 Helix Diamond and install the grant".into()
-    } else if moves_from.is_some() {
+    } else if grant.moves_from.is_some() {
         "ONE EIP-7702 type-4 transaction from the owner to itself: move the account from the version 1 to the version 2 Helix Diamond and install the grant".into()
-    } else if delegates {
+    } else if grant.delegates {
         "ONE EIP-7702 type-4 transaction from the owner to itself: delegate the account and install the grant".into()
     } else {
         "ordinary self-call installing the grant (already delegated to Helix)".into()
     };
+    summary.grant = Some(grant);
+    summary
+}
+
+/// Summarize a verified bundle: the first transaction also delegates (or
+/// moves, or replaces) the account when it needs it; the others are ordinary
+/// self-calls on the version 2 Diamond.
+pub fn bundle_summary(plan: &BundlePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
+    let mut summary = base(PlanKind::Bundle, plan.owner, state, api, rpc_url, constants);
+    let total = plan.items.len();
+    summary.transaction = if state.foreign().is_some() {
+        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that replaces another platform's delegation with the version 2 Helix Diamond")
+    } else if state.kind == AccountKind::V1 {
+        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that moves the account from the version 1 to the version 2 Helix Diamond")
+    } else if state.needs_authorization(true) {
+        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that also delegates the account")
+    } else {
+        format!("{total} ordinary self-calls, one per grant (already delegated to Helix)")
+    };
+    summary.bundle =
+        Some(plan.items.iter().enumerate().map(|(index, item)| grant_details(item, state, constants, index == 0)).collect());
+    summary
+}
+
+/// What one grant installs; ``first``: its transaction is the one that
+/// changes the account's delegation, when that is needed.
+fn grant_details(plan: &GrantPlan, state: &AccountState, constants: &Constants, first: bool) -> GrantSummary {
+    let delegates = first && state.needs_authorization(true);
+    let moves_from = (first && state.kind == AccountKind::V1).then_some(constants.implementation_v1);
+    let replaces = if first { state.foreign().map(str::to_string) } else { None };
     let bot_script = plan
         .plan
         .get("bot")
@@ -494,7 +543,7 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
         .and_then(Value::as_array)
         .map(|items| items.iter().take(20).map(py_str).collect())
         .unwrap_or_default();
-    summary.grant = Some(GrantSummary {
+    GrantSummary {
         delegates,
         delegate: plan.implementation,
         moves_from,
@@ -512,8 +561,7 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
         remaining_calls: plan.remaining_calls,
         rules: plan.rules.iter().enumerate().map(|(index, rule)| RuleSummary::of(index + 1, rule)).collect(),
         customized,
-    });
-    summary
+    }
 }
 
 /// Summarize a verified revocation.

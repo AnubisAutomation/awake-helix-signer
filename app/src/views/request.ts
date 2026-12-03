@@ -15,9 +15,13 @@
 // (folds.ts). Older websites keep the folded editor.
 // On a phone with a fingerprint or Face ID set up, the system's biometric
 // prompt can confirm the signature instead of the typed word.
+// A bundle (the website's bot board, 0.8.0) is several bots' grants signed
+// at once: one length for all of them on top, then one block per bot (its
+// facts and calls, folded like a single grant's), one confirmation, and one
+// transaction per bot in that order.
 // A restore plan code (another platform took the wallet) opens here too.
 // Then: done.
-import type { Summary } from "../api";
+import type { GrantSummary, Summary } from "../api";
 import {
   applyEdit,
   closeRequest,
@@ -94,6 +98,29 @@ export function renderPlain(boxes: { warnings: HTMLElement; facts: HTMLElement; 
   return plain.rules.length > 0;
 }
 
+/** A bundle's bots, one block each: its number and name, then what it allows
+ * and what it may do, folded as the owner keeps a single grant's blocks. */
+export function renderBundle(list: HTMLElement, summary: Summary): void {
+  const items: GrantSummary[] = summary.bundle ?? [];
+  list.replaceChildren(
+    ...items.map((grant, index) => {
+      const one: Summary = { ...summary, kind: "grant", grant, bundle: undefined };
+      const facts = h("div", { class: "plain" });
+      const rules = h("div", { class: "plain" });
+      const hasRules = renderPlain({ warnings: h("div"), facts, rules }, one);
+      const allowed = remembered(h("details", { class: "section fold", "data-testid": "bundle-fold-allowed" }, h("summary", {}, t("step.reviewGrant")), facts), "allowed");
+      const may = remembered(h("details", { class: "section fold", "data-testid": "bundle-fold-rules" }, h("summary", {}, t("fold.rules")), rules), "rules");
+      return h(
+        "section",
+        { class: "bundle-item", "data-testid": "bundle-item" },
+        h("h4", { class: "bundle-item-title" }, h("span", {}, t("bundle.item", { index: index + 1, total: items.length })), h("span", { class: "bundle-bot", "data-raw": "" }, grant.botScript ?? "")),
+        allowed,
+        ...(hasRules ? [may] : []),
+      );
+    }),
+  );
+}
+
 /** "Authorize for N days", or half a year / N years for the long stops. */
 function durationText(days: number): string {
   const stop = longStop(days);
@@ -139,6 +166,9 @@ export class RequestView {
   private rules = h("div", { class: "plain", "data-testid": "plain-rules" });
   private rulesFold = remembered(h("details", { class: "section fold", "data-testid": "fold-rules" }, this.rulesTitle, this.rules), "rules");
   private hasRules = false;
+  /** A bundle: what signing does, and one block per bot. */
+  private bundleNote = h("p", { class: "hint", "data-testid": "bundle-note" });
+  private bundleItems = h("div", { class: "bundle-items", "data-testid": "bundle-items" });
   // How long to authorize (websites that send their clock).
   private duration = h("div", { class: "duration", "data-testid": "duration" });
   private durationTitle = h("h4", { class: "duration-title" });
@@ -252,7 +282,17 @@ export class RequestView {
       this.durationNote,
       this.durationBusy,
     );
-    this.reviewStep.append(this.warnings, this.duration, this.allowedFold, this.rulesFold, this.detailsFold, this.editorDetails, this.technical);
+    this.reviewStep.append(
+      this.warnings,
+      this.duration,
+      this.bundleNote,
+      this.bundleItems,
+      this.allowedFold,
+      this.rulesFold,
+      this.detailsFold,
+      this.editorDetails,
+      this.technical,
+    );
     this.confirmStep.append(
       this.confirmTitle,
       this.needKey,
@@ -344,9 +384,17 @@ export class RequestView {
     this.closeButton.title = t("request.close");
     show(this.closeButton, !busy);
     const restore = link?.action === "restore";
-    this.heading.textContent = restore ? t("request.headingRestore") : link?.action === "revoke" ? t("request.headingRevoke") : t("request.headingSign");
-    this.lead.textContent = t("request.restoreLead");
     const session = "session" in state ? state.session : null;
+    const bundle = session?.kind === "bundle";
+    const bots = bundle ? (session.summaryData.bundle?.length ?? 0) : 0;
+    this.heading.textContent = restore
+      ? t("request.headingRestore")
+      : link?.action === "revoke"
+        ? t("request.headingRevoke")
+        : bundle
+          ? t("request.headingBundle", { n: bots })
+          : t("request.headingSign");
+    this.lead.textContent = t("request.restoreLead");
     const nothing = !!session?.nothingToSign;
     show(this.lead, restore && !nothing);
 
@@ -364,14 +412,30 @@ export class RequestView {
       this.warnings.replaceChildren();
       this.plain.replaceChildren();
       this.rules.replaceChildren();
+      this.bundleItems.replaceChildren();
       this.hasRules = false;
     } else if (!Array.isArray(this.summaryFor) || this.summaryFor[0] !== summaryKey![0] || this.summaryFor[1] !== summaryKey![1]) {
       this.summaryFor = summaryKey;
       renderSummary(this.summary, session.summaryData);
-      this.hasRules = renderPlain({ warnings: this.warnings, facts: this.plain, rules: this.rules }, session.summaryData);
+      if (bundle) {
+        // The website and chain warnings once, on top; then each bot's blocks.
+        const first = session.summaryData.bundle?.[0] ?? null;
+        renderPlain({ warnings: this.warnings, facts: h("div"), rules: h("div") }, { ...session.summaryData, kind: "grant", grant: first, bundle: undefined });
+        this.plain.replaceChildren();
+        this.rules.replaceChildren();
+        this.hasRules = false;
+        renderBundle(this.bundleItems, session.summaryData);
+      } else {
+        this.bundleItems.replaceChildren();
+        this.hasRules = renderPlain({ warnings: this.warnings, facts: this.plain, rules: this.rules }, session.summaryData);
+      }
     }
     this.rulesTitle.textContent = t("fold.rules");
     show(this.rulesFold, this.hasRules);
+    show(this.allowedFold, !bundle);
+    this.bundleNote.textContent = bundle ? t("bundle.note", { n: bots }) : "";
+    show(this.bundleNote, bundle);
+    show(this.bundleItems, bundle);
     this.technicalSummary.textContent = t("request.technical");
 
     show(this.confirmStep, !!session && !nothing);
@@ -414,8 +478,9 @@ export class RequestView {
       this.editorFor = null;
     }
     this.updateDuration();
-    show(this.editorDetails, !!plan && !list);
-    show(this.detailsFold, !!plan && list);
+    // A bundle changes only the length (the slider); each grant's calls follow it on the website.
+    show(this.editorDetails, !!plan && !list && !bundle);
+    show(this.detailsFold, !!plan && list && !bundle);
     this.editorSummary.textContent = t("editor.title");
     this.detailsTitle.textContent = t("detail.title");
     // Folded, the details still say how many values differ from the website's recommendation.
@@ -455,11 +520,21 @@ export class RequestView {
     this.doneBack.textContent = t("done.back");
     this.doneClose.textContent = t("common.close");
     if (state.phase === "done") {
-      this.result.replaceChildren(
-        h("span", {}, t("result.done", { tx: state.result.txHash, block: state.result.block })),
-        " ",
-        h("span", {}, t(state.result.reported ? "result.reported" : "result.onChain")),
-      );
+      const items = state.result.items ?? [];
+      if (items.length) {
+        // A bundle: how many bots, then each transaction.
+        this.result.replaceChildren(
+          h("span", {}, t("result.bundleDone", { n: items.length })),
+          ...items.map((item, index) => h("span", { class: "result-line", "data-testid": "result-item" }, t("result.bundleItem", { index: index + 1, tx: item.txHash, block: item.block }))),
+          h("span", {}, t(items.every((item) => item.reported) ? "result.reported" : "result.onChain")),
+        );
+      } else {
+        this.result.replaceChildren(
+          h("span", {}, t("result.done", { tx: state.result.txHash, block: state.result.block })),
+          " ",
+          h("span", {}, t(state.result.reported ? "result.reported" : "result.onChain")),
+        );
+      }
     }
     this.logTitle.textContent = t("status.progress");
     syncLog(this.logBox, store.logs.request);

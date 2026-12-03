@@ -56,7 +56,10 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   already delegated to version 2, revocations (`revokePolicyGrant` / `revokeGrant`), and a
   `personal_sign` login message for listing the account's grants (Grant management). Each
   authorization shows a summary decoded from the calldata and needs you to
-  type `AUTHORIZE` (`REVOKE` for revocations).
+  type `AUTHORIZE` (`REVOKE` for revocations). Since 0.8.0 the website may ask
+  for several bots at once (a bundle of at most 8 grants): each grant is
+  verified like a single one, all for the same wallet with one shared expiry,
+  shown one block per bot, confirmed once, and sent as one transaction each.
 - **Wrong chain or RPC is refused** (`eth_chainId`, delegate code hash), remote
   RPC and API must use HTTPS, and `anubisauto://` links (or legacy
   `awakehelix://` ones) naming another website are rejected. Use a dedicated

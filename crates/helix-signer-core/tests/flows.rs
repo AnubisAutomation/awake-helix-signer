@@ -993,3 +993,136 @@ fn a_grant_may_last_10_years_and_allow_every_uint32_call_count() {
     let error = helix_signer_core::verify_grant_plan(&longer, &constants(), None).unwrap_err();
     assert!(error.message().contains("Grant lasts too long") && error.message().contains("(3653 days)"), "{error}");
 }
+
+// ------------------------------------------------------------------ bundles
+
+#[test]
+fn a_bundle_is_confirmed_once_and_sent_one_grant_at_a_time() {
+    let world = world();
+    let plan = bundle_plan(&world.owner, vec![dai_power(), dai_power(), dai_power()], 365 * 86400);
+    world.serve(plan.clone());
+    let session = world.prepare().unwrap();
+    assert_eq!(session.kind, helix_signer_core::PlanKind::Bundle);
+    assert_eq!(session.confirm_word(), "AUTHORIZE");
+    assert!(session.grant().is_none());
+    let text = session.summary_text();
+    for fragment in ["3 transactions from the owner to itself", "--- Grant 1 of 3 ---", "--- Grant 3 of 3 ---", "participate on PowerLedger"] {
+        assert!(text.contains(fragment), "{fragment}\n{text}");
+    }
+    let items = session.summary.bundle.as_ref().unwrap();
+    assert_eq!(items.iter().map(|item| item.delegates).collect::<Vec<_>>(), vec![true, false, false]);
+    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    assert_eq!(outcome.items.len(), 3);
+    let sent = world.sent();
+    // The first delegates the account (its own nonce 3, the authorization's 4);
+    // the others are ordinary self-calls on the next nonces.
+    assert_eq!(sent.iter().map(|tx| (tx.tx_type, tx.nonce)).collect::<Vec<_>>(), vec![(4, 3), (2, 5), (2, 6)]);
+    assert_eq!(sent[0].authorities, vec![(world.owner, 4, Address::constant(c::IMPLEMENTATION))]);
+    let state = world.fake.state.lock().unwrap();
+    for (index, item) in plan["items"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(hex::encode(&sent[index].data), item["data"].as_str().unwrap()[2..]);
+        assert_eq!(state.policy[&world.owner][item["grantId"].as_str().unwrap()], session_key());
+        assert_eq!(state.report_bodies[index]["grantId"], item["grantId"]);
+        assert_eq!(state.report_bodies[index]["txHash"].as_str().unwrap(), outcome.items[index].tx_hash);
+    }
+    assert_eq!(outcome.tx_hash, outcome.items[2].tx_hash);
+}
+
+#[test]
+fn a_bundle_stops_at_the_first_failure_and_says_how_many_were_authorized() {
+    let world = world();
+    let plan = bundle_plan(&world.owner, vec![dai_power(), dai_power(), dai_power()], 30 * 86400);
+    world.serve(plan.clone());
+    world.fake.state.lock().unwrap().revert_grant = Some(plan["items"][1]["grantId"].as_str().unwrap().to_string());
+    let session = world.prepare().unwrap();
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert!(error.message().contains("authorized 1 of 3 before this"), "{}", error.message());
+    // The third was never sent; the first was reported with its grant.
+    assert_eq!(world.sent().len(), 2);
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.report_bodies.len(), 1);
+    assert_eq!(state.report_bodies[0]["grantId"], plan["items"][0]["grantId"]);
+}
+
+#[test]
+fn bundles_that_are_refused() {
+    let world = world();
+    let refused = |plan: Value, fragment: &str| {
+        world.fake.state.lock().unwrap().fetched.clear();
+        world.serve(plan);
+        let error = world.prepare().unwrap_err();
+        assert!(error.message().contains(fragment), "{fragment}: {}", error.message());
+    };
+    let good = bundle_plan(&world.owner, vec![dai_power(), dai_power()], 30 * 86400);
+    let mut later = good.clone();
+    later["items"][1] = grant_plan_at(&world.owner, dai_power(), now(), 31 * 86400, 256);
+    refused(later, "do not all end at the same time");
+    let mut repeated = good.clone();
+    repeated["items"][1] = repeated["items"][0].clone();
+    refused(repeated, "repeats a grant or a bot");
+    let mut stranger = good.clone();
+    let other = key("stranger").address();
+    stranger["items"][1] = grant_plan_at(&other, dai_power(), now(), 30 * 86400, 256);
+    refused(stranger, "Grant 2 of 2");
+    let mut many = good.clone();
+    many["items"] = json!(vec![good["items"][0].clone(); 9]);
+    refused(many, "1 to 8 grants");
+    let mut empty = good.clone();
+    empty["items"] = json!([]);
+    refused(empty, "1 to 8 grants");
+    let mut schema = good.clone();
+    schema["schema"] = json!("anubisauto-signer-plan/bundle-2");
+    refused(schema, "Unsupported plan schema");
+    let mut delegate = good.clone();
+    delegate["implementation"] = json!("0x6666666666666666666666666666666666666666");
+    refused(delegate, "Wrong delegate");
+    let mut item = good.clone();
+    item["items"][1]["grantId"] = json!(format!("0x{}", "ab".repeat(32)));
+    refused(item, "Grant 2 of 2: Plan grantId does not match the calldata.");
+}
+
+#[test]
+fn a_bundle_edit_changes_every_grant_s_expiry_and_nothing_else() {
+    let world = world();
+    world.serve(bundle_plan(&world.owner, vec![dai_power(), dai_power()], 30 * 86400));
+    world.fake.state.lock().unwrap().customize = Some(Box::new(|plan, request| {
+        let mut answer = plan.clone();
+        for item in answer["items"].as_array_mut().unwrap() {
+            *item = rebuild(item, request);
+        }
+        (200, answer)
+    }));
+    let session = world.prepare().unwrap();
+    let until = (now() + 365 * 86400) as i64;
+    let request = CustomizeRequest { valid_until: Some(until), remaining_calls: None, rules: Vec::new() };
+    let updated = flow::customize(&session, &request, &quiet).unwrap();
+    let bundle = updated.bundle().unwrap();
+    assert_eq!(bundle.valid_until as i64, until);
+    assert!(bundle.items.iter().all(|item| item.valid_until as i64 == until));
+    assert_eq!(world.fake.state.lock().unwrap().customized[0], json!({"validUntil": until}));
+    // An answer that changes anything else is refused.
+    world.fake.state.lock().unwrap().customize = Some(Box::new(|plan, request| {
+        let mut answer = plan.clone();
+        for item in answer["items"].as_array_mut().unwrap() {
+            *item = rebuild(item, &json!({"validUntil": request["validUntil"], "remainingCalls": 9}));
+        }
+        (200, answer)
+    }));
+    let changed = flow::customize(&updated, &request, &quiet);
+    assert!(changed.is_ok(), "the call count follows the expiry: {:?}", changed.err());
+    let mut swapped = world.fake.state.lock().unwrap();
+    swapped.customize = Some(Box::new(|plan, request| {
+        let mut answer = plan.clone();
+        let items = answer["items"].as_array_mut().unwrap();
+        items.swap(0, 1);
+        for item in items.iter_mut() {
+            *item = rebuild(item, request);
+        }
+        (200, answer)
+    }));
+    drop(swapped);
+    let error = flow::customize(&updated, &request, &quiet).unwrap_err();
+    assert!(error.message().contains("may never change"), "{}", error.message());
+    let error = flow::customize(&updated, &CustomizeRequest::default(), &quiet).unwrap_err();
+    assert!(error.message().contains("only the expiry"), "{}", error.message());
+}

@@ -33,11 +33,11 @@ use crate::message::Message;
 use crate::msg;
 use crate::net::{http_json, is_loopback, validate_url, Rpc, Transport};
 use crate::plan::{
-    bind_revoke_delegate, check_token, offline_revoke, unix_now, verify_grant_plan, verify_restore_plan, verify_revoke_plan, GrantPlan, RestorePlan,
-    RevokePlan,
+    bind_revoke_delegate, check_token, offline_revoke, unix_now, verify_bundle_plan, verify_grant_plan, verify_restore_plan, verify_revoke_plan,
+    BundlePlan, GrantPlan, RestorePlan, RevokePlan,
 };
 use crate::pyfmt::py_str;
-use crate::summary::{dai, grant_summary, restore_summary, revoke_summary, PlanKind, Summary};
+use crate::summary::{bundle_summary, dai, grant_summary, restore_summary, revoke_summary, PlanKind, Summary};
 use crate::website::Website;
 
 /// A progress callback receiving one line at a time (its English text is
@@ -76,6 +76,8 @@ pub enum VerifiedPlan {
     Revoke(RevokePlan),
     /// Re-delegate to the version 2 Diamond (no call data).
     Restore(RestorePlan),
+    /// Several grants, each installed by its own transaction.
+    Bundle(BundlePlan),
 }
 
 impl VerifiedPlan {
@@ -85,24 +87,26 @@ impl VerifiedPlan {
             VerifiedPlan::Grant(plan) => plan.owner,
             VerifiedPlan::Revoke(plan) => plan.owner,
             VerifiedPlan::Restore(plan) => plan.owner,
+            VerifiedPlan::Bundle(plan) => plan.owner,
         }
     }
 
-    /// The grant ID ("" for a restore).
+    /// The grant ID ("" for a restore or a bundle).
     pub fn grant_id(&self) -> &str {
         match self {
             VerifiedPlan::Grant(plan) => &plan.grant_id,
             VerifiedPlan::Revoke(plan) => &plan.grant_id,
-            VerifiedPlan::Restore(_) => "",
+            VerifiedPlan::Restore(_) | VerifiedPlan::Bundle(_) => "",
         }
     }
 
-    /// The exact calldata.
+    /// The exact calldata ("" for a bundle: each grant has its own).
     pub fn data(&self) -> &str {
         match self {
             VerifiedPlan::Grant(plan) => &plan.data,
             VerifiedPlan::Revoke(plan) => &plan.data,
             VerifiedPlan::Restore(plan) => &plan.data,
+            VerifiedPlan::Bundle(_) => "",
         }
     }
 }
@@ -141,7 +145,7 @@ impl Session {
     /// Word the owner types to sign.
     pub fn confirm_word(&self) -> &'static str {
         match self.kind {
-            PlanKind::Grant => AUTHORIZE,
+            PlanKind::Grant | PlanKind::Bundle => AUTHORIZE,
             PlanKind::Revoke => REVOKE,
             PlanKind::Restore => RESTORE,
         }
@@ -152,7 +156,7 @@ impl Session {
     /// delegation, so it needs the owner's explicit confirmation.
     pub fn foreign_delegation(&self) -> Option<&str> {
         match self.kind {
-            PlanKind::Grant | PlanKind::Restore => self.state.foreign(),
+            PlanKind::Grant | PlanKind::Restore | PlanKind::Bundle => self.state.foreign(),
             PlanKind::Revoke => None,
         }
     }
@@ -193,6 +197,14 @@ impl Session {
         }
     }
 
+    /// The bundle, for a bundle session.
+    pub fn bundle(&self) -> Option<&BundlePlan> {
+        match &self.plan {
+            VerifiedPlan::Bundle(plan) => Some(plan),
+            _ => None,
+        }
+    }
+
     /// The restore plan, for a restore session.
     pub fn restore(&self) -> Option<&RestorePlan> {
         match &self.plan {
@@ -225,6 +237,10 @@ pub struct Outcome {
     pub gas_used: u64,
     /// Bots the website stopped after a grants-view revocation.
     pub stopped_bots: Vec<Value>,
+    /// A bundle: each grant's outcome, in order (the fields above are the
+    /// last one's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Outcome>,
 }
 
 /// Asks the owner to confirm a prepared session: the CLI reads the typed
@@ -403,6 +419,12 @@ pub fn prepare_sign(
     let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
     log(&msg!("log.fetchingPlan", "Fetching plan from {api} ...", api = &api));
     let raw = fetch_plan(&api, token, transport)?;
+    if raw.get("kind").and_then(Value::as_str) == Some("bundle") {
+        let (plan, state) = verified_bundle(&raw, &rpc, constants, material, log).map_err(as_flow)?;
+        check_report_url(&raw, &api, token, log);
+        let summary = bundle_summary(&plan, &state, Some(&api), &rpc.url, constants);
+        return Ok(session(PlanKind::Bundle, VerifiedPlan::Bundle(plan), rpc, constants, state, summary, Some(api), Some(token.to_string()), transport));
+    }
     let (plan, state) = (|| -> Result<(GrantPlan, AccountState)> {
         verify_grant_plan(&raw, constants, None)?;
         log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));
@@ -418,22 +440,94 @@ pub fn prepare_sign(
     Ok(session(PlanKind::Grant, VerifiedPlan::Grant(plan), rpc, constants, state, summary, Some(api), Some(token.to_string()), transport))
 }
 
+/// Verify a bundle against the pinned constants and the chain.
+fn verified_bundle(raw: &Value, rpc: &Rpc, constants: &Constants, material: Option<&KeyMaterial>, log: Log) -> Result<(BundlePlan, AccountState)> {
+    verify_bundle_plan(raw, constants, None)?;
+    log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));
+    let chain_time = chain::check_chain(rpc, constants)?;
+    let plan = verify_bundle_plan(raw, constants, Some(chain_time.max(unix_now())))?;
+    require_owner(material, &plan.owner)?;
+    let state = previewed_state(rpc, &plan.owner, constants)?;
+    Ok((plan, state))
+}
+
 /// Ask the website to re-plan a prepared grant, then verify the new plan.
 ///
 /// ``Err`` of kind ``CustomizeRefused``: a value is out of bounds or too many
 /// edits; the given session can still be signed. Kind ``Flow``: the plan is
 /// gone, or the answer fails verification.
 pub fn customize(current: &Session, request: &CustomizeRequest, log: Log) -> Result<Session> {
+    if let Some(bundle) = current.bundle() {
+        return customize_bundle(current, bundle, request, log);
+    }
     let (Some(plan), Some(api), Some(token)) = (current.grant(), current.api.as_deref(), current.token.as_deref()) else {
         return Err(Error::flow("Only a website grant plan can be edited."));
     };
     log(&msg!("log.askingReplan", "Asking the website to re-plan the grant with these values ..."));
-    let body = json!({"grant": request});
+    let raw = post_customize(current, api, token, &json!({"grant": request}))?;
+    let (verified, state) = (|| -> Result<(GrantPlan, AccountState)> {
+        let chain_time = chain::check_chain(&current.rpc, &current.constants)?;
+        let verified = verify_grant_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
+        check_answer(plan, &verified, request)?;
+        let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
+        Ok((verified, state))
+    })()
+    .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
+    log(&msg!("log.newPlanVerified", "New plan verified against the pinned constants."));
+    let summary = grant_summary(&verified, &state, Some(api), &current.rpc.url, &current.constants);
+    let mut next = current.clone();
+    next.plan = VerifiedPlan::Grant(verified);
+    next.state = state;
+    next.summary = summary;
+    Ok(next)
+}
+
+/// A bundle's only edit: every grant's expiry (``request.valid_until``); the
+/// website sets each grant's recommended call count for it. Everything else
+/// in every grant must stay as it was.
+fn customize_bundle(current: &Session, bundle: &BundlePlan, request: &CustomizeRequest, log: Log) -> Result<Session> {
+    let (Some(api), Some(token)) = (current.api.as_deref(), current.token.as_deref()) else {
+        return Err(Error::flow("Only a website plan can be edited."));
+    };
+    let Some(until) = request.valid_until else {
+        return Err(Error::coded(
+            ErrorKind::CustomizeRefused,
+            msg!("customize.bundleExpiryOnly", "For several bots at once only the expiry can be changed."),
+        ));
+    };
+    log(&msg!("log.askingReplanBundle", "Asking the website to re-plan every grant to end then ..."));
+    let raw = post_customize(current, api, token, &json!({"bundle": {"validUntil": until}}))?;
+    let only_expiry = CustomizeRequest { valid_until: Some(until), remaining_calls: None, rules: Vec::new() };
+    let (verified, state) = (|| -> Result<(BundlePlan, AccountState)> {
+        let chain_time = chain::check_chain(&current.rpc, &current.constants)?;
+        let verified = verify_bundle_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
+        if verified.owner != bundle.owner || verified.items.len() != bundle.items.len() {
+            return Err(Error::plan("The website's new plan changes the bundle's grants."));
+        }
+        for (before, after) in bundle.items.iter().zip(&verified.items) {
+            check_answer(before, after, &only_expiry)?;
+        }
+        let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
+        Ok((verified, state))
+    })()
+    .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
+    log(&msg!("log.newPlanVerified", "New plan verified against the pinned constants."));
+    let summary = bundle_summary(&verified, &state, Some(api), &current.rpc.url, &current.constants);
+    let mut next = current.clone();
+    next.plan = VerifiedPlan::Bundle(verified);
+    next.state = state;
+    next.summary = summary;
+    Ok(next)
+}
+
+/// ``POST .../customize``; the website's refusals become ``CustomizeRefused``
+/// (the verified plan can still be signed) or ``Flow`` (the plan is gone).
+fn post_customize(current: &Session, api: &str, token: &str, body: &Value) -> Result<Value> {
     let url = format!("{}/customize", plan_url(api, token));
-    let raw = match http_json(current.transport.website.as_ref(), &url, "POST", Some(&body), WEBSITE_TIMEOUT) {
-        Ok(raw) => Value::Object(raw),
+    match http_json(current.transport.website.as_ref(), &url, "POST", Some(body), WEBSITE_TIMEOUT) {
+        Ok(raw) => Ok(Value::Object(raw)),
         Err(error) if error.kind() == ErrorKind::HttpStatus => {
-            return Err(match error.status().unwrap_or(0) {
+            Err(match error.status().unwrap_or(0) {
                 400 => {
                     // The website's own message (its code, Chinese and English
                     // texts); the command line prints the English one.
@@ -459,23 +553,8 @@ pub fn customize(current: &Session, request: &CustomizeRequest, log: Log) -> Res
                 _ => Error::coded(ErrorKind::Flow, msg!("flow.editRefused", "The website refused the change: {error}", error = &error)),
             })
         }
-        Err(error) => return Err(error.into_kind(ErrorKind::CustomizeRefused)),
-    };
-    let (verified, state) = (|| -> Result<(GrantPlan, AccountState)> {
-        let chain_time = chain::check_chain(&current.rpc, &current.constants)?;
-        let verified = verify_grant_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
-        check_answer(plan, &verified, request)?;
-        let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
-        Ok((verified, state))
-    })()
-    .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
-    log(&msg!("log.newPlanVerified", "New plan verified against the pinned constants."));
-    let summary = grant_summary(&verified, &state, Some(api), &current.rpc.url, &current.constants);
-    let mut next = current.clone();
-    next.plan = VerifiedPlan::Grant(verified);
-    next.state = state;
-    next.summary = summary;
-    Ok(next)
+        Err(error) => Err(error.into_kind(ErrorKind::CustomizeRefused)),
+    }
 }
 
 /// Where a revocation comes from.
@@ -695,6 +774,10 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
 
 /// Tell the website the transaction hash (it verifies it on chain itself).
 pub fn report(current: &Session, tx_hash: &str, log: Log) -> (bool, String) {
+    report_body(current, &json!({"txHash": tx_hash}), log)
+}
+
+fn report_body(current: &Session, body: &Value, log: Log) -> (bool, String) {
     let (Some(api), Some(token)) = (current.api.as_deref(), current.token.as_deref()) else {
         return (false, "offline revoke: nothing to report".into());
     };
@@ -702,7 +785,7 @@ pub fn report(current: &Session, tx_hash: &str, log: Log) -> (bool, String) {
     let attempts = 3;
     let mut failure: Option<Error> = None;
     for attempt in 0..attempts {
-        match http_json(current.transport.website.as_ref(), &url, "POST", Some(&json!({"txHash": tx_hash})), WEBSITE_TIMEOUT) {
+        match http_json(current.transport.website.as_ref(), &url, "POST", Some(body), WEBSITE_TIMEOUT) {
             Ok(answer) => return (true, answer.get("status").map(py_str).unwrap_or_else(|| "ok".into())),
             Err(error) => {
                 let stop = error.status().map(|status| status < 500 && status != 429).unwrap_or(false);
@@ -733,9 +816,74 @@ fn receipt_number(receipt: &Map<String, Value>, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Sign, broadcast and verify a grant install, then report it. The key is consumed and wiped.
+/// Sign, broadcast and verify a grant install (every grant of a bundle, in
+/// order), then report it. The key is consumed and wiped.
 pub fn execute_sign(current: &Session, material: KeyMaterial, log: Log) -> Result<Outcome> {
+    if let Some(bundle) = current.bundle() {
+        return execute_bundle(current, bundle, material, log);
+    }
     let Some(plan) = current.grant() else { return Err(Error::flow("This session is not a grant.")) };
+    install(current, plan, material, log, false)
+}
+
+/// The bot a grant is for, as the website names it.
+fn bot_name(plan: &GrantPlan) -> String {
+    plan.plan
+        .get("bot")
+        .and_then(|bot| bot.get("script"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| plan.bot_id.clone())
+}
+
+/// Install a bundle's grants one transaction at a time, each reported with
+/// the grant it installs. The first failure stops the rest: the grants
+/// installed before it stay (their bots start), and the message says how
+/// many; the website lets the owner sign the others again.
+fn execute_bundle(current: &Session, bundle: &BundlePlan, material: KeyMaterial, log: Log) -> Result<Outcome> {
+    let total = bundle.items.len();
+    let mut material = material;
+    let mut outcomes: Vec<Outcome> = Vec::with_capacity(total);
+    let mut failure = None;
+    for (index, item) in bundle.items.iter().enumerate() {
+        let bot = bot_name(item);
+        log(&msg!("log.bundleItem", "Grant {index} of {total} ({bot}) ...", index = index + 1, total = total, bot = bot.as_str()));
+        let mut single = current.clone();
+        single.kind = PlanKind::Grant;
+        single.plan = VerifiedPlan::Grant(item.clone());
+        match install(&single, item, material.clone(), log, true) {
+            Ok(outcome) => outcomes.push(outcome),
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+    }
+    material.wipe();
+    drop(material);
+    if let Some(error) = failure {
+        if outcomes.is_empty() {
+            return Err(error);
+        }
+        return Err(Error::coded(
+            ErrorKind::Flow,
+            msg!(
+                "flow.bundlePartial",
+                "{cause} (authorized {done} of {total} before this; the website shows which, and the others can be signed again there)",
+                cause = error.message(),
+                done = outcomes.len(),
+                total = total
+            ),
+        ));
+    }
+    let mut last = outcomes.last().cloned().ok_or_else(|| Error::flow("The bundle holds no grants."))?;
+    last.items = outcomes;
+    Ok(last)
+}
+
+/// One grant's transaction: send, verify on chain, report (a bundle's with
+/// its grant ID).
+fn install(current: &Session, plan: &GrantPlan, material: KeyMaterial, log: Log, bundle_item: bool) -> Result<Outcome> {
     let sent = send(current, material, log, true)?;
     chain::verify_install(&current.rpc, &plan.owner, &plan.grant_id, &plan.session_key, &sent.receipt, &current.constants)
         .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
@@ -756,7 +904,11 @@ pub fn execute_sign(current: &Session, material: KeyMaterial, log: Log) -> Resul
     } else {
         log(&msg!("log.confirmedGrant", "Confirmed in block {block}: delegation and grant verified on chain.", block = block));
     }
-    let (reported, report_message) = report(current, &sent.tx_hash, log);
+    let (reported, report_message) = if bundle_item {
+        report_body(current, &json!({"txHash": &sent.tx_hash, "grantId": &plan.grant_id}), log)
+    } else {
+        report(current, &sent.tx_hash, log)
+    };
     Ok(Outcome {
         tx_hash: sent.tx_hash,
         tx_type: sent.tx_type,
@@ -765,6 +917,7 @@ pub fn execute_sign(current: &Session, material: KeyMaterial, log: Log) -> Resul
         report_message,
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
+        items: Vec::new(),
     })
 }
 
@@ -793,6 +946,7 @@ pub fn execute_revoke(current: &Session, material: KeyMaterial, log: Log) -> Res
         report_message,
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
+        items: Vec::new(),
     })
 }
 
@@ -817,6 +971,7 @@ pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Re
         report_message,
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
+        items: Vec::new(),
     })
 }
 

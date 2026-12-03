@@ -349,7 +349,33 @@ fn int_value(value: Option<&Value>) -> Option<u64> {
 }
 
 /// Ask for new values, field by field; Enter keeps a value.
+/// A bundle's only edit: one expiry for every grant, within what every grant allows.
+fn bundle_edit_request(bundle: &helix_signer_core::BundlePlan, console: &Console) -> Result<CustomizeRequest> {
+    let limit = |key: &str, pick: fn(u64, u64) -> u64| {
+        bundle
+            .items
+            .iter()
+            .filter_map(|item| int_value(item.plan.get("bounds").and_then(|bounds| bounds.get("validUntil")).and_then(|until| until.get(key))))
+            .reduce(pick)
+    };
+    let allowed = match (limit("min", u64::max), limit("max", u64::min)) {
+        (Some(min), Some(max)) => format!("; allowed {} to {}", when(min), when(max)),
+        _ => String::new(),
+    };
+    console.out("Several bots at once: only the expiry can be changed; it applies to every grant. Press Enter to keep it.");
+    let typed = console.ask(&format!(
+        "Expiry [{}{allowed}]\n  (YYYY-MM-DD HH:MM [zone], or a length like 30d): ",
+        when(bundle.valid_until)
+    ))?;
+    let typed = typed.trim();
+    let expires = if typed.is_empty() { bundle.valid_until as i64 } else { custom::parse_expiry(typed, None)? };
+    Ok(CustomizeRequest { valid_until: Some(expires), remaining_calls: None, rules: Vec::new() })
+}
+
 fn edit_request(session: &Session, console: &Console) -> Result<CustomizeRequest> {
+    if let Some(bundle) = session.bundle() {
+        return bundle_edit_request(bundle, console);
+    }
     let plan = session.grant().ok_or_else(|| Error::flow("Only a website grant plan can be edited."))?;
     let bounds = plan.plan.get("bounds").and_then(Value::as_object).cloned().unwrap_or_default();
     let limit = bounds.get("validUntil").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -429,6 +455,13 @@ fn flag_changes(args: &SignArgs, session: &Session) -> Result<Option<CustomizeRe
     if args.expires.is_none() && args.calls.is_none() && args.cap.is_empty() {
         return Ok(None);
     }
+    if session.bundle().is_some() {
+        if args.calls.is_some() || !args.cap.is_empty() {
+            return Err(Error::flow("For several bots at once only --expires can be changed."));
+        }
+        let expires = args.expires.map(|text| custom::parse_expiry(text, None)).transpose()?;
+        return Ok(Some(CustomizeRequest { valid_until: expires, remaining_calls: None, rules: Vec::new() }));
+    }
     let plan = session.grant().ok_or_else(|| Error::flow("Only a website grant plan can be edited."))?;
     let expires = args.expires.map(|text| custom::parse_expiry(text, None)).transpose()?;
     let calls = args.calls.map(custom::parse_calls).transpose()?;
@@ -455,6 +488,9 @@ fn run_sign(args: SignArgs, console: &Console, transport: &Transport) -> Result<
         console.out("Cancelled; nothing was signed.");
         return Ok(1);
     };
+    for (index, item) in outcome.items.iter().enumerate() {
+        console.out(&format!("Grant {} of {}: transaction {} (type {}, block {}).", index + 1, outcome.items.len(), item.tx_hash, item.tx_type, item.block));
+    }
     console.out(&format!("Done. Transaction {} (type {}, block {}).", outcome.tx_hash, outcome.tx_type, outcome.block));
     console.out(if outcome.reported {
         "The website was notified; the dashboard continues automatically."

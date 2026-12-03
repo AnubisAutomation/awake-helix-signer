@@ -147,6 +147,23 @@ pub struct GrantPlan {
     pub plan: Value,
 }
 
+/// A verified bundle: several bots' grants the owner confirms once; each is
+/// installed by its own transaction, in order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundlePlan {
+    /// Owner EOA of every grant.
+    pub owner: Address,
+    /// Pinned delegate of every grant: the version 2 Diamond.
+    pub implementation: Address,
+    /// The grants, each verified like a single grant plan.
+    pub items: Vec<GrantPlan>,
+    /// The expiry every grant shares (Unix seconds).
+    pub valid_until: u64,
+    /// Raw plan.
+    pub plan: Value,
+}
+
 /// A verified ``revokePolicyGrant`` / ``revokeGrant`` self-call.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -625,6 +642,65 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         implementation: constants.implementation,
         plan: plan.clone(),
     })
+}
+
+/// Verify a bundle completely: its schema and kind, chain, owner and
+/// delegate; then every item exactly as a single grant plan
+/// ([`verify_grant_plan`]), all for that owner, with distinct grant IDs and
+/// bots, and one shared expiry (the owner chooses one length for all).
+pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<BundlePlan> {
+    let map = plan.as_object().ok_or_else(|| Error::plan("Plan is not a JSON object."))?;
+    let shown = get(map, "kind");
+    if shown.as_str() != Some("bundle") {
+        return Err(Error::plan(format!("This is a {} plan, not a 'bundle' plan.", py_repr(shown))));
+    }
+    let schema = get(map, "schema");
+    if schema.as_str() != Some(c::BUNDLE_PLAN_SCHEMA) {
+        return Err(Error::plan(format!(
+            "Unsupported plan schema {}; update the signer from the website and create a new plan on the dashboard.",
+            py_repr(schema)
+        )));
+    }
+    let chain = get(map, "chainId");
+    if !py_int_eq(chain, constants.chain_id) || chain.is_boolean() {
+        return Err(Error::plan(format!("Wrong chain {}: only Anubis Chain {} is supported.", py_repr(chain), constants.chain_id)));
+    }
+    let owner = field_address(map.get("owner"), "owner")?;
+    let implementation = field_address(map.get("implementation"), "implementation")?;
+    if implementation != constants.implementation {
+        return Err(Error::plan(format!(
+            "Wrong delegate {implementation}: a grant installs only with the version 2 Diamond {}.",
+            constants.implementation
+        )));
+    }
+    let raw_items = match map.get("items") {
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= c::MAX_BUNDLE_ITEMS => items,
+        _ => {
+            return Err(Error::plan(format!("A bundle holds 1 to {} grants.", c::MAX_BUNDLE_ITEMS)));
+        }
+    };
+    let total = raw_items.len();
+    let mut items = Vec::with_capacity(total);
+    for (index, raw) in raw_items.iter().enumerate() {
+        let item = verify_grant_plan(raw, constants, now)
+            .map_err(|error| Error::plan(format!("Grant {} of {total}: {}", index + 1, error.message())))?;
+        if item.owner != owner {
+            return Err(Error::plan(format!("Grant {} of {total} is for another owner.", index + 1)));
+        }
+        items.push(item);
+    }
+    let mut grants = HashSet::new();
+    let mut bots = HashSet::new();
+    for item in &items {
+        if !grants.insert(item.grant_id.clone()) || !bots.insert(item.bot_id.clone()) {
+            return Err(Error::plan("The bundle repeats a grant or a bot."));
+        }
+    }
+    let valid_until = items[0].valid_until;
+    if items.iter().any(|item| item.valid_until != valid_until) {
+        return Err(Error::plan("The bundle's grants do not all end at the same time."));
+    }
+    Ok(BundlePlan { owner, implementation, items, valid_until, plan: plan.clone() })
 }
 
 /// Unix seconds of an ISO 8601 / RFC 3339 time (``2026-12-02T08:15:00.123456+00:00``,

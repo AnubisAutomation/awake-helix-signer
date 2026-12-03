@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0 (test build, 2026-12-04; not a GitHub release)
+
+- **Several bots at once.** The website's bot board can hand over one
+  request for several bots (a bundle, `anubisauto-signer-plan/bundle-1`, at
+  most 8). Every grant in it is verified exactly like a single grant plan;
+  the bundle must name one owner and the pinned delegate, repeat no grant or
+  bot, and end every grant at the same time.
+- **One length, one confirmation, one transaction per bot.** The slider sets
+  the length of every grant (the website re-plans each one's call count for
+  it); calls and caps are not edited in a bundle. Under it each bot has its
+  own blocks ("What you allow", "What the bot may do"). After one AUTHORIZE
+  (or Face ID) the signer sends the grants in order, each as its own
+  transaction (only the first delegates the account when needed), and reports
+  each with its grant ID, so each bot starts as soon as its grant is proven.
+  The first failure stops the rest and says how many were authorized; the
+  website lets the owner sign the others again.
+- **The signer says it can.** Plan requests carry `X-Anubisauto-Bundle: 1`;
+  the website serves a bundle only to such a signer and tells older ones to
+  update (they can still authorize one bot at a time). The command line signs
+  bundles too (`--expires` is the only change it accepts for them).
+
 ## 0.7.6 (test build, 2026-12-03; not a GitHub release)
 
 - **Half a year to 10 years.** After its 90 days the slider steps to half a

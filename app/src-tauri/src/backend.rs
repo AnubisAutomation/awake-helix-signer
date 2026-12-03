@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::views::{
     CommandError, EditorBounds, EditorPlan, EditorRule, GrantRowView, KeyView, ListingView, PingView, Range, RuleBounds,
-    SessionView, SignResult,
+    SessionView, SignResult, SignedItem,
 };
 
 /// A secret string from the page, wiped when dropped.
@@ -244,6 +244,43 @@ pub fn editor_of(plan: &core::GrantPlan) -> EditorPlan {
     }
 }
 
+/// The slider of a bundle: one expiry for every grant, within what each
+/// allows (the latest minimum, the earliest maximum). No calls or caps are
+/// edited (each grant's call count follows the expiry on the website), and
+/// no run estimate is shown (each bot runs on its own schedule).
+pub fn bundle_editor(bundle: &core::BundlePlan) -> Option<EditorPlan> {
+    let first = bundle.items.first()?;
+    let mut editor = editor_of(first);
+    editor.rules = Vec::new();
+    editor.customized = Vec::new();
+    editor.bounds.remaining_calls = None;
+    editor.bounds.runs_per_day = None;
+    editor.bounds.one_run = None;
+    editor.valid_until = bundle.valid_until;
+    let ranges: Vec<Range> =
+        bundle.items.iter().filter_map(|item| range(item.plan.get("bounds").and_then(|bounds| bounds.get("validUntil")))).collect();
+    if ranges.len() != bundle.items.len() {
+        // A grant without bounds: no slider (nothing to choose within).
+        editor.bounds.valid_until = None;
+        return Some(editor);
+    }
+    let number = |value: &Value| whole(Some(value));
+    let low = ranges.iter().filter_map(|range| number(&range.min)).max();
+    let high = ranges.iter().filter_map(|range| number(&range.max)).min();
+    let (Some(low), Some(high)) = (low, high) else {
+        editor.bounds.valid_until = None;
+        return Some(editor);
+    };
+    editor.bounds.valid_until = Some(Range {
+        min: Value::from(low),
+        max: Value::from(high.max(low)),
+        default: None,
+        default_days: None,
+        full_calls_until: ranges.iter().filter_map(|range| range.full_calls_until).min(),
+    });
+    Some(editor)
+}
+
 fn listing_view(listing: &core::Listing) -> ListingView {
     ListingView {
         owner: listing.owner.clone(),
@@ -362,7 +399,7 @@ impl Core for RealCore {
             confirm_word: session.confirm_word().to_string(),
             summary: session.summary.text(),
             summary_data: session.summary.clone(),
-            editor: session.grant().map(editor_of),
+            editor: session.grant().map(editor_of).or_else(|| session.bundle().and_then(bundle_editor)),
             foreign_delegation: session.foreign_delegation().map(str::to_string),
             nothing_to_sign: session.nothing_to_sign(),
         }
@@ -376,11 +413,16 @@ impl Core for RealCore {
             session.confirm_replace_foreign();
         }
         let outcome = match session.kind {
-            core::PlanKind::Grant => core::execute_sign(&session, key, log),
+            core::PlanKind::Grant | core::PlanKind::Bundle => core::execute_sign(&session, key, log),
             core::PlanKind::Restore => core::execute_restore(&session, key, log),
             core::PlanKind::Revoke => core::execute_revoke(&session, key, log),
         }
         .map_err(|error| refusal(&error))?;
+        let items = outcome
+            .items
+            .iter()
+            .map(|item| SignedItem { tx_hash: item.tx_hash.clone(), block: item.block, reported: item.reported })
+            .collect();
         Ok(SignResult {
             tx_hash: outcome.tx_hash,
             block: outcome.block,
@@ -388,6 +430,7 @@ impl Core for RealCore {
             report_message: outcome.report_message,
             kind: session.kind.as_str().to_string(),
             owner: session.owner().to_checksum(),
+            items,
         })
     }
 
@@ -415,7 +458,7 @@ impl Core for RealCore {
         match &session.plan {
             core::VerifiedPlan::Grant(plan) => plan.grant_id.clone(),
             core::VerifiedPlan::Revoke(plan) => plan.grant_id.clone(),
-            core::VerifiedPlan::Restore(_) => String::new(),
+            core::VerifiedPlan::Restore(_) | core::VerifiedPlan::Bundle(_) => String::new(),
         }
     }
     fn execute_grant_revoke(&self, session: &Self::Session, key: &Self::Key, site: &Self::Site, log: Log)

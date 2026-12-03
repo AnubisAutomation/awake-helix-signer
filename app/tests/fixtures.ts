@@ -190,6 +190,26 @@ export function sliderSession(serverNow: number, validUntil: number, calls: numb
   };
 }
 
+/** A bundle from the website's bot board: the given bots' grants, one length for all
+ * (the editor carries only the shared expiry range; no calls or caps are edited). */
+export function bundleSession(serverNow: number, validUntil: number, scripts: string[]): SessionView {
+  const one = sliderSession(serverNow, validUntil, 120, [], 3653);
+  const grant = one.summaryData.grant!;
+  const items = scripts.map((script, index) => ({ ...grant, botScript: script, botId: `0000000${index}-0000-4000-8000-000000000000`, grantId: "0x" + String(index + 1).repeat(64), delegates: index === 0 }));
+  return {
+    ...one,
+    kind: "bundle",
+    summary: `Owner: ${OWNER}\nTransaction: ${scripts.length} transactions from the owner to itself, one per grant`,
+    summaryData: { ...one.summaryData, kind: "bundle", grant: null, bundle: items },
+    editor: {
+      ...one.editor!,
+      rules: [],
+      customized: [],
+      bounds: { now: serverNow, validUntil: { min: serverNow + 3600, max: serverNow + 3653 * 86400, fullCallsUntil: serverNow + 3653 * 86400 } },
+    },
+  };
+}
+
 export function listing(revoked: string[] = []): Listing {
   const row = (grantId: string, status: string) => ({
     grantId, kind: "policy", status: revoked.includes(grantId) ? "revoked" : status, key: "0x70f6c48e3afc7e499ff2329d698474fd293626bc",

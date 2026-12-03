@@ -52,10 +52,10 @@ pub use message::{Message, Param, SiteText};
 pub use net::{HttpClient, HttpRequest, HttpResponse, Transport, TransportError};
 pub use ping::{send_ping, PingResult};
 pub use plan::{
-    amount, attestation_digest, check_token, offline_revoke, verify_attestation, verify_grant_plan, verify_restore_plan,
-    verify_revoke_plan, GrantPlan, RestorePlan, RevokePlan, Rule,
+    amount, attestation_digest, check_token, offline_revoke, verify_attestation, verify_bundle_plan, verify_grant_plan,
+    verify_restore_plan, verify_revoke_plan, BundlePlan, GrantPlan, RestorePlan, RevokePlan, Rule,
 };
 pub use ruint::aliases::U256;
-pub use summary::{when, PlanKind, Summary};
+pub use summary::{when, GrantSummary, PlanKind, Summary};
 pub use website::{check_challenge, GrantRow, Listing, Website};
 pub use zeroize::Zeroizing;
