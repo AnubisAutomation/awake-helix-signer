@@ -57,7 +57,7 @@ pub struct Constants {                           // Clone, Debug, PartialEq, Ser
     pub implementation: Address,                 // the version 2 Diamond: every grant installs with it
     pub implementation_code_hash: Option<String>,// lowercase 0x hash; None = not checked (dev only)
     pub implementation_v1: Address,              // the version 1 Diamond (JSON "implementationV1"):
-                                                 // revocations in place; a grant moves the wallet to v2
+                                                 // revocations in place; a grant moves the account to v2
     pub implementation_v1_code_hash: Option<String>, // "implementationV1CodeHash"
     pub entry_point: Address,
     pub attestation_address: Address,
@@ -176,7 +176,7 @@ pub struct GrantPlan { pub owner: Address, pub grant_id: String, pub session_key
                        pub remaining_calls: u64, pub rules: Vec<Rule>, pub data: String,
                        pub implementation: Address, pub plan: Value /* raw: bounds, bot, customization */ }
 pub struct RevokePlan { pub owner: Address, pub grant_id: String, pub grant_kind: GrantKind,
-                        pub data: String, pub implementation: Address /* the wallet's Diamond, v1 or v2 */,
+                        pub data: String, pub implementation: Address /* the account's Diamond, v1 or v2 */,
                         pub named_implementation: Option<Address> /* not serialized */, pub plan: Value }
 pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<GrantPlan>;
         // schema "anubisauto-signer-plan/2" (constants::PLAN_SCHEMA) only;
@@ -190,7 +190,7 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
 pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokePlan>;   // v1 or v2 named
         // schema "anubisauto-signer-plan/1" or "/2", or the legacy "awake-helix-signer-plan/1" or "/2"
         // (constants::REVOKE_PLAN_SCHEMAS), so grants made with the old app can still be revoked
-pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<()>;   // the wallet's own
+pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<()>;   // the account's own
 pub fn verify_attestation(attestation: Option<&Value>, owner: &Address, bot: &[u8; 16],
                           session_key: &Address, constants: &Constants) -> Result<()>;
 pub fn attestation_digest(chain_id: u64, owner: &Address, bot: &[u8; 16], session_key: &Address) -> [u8; 32];
@@ -212,7 +212,7 @@ pub struct Summary {
     pub grant: Option<GrantSummary>, pub revoke: Option<RevokeSummary>,
 }
 pub struct GrantSummary { pub delegates: bool /* type-4 */, pub delegate: Address /* v2 */,
-    pub moves_from: Option<Address> /* the v1 Diamond the same tx moves the wallet from */,
+    pub moves_from: Option<Address> /* the v1 Diamond the same tx moves the account from */,
     pub origin_rules: bool, pub code_hash_verified: bool,
     pub session_key: Address, pub bot_script: Option<String>, pub bot_id: String, pub grant_id: String,
     pub valid_after: u64, pub valid_after_text: String, pub valid_until: u64, pub valid_until_text: String,
@@ -226,7 +226,7 @@ pub struct RuleSummary { pub index: usize /* 1-based, for --cap */, pub kind: u8
 pub struct SwapSummary { pub token_in, pub token_in_name, pub token_out, pub token_out_name, pub price_floor: String }
 pub struct RevokeSummary { pub method: String, pub grant_id: String, pub grant_kind: GrantKind, pub delegation: String,
                            pub redelegates: bool /* plain account: the type-4 tx re-delegates to v2 */,
-                           pub delegate: Address /* the Diamond the wallet uses: v1 stays v1 */ }
+                           pub delegate: Address /* the Diamond the account uses: v1 stays v1 */ }
 impl Summary { pub fn text(&self) -> String; pub fn lines(&self) -> Vec<String>; }  // = Python summary.py
 pub fn when(seconds: u64) -> String;             // "2026-11-10 12:00:00 UTC (local 2026-11-10 13:00:00 CET)"
 pub mod summary { grant_summary(), revoke_summary(), dai(), named() }
@@ -272,7 +272,7 @@ impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "R
                pub fn foreign_delegation(&self) -> Option<&str>;   // grant/restore over another platform's contract
                pub fn confirm_replace_foreign(&mut self);          // the owner's explicit confirmation
                pub fn require_replace_confirmation(&self) -> Result<()>;  // Err(Flow, chain.otherDelegationReplace) without it
-               pub fn nothing_to_sign(&self) -> bool;              // a restore of a wallet already on v2
+               pub fn nothing_to_sign(&self) -> bool;              // a restore of an account already on v2
                pub fn summary_text(&self) -> String; }
 pub struct Outcome { pub tx_hash: String, pub tx_type: u8, pub block: u64, pub reported: bool,
                      pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value>,
@@ -309,7 +309,7 @@ pub fn execute_restore(session: &Session, material: KeyMaterial, log: Log) -> Re
         // for an install and for revoking a dormant grant still stored in an un-delegated account (the
         // grant is found with eth_getStorageAt at Helix7702Account's slots; the tx re-delegates, then
         // revokes), always authorizing the version 2 Diamond; delegated to the version 1 Diamond: an install
-        // is the same type-4 tx moving the wallet to v2 (grants kept), a revocation a type-2 self-call on v1
+        // is the same type-4 tx moving the account to v2 (grants kept), a revocation a type-2 self-call on v1
         // (whose code hash is checked); delegated to v2: type-2 self-call; a contract: refused; delegated
         // to another platform's contract: prepare_sign/prepare_restore show it (summary "Replaces:"), and
         // signing refuses it unless session.confirm_replace_foreign() was called for that very delegation
