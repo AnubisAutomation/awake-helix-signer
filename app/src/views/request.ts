@@ -38,6 +38,7 @@ import {
   setPlanCode,
   setReplaceForeign,
   sign,
+  cancelSigning,
   biometricSigning,
   biometricSignKey,
   store,
@@ -50,7 +51,7 @@ import { remembered, restoreFolds } from "../folds";
 import { autoCalls, daysOf, longStop, LONG_TERM_DAYS, runsIn, stopIndex, stopsOf, tooLong, untilOf } from "../duration";
 import { short } from "../links";
 import { plainSummary } from "../summary";
-import { noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
+import { busyLabel, noteParts, partsNodes, renderSummary, show, syncLog } from "./common";
 
 /** The website a request comes from, and whether it is the official one. */
 export function originChip(api: string, official: boolean): HTMLElement {
@@ -234,6 +235,9 @@ export class RequestView {
   private wordLabel = h("span", { class: "field-label" });
   private word = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: false, class: "word", "data-testid": "confirm-word" });
   private signButton = h("button", { type: "button", class: "primary wide", "data-testid": "sign" });
+  /** While signing: stop it at its next step, so a stuck network never locks the app. */
+  private cancelButton = h("button", { type: "button", class: "secondary wide", onclick: () => void cancelSigning(), "data-testid": "sign-cancel" });
+  private cancelNote = h("p", { class: "hint", "data-testid": "sign-cancel-note" });
   private dirtyNote = h("p", { class: "hint warning" });
 
   // Done.
@@ -302,6 +306,8 @@ export class RequestView {
       h("label", { class: "field" }, this.wordLabel, this.word),
       this.dirtyNote,
       this.signButton,
+      this.cancelButton,
+      this.cancelNote,
     );
     this.request.append(
       h("div", { class: "request-head" }, this.origin, h("span", { class: "spacer" }), this.closeButton),
@@ -459,13 +465,18 @@ export class RequestView {
     // Phones with biometrics: the prompt first, the typed word as the other way.
     const biometric = biometricSigning();
     show(this.bioButton, biometric);
-    this.bioButton.textContent = state.phase === "signing" ? t("sign.signing") : t(biometricSignKey());
-    this.bioButton.setAttribute("aria-busy", String(state.phase === "signing"));
+    const signing = state.phase === "signing";
+    busyLabel(this.bioButton, signing ? t("sign.signing") : t(biometricSignKey()), signing && biometric);
     this.signButton.className = biometric ? "secondary wide" : "primary wide";
     if (session) this.wordLabel.textContent = t(biometric ? "sign.orType" : "sign.type", { word: session.confirmWord });
     this.word.disabled = state.phase !== "verified";
-    this.signButton.textContent = state.phase === "signing" ? t("sign.signing") : t("sign.button");
-    this.signButton.setAttribute("aria-busy", String(state.phase === "signing"));
+    busyLabel(this.signButton, signing ? t("sign.signing") : t("sign.button"), signing && !biometric);
+    // A signing that hangs (a slow chain or website) can always be cancelled.
+    show(this.cancelButton, signing);
+    this.cancelButton.textContent = store.signCancelling ? t("sign.cancelling") : t("sign.cancel");
+    this.cancelButton.disabled = store.signCancelling;
+    show(this.cancelNote, signing && store.signCancelling);
+    this.cancelNote.textContent = t("sign.cancelNote");
     this.dirtyNote.textContent = t("editor.dirty");
 
     const plan = session?.editor ?? null;

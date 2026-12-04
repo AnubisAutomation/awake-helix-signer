@@ -38,7 +38,7 @@ pub mod website;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use address::Address;
-pub use chain::{AccountKind, AccountState};
+pub use chain::{AccountKind, AccountState, Cancel};
 pub use constants::{production, Constants, GrantKind, CHAIN_ID, DEFAULT_API, DEFAULT_RPC};
 pub use custom::{CustomizeRequest, RuleChange};
 pub use error::{Error, ErrorKind, Result};

@@ -308,6 +308,8 @@ pub struct State {
     /// Push tokens the app registered, by plan token, and the ones it asked to forget.
     pub push_devices: Vec<(String, Value)>,
     pub forgotten_push: Vec<String>,
+    /// The chain has not mined anything yet: receipts are not found.
+    pub hold_receipts: bool,
     pub customize: Option<CustomizeAnswer>,
     pub customized: Vec<Value>,
     pub challenges: HashMap<String, String>,
@@ -422,6 +424,7 @@ impl Fake {
                 }
                 Ok(json!(quantity(300_000)))
             }
+            "eth_getTransactionReceipt" if state.hold_receipts => Ok(Value::Null),
             "eth_getTransactionReceipt" => Ok(state.receipts.get(&params[0].as_str().unwrap_or_default().to_lowercase()).cloned().unwrap_or(Value::Null)),
             "eth_getStorageAt" => {
                 // Helix7702Account layout: grants at slot 0, policyGrants at slot 2.

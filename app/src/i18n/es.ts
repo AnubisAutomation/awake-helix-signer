@@ -112,6 +112,9 @@ export const es: Dictionary = {
   "core.app.noBiometricConfirm": "Vuelve a confirmar con tu huella o Face ID, o escribe la palabra para firmar.",
   "sign.mustType": "Escribe {word} exactamente para firmar.",
   "sign.signing": "Firmando y enviando…",
+  "sign.cancel": "Cancelar",
+  "sign.cancelling": "Cancelando…",
+  "sign.cancelNote": "Se detiene al terminar el paso actual (como mucho unos 30 s). Una transacción aún no enviada no se envía; una ya enviada todavía puede confirmarse.",
   "result.done": "Hecho: transacción {tx} (bloque {block}).",
   "result.reported": "Se avisó al sitio web.",
   "result.onChain": "El panel lo detecta en la cadena.",
@@ -152,7 +155,7 @@ export const es: Dictionary = {
   "grants.finished": "Se revocaron {done} de {total} permiso(s).",
   "grants.finishedCancelled": "Se revocaron {done} de {total} permiso(s). Cancelado; los demás no se tocaron.",
   "grants.cancelled": "Cancelado; no se firmó nada.",
-  "grants.stopping": "Se detendrá tras la transacción actual…",
+  "grants.stopping": "Cancelando… Una transacción ya enviada todavía puede confirmarse.",
   "grants.select": "Seleccionar el permiso {grant}",
 
   "computer.links": "Los códigos del plan del sitio web se abren en esta app ({handler}).",
@@ -547,6 +550,9 @@ export const es: Dictionary = {
   "core.app.nothingToSign": "Esta cuenta ya está conectada a Anubis Automation; no hay nada que firmar.",
   "core.app.confirmReplace": "Esta cuenta está conectada a otra plataforma: primero marca la casilla para reemplazar esa conexión.",
   "core.push.noPlan": "No hay un código del plan para registrar este dispositivo.",
+  "core.flow.cancelled": "Cancelado: no se envió ninguna transacción.",
+  "core.chain.waitCancelled": "Se dejó de esperar la transacción {tx}: ya se transmitió y todavía puede confirmarse. Revísala en https://browser.anubispace.org; el sitio la muestra cuando se mine.",
+  "core.log.reportCancelled": "Cancelado antes de avisar al sitio; la transacción está confirmada en la cadena y el panel la detecta allí.",
   "core.app.watchSaveFailed": "No se pudo guardar la lista de cuentas comprobadas.",
   "core.app.openFailed": "No se pudo abrir el sitio web.",
 

@@ -416,10 +416,45 @@ impl Default for Polling {
     }
 }
 
+/// Stops a signing between its steps (the app's Cancel button). Clones share
+/// the flag: a session's copies all see it. A step already running (an RPC
+/// call, at most its timeout) finishes first; a transaction already
+/// broadcast cannot be taken back, only no longer waited for.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Cancel {
+    /// Ask the signing to stop at its next step.
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the signing was asked to stop.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Wait until the transaction is mined; refuses a reverted one.
 pub fn wait_receipt(rpc: &Rpc, tx_hash: &str, polling: Polling) -> Result<Map<String, Value>> {
+    wait_receipt_until(rpc, tx_hash, polling, &Cancel::default())
+}
+
+/// [`wait_receipt`] that stops waiting once `cancel` is set (the
+/// transaction was broadcast: it may still be mined).
+pub fn wait_receipt_until(rpc: &Rpc, tx_hash: &str, polling: Polling, cancel: &Cancel) -> Result<Map<String, Value>> {
     let deadline = Instant::now() + polling.timeout;
     loop {
+        if cancel.is_cancelled() {
+            return Err(Error::coded(
+                ErrorKind::Cancelled,
+                crate::msg!(
+                    "chain.waitCancelled",
+                    "Stopped waiting for transaction {tx}: it was already broadcast and may still be confirmed. Check it on https://browser.anubispace.org; the website shows it once it is mined.",
+                    tx = tx_hash
+                ),
+            ));
+        }
         let receipt = rpc.call("eth_getTransactionReceipt", json!([tx_hash])).ok();
         if let Some(Value::Object(receipt)) = receipt {
             if receipt.get("blockNumber").map(truthy).unwrap_or(false) {

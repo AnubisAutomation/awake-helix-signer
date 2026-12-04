@@ -8,7 +8,7 @@ import { h } from "../dom";
 import { formatDate, formatNumber, getLanguage, t } from "../i18n";
 import { short } from "../links";
 import { grantsButtons, isComposingEnter, wordMatches } from "../machines";
-import { show, syncLog } from "./common";
+import { busyLabel, show, syncLog } from "./common";
 import { requestBusy } from "../machines";
 
 // Statuses the website sends; a newer one renders with a neutral label.
@@ -233,12 +233,12 @@ export class GrantsView {
     // Phones with biometrics: the prompt first, the typed REVOKE as the other way.
     const biometric = biometricSigning();
     show(this.bioButton, biometric);
-    this.bioButton.textContent = state.phase === "revoking" ? t("status.working") : t(biometricSignKey());
+    busyLabel(this.bioButton, state.phase === "revoking" ? t("status.working") : t(biometricSignKey()), state.phase === "revoking");
     this.bioButton.disabled = !buttons.confirm;
     this.confirmButton.className = biometric ? "secondary" : "primary";
     this.wordLabel.textContent = biometric ? t("sign.orType", { word: "REVOKE" }) : t("grants.type");
     this.word.disabled = !buttons.confirm;
-    this.confirmButton.textContent = state.phase === "revoking" ? t("status.working") : t("sign.button");
+    busyLabel(this.confirmButton, state.phase === "revoking" ? t("status.working") : t("sign.button"), state.phase === "revoking");
     // Enabled once the typed word is REVOKE (full-width, case and spaces aside).
     this.confirmButton.disabled = !buttons.confirm || !wordMatches(this.word.value, "REVOKE");
     this.cancelButton.textContent = t("grants.cancel");

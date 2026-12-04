@@ -287,6 +287,7 @@ fn run_with(options: Options) {
             commands::prepare_request,
             commands::customize,
             commands::sign,
+            commands::cancel_sign,
             commands::confirm_biometric,
             commands::watch_status,
             commands::watch_check,

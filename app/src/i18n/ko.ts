@@ -112,6 +112,9 @@ export const ko: Dictionary = {
   "core.app.noBiometricConfirm": "지문이나 Face ID로 다시 확인하거나, 확인 단어를 입력해 서명하세요.",
   "sign.mustType": "서명하려면 {word}를 정확히 입력하세요.",
   "sign.signing": "서명 및 전송 중…",
+  "sign.cancel": "취소",
+  "sign.cancelling": "취소하는 중…",
+  "sign.cancelNote": "지금 단계가 끝날 때 멈춥니다(최대 약 30초). 아직 보내지 않은 거래는 보내지 않으며, 이미 보낸 거래는 확정될 수 있습니다.",
   "result.done": "완료: 트랜잭션 {tx}(블록 {block}).",
   "result.reported": "웹사이트에 알렸습니다.",
   "result.onChain": "대시보드가 체인에서 감지합니다.",
@@ -152,7 +155,7 @@ export const ko: Dictionary = {
   "grants.finished": "권한 {total}개 중 {done}개를 철회했습니다.",
   "grants.finishedCancelled": "권한 {total}개 중 {done}개를 철회했습니다. 취소되어 나머지는 그대로입니다.",
   "grants.cancelled": "취소했습니다. 아무것도 서명하지 않았습니다.",
-  "grants.stopping": "현재 트랜잭션이 끝나면 멈춥니다…",
+  "grants.stopping": "취소하는 중… 이미 보낸 거래는 확정될 수 있습니다.",
   "grants.select": "권한 {grant} 선택",
 
   "computer.links": "웹사이트의 플랜 코드는 이 앱에서 열립니다({handler}).",
@@ -547,6 +550,9 @@ export const ko: Dictionary = {
   "core.app.nothingToSign": "이 계정은 이미 Anubis Automation에 연결되어 있습니다. 서명할 것이 없습니다.",
   "core.app.confirmReplace": "이 계정은 다른 플랫폼에 연결되어 있습니다. 먼저 확인란을 선택해 그 연결을 바꾸세요.",
   "core.push.noPlan": "이 기기를 등록할 플랜 코드가 없습니다.",
+  "core.flow.cancelled": "취소했습니다. 보낸 거래가 없습니다.",
+  "core.chain.waitCancelled": "거래 {tx} 대기를 멈췄습니다. 이미 보냈으므로 확정될 수 있습니다. https://browser.anubispace.org 에서 확인하세요. 확정되면 웹사이트에도 표시됩니다.",
+  "core.log.reportCancelled": "웹사이트에 알리기 전에 취소했습니다. 거래는 체인에서 확정되었고 대시보드가 체인에서 감지합니다.",
   "core.app.watchSaveFailed": "확인할 계정 목록을 저장하지 못했습니다.",
   "core.app.openFailed": "웹사이트를 열지 못했습니다.",
 

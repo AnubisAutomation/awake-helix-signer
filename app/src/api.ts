@@ -375,6 +375,8 @@ export const api = {
   /** Sign the verified plan: after the typed word, or (`biometric`, phones) after `confirmBiometric`. */
   // language: the website's alerts pushed to this device use it (bots.app_push).
   sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric, language: getLanguage() }),
+  /** Stop the signing in progress at its next step (false: nothing is being signed). */
+  cancelSign: () => call<boolean>("cancel_sign"),
   /** Phones: the system biometric prompt that stands in for the typed word of the next signature. */
   confirmBiometric: (prompt: BiometricPrompt) => call<void>("confirm_biometric", { prompt }),
   /** The accounts checked for another platform's delegation. */

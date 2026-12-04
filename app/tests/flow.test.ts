@@ -8,7 +8,7 @@ import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from ".
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, bundleSession, click, FakeBackend, FOREIGN, listing, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
+import { $, bundleSession, click, FakeBackend, FOREIGN, listing, m, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -112,6 +112,40 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     expect($("grants-needs-key").textContent).toBe("The signing is done and the key was wiped from memory; load it again above to manage grants.");
     await click("done-close");
     expect($("grants-needs-key").textContent).toBe("Load your key in Key above to manage its grants.");
+  });
+
+  it("spins while signing and can be cancelled, so a stuck signing never locks the app", async () => {
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadPrivateKey();
+    type("confirm-word", "AUTHORIZE");
+    expect($("sign-cancel").hidden).toBe(true);
+    let fail: ((error: unknown) => void) | null = null;
+    backend.answers.sign = () => new Promise((_, reject) => { fail = reject; });
+    backend.answers.cancel_sign = () => true;
+    $<HTMLButtonElement>("sign").click();
+    await settle(); await settle();
+    expect(store.request.phase).toBe("signing");
+    // A spinner in the busy button; Cancel below it.
+    expect($("sign").querySelector(".spinner")).not.toBeNull();
+    expect($("sign").getAttribute("aria-busy")).toBe("true");
+    expect($("sign").textContent).toBe("Signing and broadcasting…");
+    expect($("sign-cancel").hidden).toBe(false);
+    expect($<HTMLButtonElement>("sign-cancel").disabled).toBe(false);
+    expect($("sign-cancel-note").hidden).toBe(true);
+    await click("sign-cancel");
+    expect(backend.commands()).toContain("cancel_sign");
+    expect($("sign-cancel").textContent).toBe("Cancelling…");
+    expect($<HTMLButtonElement>("sign-cancel").disabled).toBe(true);
+    expect($("sign-cancel-note").hidden).toBe(false);
+    expect($("sign-cancel-note").textContent).toContain("A transaction not yet sent is not sent; one already sent may still be confirmed.");
+    // The core stops at its next step: before the broadcast nothing was sent.
+    fail!({ kind: "cancelled", message: "Cancelled: no transaction was sent.", msg: m("flow.cancelled", "Cancelled: no transaction was sent.") });
+    await settle(); await settle();
+    expect(store.request.phase).toBe("ready");
+    expect($("status").textContent).toContain("Cancelled: no transaction was sent.");
+    expect($("sign-cancel").hidden).toBe(true);
+    expect($("sign").querySelector(".spinner")).toBeNull();
+    expect(store.signCancelling).toBe(false);
   });
 
   it("names each rule with its contract and keeps a counted rule at one per call", async () => {

@@ -112,6 +112,9 @@ export const ja: Dictionary = {
   "core.app.noBiometricConfirm": "もう一度指紋または Face ID で確認するか、確認の語を入力して署名してください。",
   "sign.mustType": "署名するには {word} と正確に入力してください。",
   "sign.signing": "署名して送信しています…",
+  "sign.cancel": "キャンセル",
+  "sign.cancelling": "キャンセルしています…",
+  "sign.cancelNote": "今の手順が終わった時点で止まります（最大約 30 秒）。まだ送信していない取引は送信されません。送信済みの取引は承認される可能性があります。",
   "result.done": "完了：トランザクション {tx}（ブロック {block}）。",
   "result.reported": "ウェブサイトに通知しました。",
   "result.onChain": "ダッシュボードがチェーン上で検出します。",
@@ -152,7 +155,7 @@ export const ja: Dictionary = {
   "grants.finished": "{total} 件中 {done} 件の権限を取り消しました。",
   "grants.finishedCancelled": "{total} 件中 {done} 件の権限を取り消しました。キャンセルしたため、残りはそのままです。",
   "grants.cancelled": "キャンセルしました。何も署名していません。",
-  "grants.stopping": "現在のトランザクションが終わったら停止します…",
+  "grants.stopping": "キャンセルしています…送信済みの取引は承認される可能性があります。",
   "grants.select": "権限 {grant} を選択",
 
   "computer.links": "ウェブサイトのプランコードはこのアプリで開きます（{handler}）。",
@@ -547,6 +550,9 @@ export const ja: Dictionary = {
   "core.app.nothingToSign": "このアカウントはすでに Anubis Automation に接続されています。署名するものはありません。",
   "core.app.confirmReplace": "このアカウントはほかのプラットフォームに接続されています。先に確認欄にチェックを入れて、その接続を置き換えてください。",
   "core.push.noPlan": "このデバイスを登録するためのプランコードがありません。",
+  "core.flow.cancelled": "キャンセルしました。取引は送信されていません。",
+  "core.chain.waitCancelled": "取引 {tx} の待機をやめました。送信済みのため、承認される可能性があります。https://browser.anubispace.org で確認してください。承認されるとウェブサイトにも表示されます。",
+  "core.log.reportCancelled": "ウェブサイトに伝える前にキャンセルしました。取引はチェーン上で確認済みで、ダッシュボードがチェーンから検出します。",
   "core.app.watchSaveFailed": "確認するアカウントの一覧を保存できませんでした。",
   "core.app.openFailed": "ウェブサイトを開けませんでした。",
 

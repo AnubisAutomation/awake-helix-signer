@@ -1142,3 +1142,40 @@ fn the_app_registers_its_push_token_with_the_plan_code_and_can_forget_it() {
     assert_eq!(world.fake.state.lock().unwrap().forgotten_push, vec!["fcm-token:abc".to_string()]);
 }
 
+#[test]
+fn a_cancel_before_the_broadcast_sends_nothing() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    session.clone().cancel.cancel(); // a clone (the app's copy) cancels the same signing
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+    assert_eq!(error.msg().code, "flow.cancelled");
+    assert!(world.sent().is_empty());
+    assert!(world.fake.state.lock().unwrap().reports.is_empty());
+}
+
+#[test]
+fn a_cancel_while_waiting_for_the_receipt_stops_waiting_and_names_the_transaction() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let mut session = world.prepare().unwrap();
+    session.polling = Polling { timeout: Duration::from_secs(60), interval: Duration::from_millis(10) };
+    world.fake.state.lock().unwrap().hold_receipts = true;
+    let cancel = session.cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.cancel();
+    });
+    let started = std::time::Instant::now();
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    canceller.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+    assert_eq!(error.msg().code, "chain.waitCancelled");
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1, "broadcast before the cancel");
+    assert!(error.message().contains("already broadcast and may still be confirmed"), "{}", error.message());
+    assert!(world.fake.state.lock().unwrap().reports.is_empty());
+}
+

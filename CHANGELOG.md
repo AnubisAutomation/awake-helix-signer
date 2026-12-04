@@ -11,6 +11,12 @@
   builds carry Firebase's settings only when built with
   HELIX_GOOGLE_SERVICES_JSON (never in the repository).
 - **A bundle's account is watched too** (it was not in 0.8.0 and 0.8.1).
+- **A spinner and Cancel while signing.** A signing that hangs (a slow chain
+  or website) no longer locks the app: Cancel stops it when the current step
+  ends (at most about 30 s). Cancelled before the broadcast, nothing is sent;
+  after it, the app stops waiting and says the transaction may still be
+  confirmed (with its hash). Grants' Cancel stops the revocation in flight
+  the same way. The core's `Session.cancel` (shared by its clones) does it.
 - **No "load the key" while signing.** The key is in use while a plan is
   signed (and wiped afterwards), so the signing and grants panels no longer
   ask for it then; Grants waits for the signing instead of refusing "wait

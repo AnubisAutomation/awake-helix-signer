@@ -264,6 +264,7 @@ pub struct Session {                             // Clone; nothing is signed yet
     pub state: AccountState, pub summary: Summary, pub api: Option<String>, pub token: Option<String>,
     pub transport: Transport, pub polling: chain::Polling /* receipt wait */, pub report_delay: Duration,
     pub replace_foreign: Option<String>,         // the other platform's delegation the owner confirmed replacing
+    pub cancel: Cancel,                          // session.cancel.cancel() stops the signing at its next step (before the broadcast: nothing sent; after it: no longer waits)
 }
 impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "REVOKE" | "RESTORE"
                pub fn owner(&self) -> Address; pub fn grant(&self) -> Option<&GrantPlan>;

@@ -112,6 +112,9 @@ export const zhHant: Dictionary = {
   "core.app.noBiometricConfirm": "請再用指紋或 Face ID 確認一次，或輸入確認字來簽署。",
   "sign.mustType": "請準確輸入 {word} 才能簽署。",
   "sign.signing": "正在簽署並廣播…",
+  "sign.cancel": "取消",
+  "sign.cancelling": "正在取消…",
+  "sign.cancelNote": "會在目前這一步結束時停止（最多約 30 秒）。交易還沒送出就不會送出；已經送出的交易仍可能上鏈。",
   "result.done": "完成：交易 {tx}（區塊 {block}）。",
   "result.reported": "已通知網站。",
   "result.onChain": "工作台會在鏈上偵測到它。",
@@ -152,7 +155,7 @@ export const zhHant: Dictionary = {
   "grants.finished": "已撤銷 {done} / {total} 筆授權。",
   "grants.finishedCancelled": "已撤銷 {done} / {total} 筆授權。已取消；其餘授權未受影響。",
   "grants.cancelled": "已取消；沒有簽署任何東西。",
-  "grants.stopping": "目前這筆交易完成後就會停止…",
+  "grants.stopping": "正在取消…已經送出的交易仍可能上鏈。",
   "grants.select": "選取授權 {grant}",
 
   "computer.links": "網站的計畫代碼會在本程式開啟（{handler}）。",
@@ -547,6 +550,9 @@ export const zhHant: Dictionary = {
   "core.app.nothingToSign": "這個帳戶已經連結到 Anubis Automation，不需要簽署。",
   "core.app.confirmReplace": "這個帳戶正連結到其他平台：請先勾選確認框，解除那個平台的連結。",
   "core.push.noPlan": "沒有可用來登記這台裝置的計畫代碼。",
+  "core.flow.cancelled": "已取消：沒有送出任何交易。",
+  "core.chain.waitCancelled": "已停止等待交易 {tx}：它已經送出，仍可能上鏈。請到 https://browser.anubispace.org 查看；上鏈後網站也會顯示。",
+  "core.log.reportCancelled": "已取消，還沒通知網站；交易已在鏈上確認，工作台會從鏈上偵測到。",
   "core.app.watchSaveFailed": "無法儲存要檢查的帳戶清單。",
   "core.app.openFailed": "無法開啟網站。",
 

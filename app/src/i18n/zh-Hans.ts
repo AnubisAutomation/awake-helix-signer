@@ -112,6 +112,9 @@ export const zhHans: Dictionary = {
   "core.app.noBiometricConfirm": "请再用指纹或 Face ID 确认一次，或输入确认词来签名。",
   "sign.mustType": "请准确输入 {word} 才能签名。",
   "sign.signing": "正在签名并广播…",
+  "sign.cancel": "取消",
+  "sign.cancelling": "正在取消…",
+  "sign.cancelNote": "会在当前这一步结束时停止（最多约 30 秒）。交易还没发送就不会发送；已经发送的交易仍可能上链。",
   "result.done": "完成：交易 {tx}（区块 {block}）。",
   "result.reported": "已通知网站。",
   "result.onChain": "工作台会在链上检测到它。",
@@ -152,7 +155,7 @@ export const zhHans: Dictionary = {
   "grants.finished": "已撤销 {done} / {total} 条授权。",
   "grants.finishedCancelled": "已撤销 {done} / {total} 条授权。已取消；其余授权未受影响。",
   "grants.cancelled": "已取消；没有签名任何内容。",
-  "grants.stopping": "当前这笔交易完成后就会停止…",
+  "grants.stopping": "正在取消…已经发送的交易仍可能上链。",
   "grants.select": "选择授权 {grant}",
 
   "computer.links": "网站的计划代码会在本程序打开（{handler}）。",
@@ -547,6 +550,9 @@ export const zhHans: Dictionary = {
   "core.app.nothingToSign": "这个账户已经连接到 Anubis Automation，不需要签名。",
   "core.app.confirmReplace": "这个账户正连接到其他平台：请先勾选确认框，解除那个平台的连接。",
   "core.push.noPlan": "没有可用来登记这台设备的计划代码。",
+  "core.flow.cancelled": "已取消：没有发送任何交易。",
+  "core.chain.waitCancelled": "已停止等待交易 {tx}：它已经发送，仍可能上链。请到 https://browser.anubispace.org 查看；上链后网站也会显示。",
+  "core.log.reportCancelled": "已取消，还没通知网站；交易已在链上确认，工作台会从链上检测到。",
   "core.app.watchSaveFailed": "无法保存要检查的账户列表。",
   "core.app.openFailed": "无法打开网站。",
 

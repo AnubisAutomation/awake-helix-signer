@@ -43,6 +43,15 @@ export function show(element: HTMLElement, visible: boolean): void {
   element.hidden = !visible;
 }
 
+/** A button's label, with a spinner while its work runs (aria-busy). */
+export function busyLabel(button: HTMLButtonElement, text: string, busy: boolean): void {
+  const spinning = button.firstElementChild?.classList.contains("spinner") ?? false;
+  if (busy && !spinning) button.replaceChildren(h("span", { class: "spinner", "aria-hidden": "true" }), text);
+  else if (busy) button.lastChild!.textContent = text;
+  else if (button.textContent !== text || spinning) button.textContent = text;
+  button.setAttribute("aria-busy", String(busy));
+}
+
 function entryLines(entry: LogEntry): HTMLElement[] {
   if ("summary" in entry) {
     return summaryLines(entry.summary).map((line) =>

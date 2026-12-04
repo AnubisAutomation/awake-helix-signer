@@ -88,6 +88,8 @@ export interface Store {
   link: LinkView | null;
   key: KeyView | null;
   keyBusy: boolean;
+  /** Cancel was pressed while signing: the signing stops at its next step. */
+  signCancelling: boolean;
   keyForm: KeyForm;
   request: RequestState;
   grants: GrantsState;
@@ -136,6 +138,7 @@ export const store: Store = {
   link: null,
   key: null,
   keyBusy: false,
+  signCancelling: false,
   keyForm: { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true },
   request: initialRequest,
   grants: initialGrants,
@@ -828,6 +831,7 @@ export async function sign(word: string, biometric = false): Promise<boolean> {
     if (store.request.phase !== "verified" || store.request.session !== session || editorDirty() || store.duration.pending) return false;
   }
   dispatchRequest({ type: "sign" });
+  store.signCancelling = false;
   say(note("sign.signing"), "plan");
   changed();
   try {
@@ -845,7 +849,20 @@ export async function sign(word: string, biometric = false): Promise<boolean> {
   } catch (error) {
     await requestFailed(error as CommandError);
     return false;
+  } finally {
+    store.signCancelling = false;
+    changed();
   }
+}
+
+/** Cancel the signing in progress: it stops when its current step ends (before the
+ * broadcast nothing is sent; after it the receipt is no longer awaited). */
+export async function cancelSigning(): Promise<void> {
+  if (store.request.phase !== "signing" || store.signCancelling) return;
+  store.signCancelling = true;
+  say(note("sign.cancelling"), "plan");
+  changed();
+  await api.cancelSign().catch(() => false);
 }
 
 // ----------------------------------------------------------------- grants

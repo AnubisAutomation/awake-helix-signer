@@ -341,6 +341,7 @@ export class FakeBackend implements Transport {
       this.pending = [];
       return null;
     },
+    cancel_sign: () => false,
     vault_status: () => structuredClone(this.vault),
     remember_key: ({ password, prompt }) => {
       if (!this.key) throw { kind: "nokey", message: "Unlock your key first.", msg: m("app.noKey", "Unlock your key first.") } satisfies CommandError;

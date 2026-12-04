@@ -179,6 +179,13 @@ pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Opt
     .await
 }
 
+/// Cancel the signing in progress: it stops at its next step (before the
+/// broadcast nothing is sent; after it the receipt is no longer awaited).
+#[tauri::command]
+pub fn cancel_sign(state: State<'_, AppState>) -> bool {
+    state.controller.cancel_signing()
+}
+
 // ------------------------------------------------- watched accounts
 
 #[tauri::command]

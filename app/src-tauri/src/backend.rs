@@ -123,6 +123,9 @@ pub trait Core: Send + Sync + 'static {
     fn forget_push(&self, _api: &str, _token: &str) -> Result<(), CommandError> {
         Ok(())
     }
+    /// Stop a signing of this session at its next step (Cancel): before the
+    /// broadcast nothing is sent; after it the receipt is no longer awaited.
+    fn cancel(&self, _session: &Self::Session) {}
 }
 
 // ------------------------------------------------------------------ real core
@@ -489,6 +492,10 @@ impl Core for RealCore {
 
     fn forget_push(&self, api: &str, token: &str) -> Result<(), CommandError> {
         core::forget_push(api, token, &self.transport).map_err(|error| refusal(&error))
+    }
+
+    fn cancel(&self, session: &Self::Session) {
+        session.cancel.cancel();
     }
 }
 

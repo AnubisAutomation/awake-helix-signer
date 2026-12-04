@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::address::Address;
-use crate::chain::{self, AccountKind, AccountState, Polling};
+use crate::chain::{self, AccountKind, AccountState, Cancel, Polling};
 use crate::constants::{self as c, Constants, GrantKind};
 use crate::custom::{check_answer, CustomizeRequest};
 use crate::error::{Error, ErrorKind, Result};
@@ -139,6 +139,8 @@ pub struct Session {
     /// The other platform's contract (lowercase) whose delegation the owner
     /// confirmed replacing; None: a foreign delegation is refused.
     pub replace_foreign: Option<String>,
+    /// Stops the signing between its steps (shared by the session's clones).
+    pub cancel: Cancel,
 }
 
 impl Session {
@@ -398,7 +400,16 @@ fn session(kind: PlanKind, plan: VerifiedPlan, rpc: Rpc, constants: &Constants, 
         polling: Polling::default(),
         report_delay: Duration::from_secs(2),
         replace_foreign: None,
+        cancel: Cancel::default(),
     }
+}
+
+/// Refused once the owner cancelled, before anything was broadcast.
+fn not_cancelled(current: &Session) -> Result<()> {
+    if current.cancel.is_cancelled() {
+        return Err(Error::coded(ErrorKind::Cancelled, msg!("flow.cancelled", "Cancelled: no transaction was sent.")));
+    }
+    Ok(())
 }
 
 /// Fetch and verify a grant plan; nothing is signed. An account delegated to
@@ -704,6 +715,7 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
     let owner = current.owner();
     let restore = matches!(current.plan, VerifiedPlan::Restore(_));
     let signed = (|| -> Result<(chain::SignedTransaction, AccountState)> {
+        not_cancelled(current)?;
         require_owner(Some(&material), &owner)?;
         let state = chain::account_state(rpc, &owner, constants)?;
         // Another platform's delegation is replaced only when the owner
@@ -753,6 +765,8 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
             ));
         }
         let signed = chain::sign_transaction(&material, constants, &owner, current.plan.data(), state.nonce, gas, max_fee, tip, authorization)?;
+        // The last moment a cancel keeps the transaction off the chain.
+        not_cancelled(current)?;
         Ok((signed, state))
     })();
     material.wipe();
@@ -766,7 +780,7 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
         log(&msg!("log.broadcasting", "Broadcasting type-{kind} transaction {tx} to {rpc} ...", kind = tx_type, tx = &tx_hash, rpc = rpc.url.as_str()));
         chain::broadcast(rpc, &signed.raw, &tx_hash)?;
         log(&msg!("log.waitingReceipt", "Waiting for the receipt ..."));
-        chain::wait_receipt(rpc, &tx_hash, current.polling)
+        chain::wait_receipt_until(rpc, &tx_hash, current.polling, &current.cancel)
     })()
     .map_err(|error| wrapped(error, with_transaction(&tx_hash)))?;
     Ok(Sent { tx_hash, tx_type, receipt, from_v1, replaced })
@@ -804,6 +818,14 @@ fn report_body(current: &Session, body: &Value, log: Log) -> (bool, String) {
     let attempts = 3;
     let mut failure: Option<Error> = None;
     for attempt in 0..attempts {
+        if current.cancel.is_cancelled() {
+            // Confirmed on chain already: only the report stops.
+            log(&msg!(
+                "log.reportCancelled",
+                "Cancelled before the website was told; the transaction is confirmed on chain and the dashboard detects it there."
+            ));
+            return (false, "cancelled".into());
+        }
         match http_json(current.transport.website.as_ref(), &url, "POST", Some(body), WEBSITE_TIMEOUT) {
             Ok(answer) => return (true, answer.get("status").map(py_str).unwrap_or_else(|| "ok".into())),
             Err(error) => {

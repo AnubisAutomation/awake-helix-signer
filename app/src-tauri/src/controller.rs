@@ -48,6 +48,8 @@ struct State<C: Core> {
     session: Option<C::Session>,
     /// The plan just signed (its code registers this device's push token).
     signed: Option<C::Session>,
+    /// The plan or revocation being signed now (Cancel reaches it).
+    signing: Option<C::Session>,
     site: Option<Arc<C::Site>>,
     listing: Option<ListingView>,
     pending: Vec<C::Session>,
@@ -88,6 +90,7 @@ impl<C: Core> Controller<C> {
                 keystore: None,
                 session: None,
                 signed: None,
+                signing: None,
                 site: None,
                 listing: None,
                 pending: Vec::new(),
@@ -352,9 +355,14 @@ impl<C: Core> Controller<C> {
             (session, key)
         };
         let log = self.log_to("request");
+        self.lock().signing = Some(session.clone());
         let result = self.core.execute(&session, key, replace_foreign, &log);
-        if result.is_ok() {
-            self.lock().signed = Some(session);
+        {
+            let mut state = self.lock();
+            state.signing = None;
+            if result.is_ok() {
+                state.signed = Some(session);
+            }
         }
         drop(busy);
         // Done or refused, the request ends and the key is gone.
@@ -499,7 +507,10 @@ impl<C: Core> Controller<C> {
             if self.cancel.load(Ordering::SeqCst) {
                 break;
             }
-            match self.core.execute_grant_revoke(session, &key, &site, &log) {
+            self.lock().signing = Some(session.clone());
+            let result = self.core.execute_grant_revoke(session, &key, &site, &log);
+            self.lock().signing = None;
+            match result {
                 Ok(result) => {
                     done += 1;
                     let grant = self.core.grant_of(session);
@@ -543,13 +554,31 @@ impl<C: Core> Controller<C> {
         Ok(RevokeOutcome { done, total, cancelled, listing, lines })
     }
 
-    /// Discard verified revocations, or stop after the current transaction.
+    /// Discard verified revocations, or stop: the transaction being signed
+    /// stops at its next step (not sent, or no longer awaited) and no other
+    /// one starts.
     pub fn grants_cancel(&self) {
         let mut state = self.lock();
         if !state.pending.is_empty() {
             state.pending.clear();
         } else if state.busy {
             self.cancel.store(true, Ordering::SeqCst);
+            if let Some(session) = &state.signing {
+                self.core.cancel(session);
+            }
+        }
+    }
+
+    /// Cancel the plan being signed (New grant's Cancel): it stops at its next
+    /// step. False when nothing is being signed.
+    pub fn cancel_signing(&self) -> bool {
+        let state = self.lock();
+        match &state.signing {
+            Some(session) => {
+                self.core.cancel(session);
+                true
+            }
+            None => false,
         }
     }
 

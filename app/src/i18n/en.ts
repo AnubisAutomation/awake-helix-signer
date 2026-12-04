@@ -112,6 +112,9 @@ export const en = {
   "core.app.noBiometricConfirm": "Confirm with your fingerprint or Face ID again, or type the word to sign.",
   "sign.mustType": "Type {word} exactly to sign.",
   "sign.signing": "Signing and broadcasting…",
+  "sign.cancel": "Cancel",
+  "sign.cancelling": "Cancelling…",
+  "sign.cancelNote": "It stops when the current step ends (at most about 30 s). A transaction not yet sent is not sent; one already sent may still be confirmed.",
   "result.done": "Done: transaction {tx} (block {block}).",
   "result.reported": "The website was notified.",
   "result.onChain": "The dashboard detects it on chain.",
@@ -152,7 +155,7 @@ export const en = {
   "grants.finished": "Revoked {done} of {total} grant(s).",
   "grants.finishedCancelled": "Revoked {done} of {total} grant(s). Cancelled; the others were not touched.",
   "grants.cancelled": "Cancelled; nothing was signed.",
-  "grants.stopping": "Stopping after the current transaction…",
+  "grants.stopping": "Cancelling… A transaction already sent may still be confirmed.",
   "grants.select": "Select grant {grant}",
 
   "computer.links": "Plan codes from the website open in this app ({handler}).",
@@ -547,6 +550,9 @@ export const en = {
   "core.app.nothingToSign": "This account is already connected to Anubis Automation; there is nothing to sign.",
   "core.app.confirmReplace": "This account is connected to another platform: tick the box to replace that connection first.",
   "core.push.noPlan": "No plan code to register this device with.",
+  "core.flow.cancelled": "Cancelled: no transaction was sent.",
+  "core.chain.waitCancelled": "Stopped waiting for transaction {tx}: it was already broadcast and may still be confirmed. Check it on https://browser.anubispace.org; the website shows it once it is mined.",
+  "core.log.reportCancelled": "Cancelled before the website was told; the transaction is confirmed on chain and the dashboard detects it there.",
   "core.app.watchSaveFailed": "Could not save the list of checked accounts.",
   "core.app.openFailed": "Could not open the website.",
 
