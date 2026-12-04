@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.2 (test build, 2026-12-04; not a GitHub release)
+
+- **The website's alerts reach the app.** After a grant, a bundle or a
+  restore, the app gives the website this device's push token with the plan
+  it just signed; a changed connection or a grant ending soon or ended is
+  then pushed to the phone (Firebase on Android with Google Play services,
+  APNs on a signed iPhone/iPad build), next to the app's own background
+  check. Turning the check off forgets the token on the website. Android
+  builds carry Firebase's settings only when built with
+  HELIX_GOOGLE_SERVICES_JSON (never in the repository).
+- **A bundle's account is watched too** (it was not in 0.8.0 and 0.8.1).
+
 ## 0.8.1 (test build, 2026-12-04; not a GitHub release)
 
 - **The app is a signing tool, not a wallet** (before the app stores). It no
