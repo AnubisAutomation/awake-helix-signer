@@ -130,13 +130,15 @@ export function restoreSession(from: "plain" | "v1" | "v2" | "other", previous =
   };
 }
 
-/** An auto top-up plan: turn on with limits, or turn off. */
-export function topUpSession(action: "enable" | "update" | "off", sent = "0"): SessionView {
+/** An auto top-up plan: turn on with limits, change them (`raises`: the website raises the weekly limit), or turn off. */
+export function topUpSession(action: "enable" | "update" | "off", sent = "0", raises = false): SessionView {
+  const wei = (dai: number) => (BigInt(dai) * 10n ** 18n).toString();
   const config = action === "off" ? null : {
-    gasWallet: "0x9C7d5D3F42c1E5ba1A8f2e1c7c0D6e3B5A4f2E10", amount: "20000000000000000000", belowBalance: "60000000000000000000",
-    minInterval: 43200, perWeek: 3, totalCap: "200000000000000000000", validUntil: 1826352000,
+    gasWallet: "0x9C7d5D3F42c1E5ba1A8f2e1c7c0D6e3B5A4f2E10", amount: wei(20), belowBalance: wei(60),
+    dailyCap: wei(40), weeklyCap: wei(raises ? 100 : 60), totalCap: wei(200), validUntil: 1826352000,
   };
   const room = config ? (BigInt(config.totalCap) - BigInt(sent)).toString() : "0";
+  const on = action !== "enable";
   return {
     kind: "topup",
     confirmWord: action === "off" ? "REVOKE" : "AUTHORIZE",
@@ -145,9 +147,13 @@ export function topUpSession(action: "enable" | "update" | "off", sent = "0"): S
       kind: "topup", signerVersion: "0.9.0", website: API, officialWebsite: true, chainId: 6714, rpcUrl: "https://rpc.anubispace.org",
       development: false, owner: OWNER, transaction: "self-call", balance: "1 DAI", grant: null, revoke: null, restore: null,
       topUp: {
-        action, facet: "0xBD2aFA323ADb32D4622f35cb405e06631e9f2648", codeHashVerified: true, config,
-        current: { routed: action === "enable" ? 0 : 5, on: action !== "enable", gasWallet: null, sent, totalCap: "0" },
-        room, worstWeek: config ? (BigInt(60) * 10n ** 18n < BigInt(room) ? (60n * 10n ** 18n).toString() : room) : "0",
+        action, source: "website", facet: "0xbeFCfE1fC63A53C473C21Af4B8F3C7AEaAe4D14e", codeHashVerified: true, config,
+        current: {
+          routed: on ? 5 : 0, on, gasWallet: on ? "0x9C7d5D3F42c1E5ba1A8f2e1c7c0D6e3B5A4f2E10" : null, amount: on ? wei(20) : "0",
+          belowBalance: on ? wei(60) : "0", dailyCap: on ? wei(40) : "0", weeklyCap: on ? wei(60) : "0", totalCap: on ? wei(200) : "0",
+          validUntil: on ? 1826352000 : 0, sent, usedDay: on ? wei(20) : "0", usedWeek: on ? wei(40) : "0", countWeek: on ? 2 : 0,
+        },
+        room, raisesDaily: false, raisesWeekly: raises, eightBound: false,
       },
     },
     editor: null,

@@ -117,7 +117,9 @@ pub fn attestation(owner: &Address, bot: &[u8; 16], session: &Address, signer: &
     })
 }
 
-/// An auto top-up plan as the website serves it; the gas wallet attested by `signer`.
+/// An auto top-up plan as the website serves it; the gas wallet attested by
+/// `signer`. An update leaves the total out (the call data keeps `config`'s,
+/// which a test sets to the chain's).
 pub fn top_up_plan(owner: &Address, action: &str, config: Option<&helix_signer_core::topup::TopUpConfig>, signer: &KeyMaterial) -> Value {
     use helix_signer_core::topup::{self, TopUpAction};
     let facet = Address::constant(topup::FACET);
@@ -138,9 +140,12 @@ pub fn top_up_plan(owner: &Address, action: &str, config: Option<&helix_signer_c
         let signature = signer.sign_digest(&digest).unwrap();
         plan["config"] = json!({
             "gasWallet": config.gas_wallet.to_checksum(), "amount": config.amount.to_string(),
-            "belowBalance": config.below_balance.to_string(), "minInterval": config.min_interval,
-            "perWeek": config.per_week, "totalCap": config.total_cap.to_string(), "validUntil": config.valid_until,
+            "belowBalance": config.below_balance.to_string(), "dailyCap": config.daily_cap.to_string(),
+            "weeklyCap": config.weekly_cap.to_string(), "validUntil": config.valid_until,
         });
+        if action == "enable" {
+            plan["config"]["totalCap"] = json!(config.total_cap.to_string());
+        }
         plan["gasWalletAttestation"] = json!({
             "version": 1, "chainId": 6714, "owner": owner.to_checksum(),
             "gasWallet": config.gas_wallet.to_checksum(), "signature": hex0x(&signature.to_bytes_65()),
@@ -326,9 +331,15 @@ pub type CustomizeAnswer = Box<dyn Fn(&Value, &Value) -> (u16, Value) + Send>;
 pub struct FakeTopUp {
     pub routed: bool,
     pub gas_wallet: Address,
-    pub total_cap: u128,
-    pub sent: u128,
     pub amount: u128,
+    pub below_balance: u128,
+    pub daily_cap: u128,
+    pub weekly_cap: u128,
+    pub total_cap: u128,
+    pub valid_until: u64,
+    pub sent: u128,
+    pub used_day: u128,
+    pub used_week: u128,
 }
 
 /// Chain and website state.
@@ -481,14 +492,25 @@ impl Fake {
                 let slot = params[1].as_str().unwrap_or_default().to_lowercase();
                 let base = U256::from_str_radix(&helix_signer_core::topup::STORAGE_SLOT[2..], 16).unwrap();
                 if let Some(top_up) = state.top_up.get(&owner) {
+                    let pair = |high: u128, low: u128| {
+                        let mut word = [0u8; 32];
+                        word[..16].copy_from_slice(&high.to_be_bytes());
+                        word[16..].copy_from_slice(&low.to_be_bytes());
+                        json!(hex0x(&word))
+                    };
                     if slot == format!("{base:#x}") {
-                        return Ok(json!(hex0x(&top_up.gas_wallet.word())));
+                        let mut word = top_up.gas_wallet.word();
+                        word[6..12].copy_from_slice(&top_up.valid_until.to_be_bytes()[2..]);
+                        return Ok(json!(hex0x(&word)));
+                    }
+                    if slot == format!("{:#x}", base + U256::from(1)) {
+                        return Ok(pair(top_up.below_balance, top_up.amount));
                     }
                     if slot == format!("{:#x}", base + U256::from(2)) {
-                        let mut word = [0u8; 32];
-                        word[..16].copy_from_slice(&top_up.sent.to_be_bytes());
-                        word[16..].copy_from_slice(&top_up.total_cap.to_be_bytes());
-                        return Ok(json!(hex0x(&word)));
+                        return Ok(pair(top_up.weekly_cap, top_up.daily_cap));
+                    }
+                    if slot == format!("{:#x}", base + U256::from(3)) {
+                        return Ok(pair(top_up.sent, top_up.total_cap));
                     }
                 }
                 for (table, base) in [(&state.policy, GrantKind::Policy), (&state.session, GrantKind::Session)] {
@@ -509,6 +531,11 @@ impl Fake {
                     return Ok(json!("0x"));
                 }
                 let data = params[0]["data"].as_str().unwrap_or_default().to_lowercase();
+                if data.starts_with(&c::selector("autoTopUpUsed()")) {
+                    let top_up = state.top_up.get(&owner).cloned().unwrap_or_default();
+                    let word = |value: u128| hex::encode(U256::from(value).to_be_bytes::<32>());
+                    return Ok(json!(format!("0x{}{}{}", word(top_up.used_day), word(top_up.used_week), word(1))));
+                }
                 if data.starts_with(&c::selector(helix_signer_core::topup::FACET_ADDRESS)) {
                     let routed = state.top_up.get(&owner).map(|top_up| top_up.routed).unwrap_or(false);
                     let facet = if routed { Address::constant(helix_signer_core::topup::FACET) } else { Address::default() };
@@ -531,9 +558,14 @@ impl Fake {
 /// Apply `autoTopUpConfigure` call data (selector and 7 words) like the facet.
 fn apply_configure(top_up: &mut FakeTopUp, data: &[u8]) {
     let word_at = |index: usize| &data[4 + 32 * index..4 + 32 * (index + 1)];
+    let value = |index: usize| u128::from_be_bytes(word_at(index)[16..].try_into().unwrap());
     top_up.gas_wallet = Address(word_at(0)[12..].try_into().unwrap());
-    top_up.amount = u128::from_be_bytes(word_at(1)[16..].try_into().unwrap());
-    top_up.total_cap = u128::from_be_bytes(word_at(5)[16..].try_into().unwrap());
+    top_up.amount = value(1);
+    top_up.below_balance = value(2);
+    top_up.daily_cap = value(3);
+    top_up.weekly_cap = value(4);
+    top_up.total_cap = value(5);
+    top_up.valid_until = value(6) as u64;
 }
 
 fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
@@ -617,8 +649,8 @@ fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
         }
     } else if to == sender && delegated && data_hex.starts_with(&c::selector("autoTopUpOff()")) {
         if let Some(top_up) = state.top_up.get_mut(&to) {
-            top_up.gas_wallet = Address::default();
-            top_up.total_cap = 0;
+            let (routed, sent) = (top_up.routed, top_up.sent);
+            *top_up = FakeTopUp { routed, sent, ..FakeTopUp::default() };
         }
     } else if to == sender && delegated && (data_hex.starts_with(&c::revoke_selector(GrantKind::Policy)) || data_hex.starts_with(&c::revoke_selector(GrantKind::Session))) {
         let grant = format!("0x{}", &data_hex[10..]);

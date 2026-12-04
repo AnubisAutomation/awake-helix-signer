@@ -103,23 +103,48 @@ export interface TopUpConfigView {
   gasWallet: string;
   amount: string;
   belowBalance: string;
-  minInterval: number;
-  perWeek: number;
+  dailyCap: string;
+  weeklyCap: string;
   totalCap: string;
   validUntil: number;
+}
+
+/** What an account's auto top-up holds on chain (amounts in DAI wei). */
+export interface TopUpChainView {
+  routed: number;
+  on: boolean;
+  gasWallet: string | null;
+  amount: string;
+  belowBalance: string;
+  dailyCap: string;
+  weeklyCap: string;
+  totalCap: string;
+  validUntil: number;
+  /** Everything ever sent. */
+  sent: string;
+  /** Topped up in the last 24 hours. */
+  usedDay: string;
+  /** Topped up in the last 168 hours. */
+  usedWeek: string;
+  countWeek: number;
 }
 
 /** An auto top-up plan: what it does, what the account holds, the worst case. */
 export interface TopUpSummary {
   action: "enable" | "update" | "off";
+  /** The website's plan, or the owner's own change in the app. */
+  source: "website" | "app";
   facet: string;
   codeHashVerified: boolean;
   config: TopUpConfigView | null;
-  current: { routed: number; on: boolean; gasWallet: string | null; sent: string; totalCap: string };
+  current: TopUpChainView;
   /** DAI wei still allowed in all after signing. */
   room: string;
-  /** The most a week can send after signing, in DAI wei. */
-  worstWeek: string;
+  /** A website plan raises the daily / weekly limit. */
+  raisesDaily: boolean;
+  raisesWeekly: boolean;
+  /** The weekly limit is more than 8 top-ups can send. */
+  eightBound: boolean;
 }
 
 export interface Summary {

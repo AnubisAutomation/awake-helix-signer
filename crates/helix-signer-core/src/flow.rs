@@ -441,14 +441,16 @@ pub fn prepare_sign(
     let raw = fetch_plan(&api, token, transport)?;
     if raw.get("kind").and_then(Value::as_str) == Some("topup") {
         let (plan, state, current) = (|| -> Result<(crate::topup::TopUpPlan, AccountState, crate::topup::TopUpChain)> {
-            crate::topup::verify_top_up_plan(&raw, constants, None)?;
+            crate::topup::parse_top_up_plan(&raw, constants, None)?;
             log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));
             let chain_time = chain::check_chain(&rpc, constants)?;
-            let plan = crate::topup::verify_top_up_plan(&raw, constants, Some(chain_time.max(unix_now())))?;
-            require_owner(material, &plan.owner)?;
+            let now = chain_time.max(unix_now());
+            let parsed = crate::topup::parse_top_up_plan(&raw, constants, Some(now))?;
+            require_owner(material, &parsed.owner())?;
             crate::topup::check_facet(&rpc, constants)?;
-            let state = previewed_state(&rpc, &plan.owner, constants)?;
-            let current = crate::topup::read_chain(&rpc, &plan.owner, constants)?;
+            let state = previewed_state(&rpc, &parsed.owner(), constants)?;
+            let current = crate::topup::read_chain(&rpc, &parsed.owner(), constants)?;
+            let plan = crate::topup::bind_top_up_plan(parsed, &current, constants, now)?;
             crate::topup::check_against_chain(&plan, &state, &current)?;
             Ok((plan, state, current))
         })()
@@ -1046,6 +1048,42 @@ pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Re
         stopped_bots: Vec::new(),
         items: Vec::new(),
     })
+}
+
+/// Read an account's auto top-up (the app's Auto top-up section): its limits,
+/// what each window used and the DAI sent; None when it was never added.
+pub fn read_top_up(rpc_url: &str, constants: &Constants, owner: &Address, transport: &Transport) -> Result<Option<crate::topup::TopUpChain>> {
+    let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
+    let current = crate::topup::read_chain(&rpc, owner, constants).map_err(as_flow)?;
+    Ok((current.routed > 0).then_some(current))
+}
+
+/// The app's own change of the auto top-up limits (no website): the owner
+/// typed the values in the Auto top-up section, the total as what remains.
+pub fn prepare_app_top_up(
+    rpc_url: &str,
+    constants: &Constants,
+    owner: &Address,
+    edit: &crate::topup::AppEdit,
+    material: Option<&KeyMaterial>,
+    transport: &Transport,
+    log: Log,
+) -> Result<Session> {
+    let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
+    let (plan, state, current) = (|| -> Result<(crate::topup::TopUpPlan, AccountState, crate::topup::TopUpChain)> {
+        let chain_time = chain::check_chain(&rpc, constants)?;
+        require_owner(material, owner)?;
+        crate::topup::check_facet(&rpc, constants)?;
+        let state = previewed_state(&rpc, owner, constants)?;
+        let current = crate::topup::read_chain(&rpc, owner, constants)?;
+        let plan = crate::topup::app_top_up_plan(owner, &current, edit, chain_time.max(unix_now()))?;
+        crate::topup::check_against_chain(&plan, &state, &current)?;
+        Ok((plan, state, current))
+    })()
+    .map_err(as_flow)?;
+    log(&msg!("log.topUpEdit", "Auto top-up limits checked against the chain."));
+    let summary = crate::summary::top_up_summary(&plan, &current, &state, None, &rpc.url, constants);
+    Ok(session(PlanKind::TopUp, VerifiedPlan::TopUp(plan), rpc, constants, state, summary, None, None, transport))
 }
 
 /// Turn the auto top-up on, change it or turn it off, then check the

@@ -1181,14 +1181,13 @@ fn a_cancel_while_waiting_for_the_receipt_stops_waiting_and_names_the_transactio
 
 // ------------------------------------------------------------ auto top-up
 
-fn limits(world: &World) -> helix_signer_core::topup::TopUpConfig {
-    let _ = world;
+fn limits() -> helix_signer_core::topup::TopUpConfig {
     helix_signer_core::topup::TopUpConfig {
         gas_wallet: key("auto top-up: gas wallet").address(),
         amount: 20 * WAD,
         below_balance: 60 * WAD,
-        min_interval: 12 * 3600,
-        per_week: 3,
+        daily_cap: 40 * WAD,
+        weekly_cap: 60 * WAD,
         total_cap: 200 * WAD,
         valid_until: now() + 365 * 86400,
     }
@@ -1200,10 +1199,31 @@ fn connected() -> World {
     world
 }
 
+fn on_chain(config: &helix_signer_core::topup::TopUpConfig, sent: u128) -> FakeTopUp {
+    FakeTopUp {
+        routed: true,
+        gas_wallet: config.gas_wallet,
+        amount: config.amount,
+        below_balance: config.below_balance,
+        daily_cap: config.daily_cap,
+        weekly_cap: config.weekly_cap,
+        total_cap: config.total_cap,
+        valid_until: config.valid_until,
+        sent,
+        used_day: 20 * WAD,
+        used_week: 40 * WAD,
+    }
+}
+
+fn again(world: &World, plan: Value) {
+    world.fake.state.lock().unwrap().fetched.clear();
+    world.serve(plan);
+}
+
 #[test]
 fn turning_auto_top_up_on_adds_the_facet_with_the_limits_shown_in_one_self_call() {
     let world = connected();
-    let config = limits(&world);
+    let config = limits();
     world.serve(top_up_plan(&world.owner, "enable", Some(&config), &attestor()));
     let session = world.prepare().unwrap();
     assert_eq!(session.kind, helix_signer_core::PlanKind::TopUp);
@@ -1213,54 +1233,64 @@ fn turning_auto_top_up_on_adds_the_facet_with_the_limits_shown_in_one_self_call(
         "adding the reviewed auto top-up facet",
         "code hash verified",
         &format!("Recipient:   {} (your gas wallet, attested by the platform key)", config.gas_wallet),
-        "Amount:      20 DAI from this account per top-up",
-        "only while the gas wallet holds less than 60 DAI",
-        "at most once every 12 hour(s), at most 3 in any 7 days",
-        "at most 200 DAI in all, including the 0 DAI already sent: 200 DAI more at most",
-        "at most 60 DAI a week and 200 DAI in all leave this account",
+        "Top-up:      20 DAI from this account when the gas wallet holds less than 60 DAI",
+        "Daily limit: 40 DAI in any 24 hours",
+        "Weekly limit: 60 DAI in any 168 hours",
+        "Total left:  200 DAI more at most (0 DAI already sent)",
     ] {
         assert!(text.contains(fragment), "{fragment}\n{text}");
     }
-    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
-    assert!(outcome.reported);
+    assert!(!text.contains("WARNING"), "{text}");
+    flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!((sent[0].tx_type, sent[0].to), (2, world.owner), "an ordinary self-call, no new delegation");
-    assert_eq!(helix_signer_core::address::hex0x(&sent[0].data), helix_signer_core::address::hex0x(&helix_signer_core::topup::enable_calldata(&Address::constant(helix_signer_core::topup::FACET), &config)));
+    assert_eq!(
+        helix_signer_core::address::hex0x(&sent[0].data),
+        helix_signer_core::address::hex0x(&helix_signer_core::topup::enable_calldata(&Address::constant(helix_signer_core::topup::FACET), &config))
+    );
     let state = world.fake.state.lock().unwrap();
     let top_up = &state.top_up[&world.owner];
-    assert!(top_up.routed && top_up.gas_wallet == config.gas_wallet && top_up.total_cap == config.total_cap);
+    assert!(top_up.routed && top_up.gas_wallet == config.gas_wallet && top_up.total_cap == config.total_cap && top_up.daily_cap == config.daily_cap);
 }
 
 #[test]
-fn changing_the_limits_counts_what_was_sent_and_turning_off_asks_for_revoke() {
+fn a_website_change_keeps_the_total_and_warns_when_it_raises_a_limit() {
     let world = connected();
-    let config = limits(&world);
-    world.fake.state.lock().unwrap().top_up.insert(
-        world.owner,
-        FakeTopUp { routed: true, gas_wallet: config.gas_wallet, total_cap: 200 * WAD, sent: 150 * WAD, amount: 20 * WAD },
-    );
-    // A new total must leave room past the 150 already sent.
-    let mut tight = config.clone();
-    tight.total_cap = 160 * WAD;
-    world.serve(top_up_plan(&world.owner, "update", Some(&tight), &attestor()));
+    let config = limits();
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, on_chain(&config, 150 * WAD));
+    // A website plan that names a total is refused, whatever it is.
+    let mut raised = config.clone();
+    raised.weekly_cap = 100 * WAD;
+    let mut plan = top_up_plan(&world.owner, "update", Some(&raised), &attestor());
+    plan["config"]["totalCap"] = json!((200 * WAD).to_string());
+    again(&world, plan);
     let error = world.prepare().unwrap_err();
-    assert!(error.message().contains("leaves no room for one more top-up: 150 DAI were already sent"), "{}", error.message());
-    let mut more = config.clone();
-    more.total_cap = 400 * WAD;
-    world.fake.state.lock().unwrap().fetched.clear();
-    world.serve(top_up_plan(&world.owner, "update", Some(&more), &attestor()));
+    assert!(error.message().contains("may not set its total"), "{}", error.message());
+    // Without it: the chain's total stays, and the raise is flagged.
+    again(&world, top_up_plan(&world.owner, "update", Some(&raised), &attestor()));
     let session = world.prepare().unwrap();
     let text = session.summary_text();
-    assert!(text.contains("at most 400 DAI in all, including the 150 DAI already sent: 250 DAI more at most"), "{text}");
+    assert!(text.contains("WARNING:     the website raises the daily or weekly limit"), "{text}");
+    assert!(text.contains("Total left:  50 DAI more at most (150 DAI already sent)"), "{text}");
     flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
-    assert_eq!(world.fake.state.lock().unwrap().top_up[&world.owner].total_cap, 400 * WAD);
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!((state.top_up[&world.owner].weekly_cap, state.top_up[&world.owner].total_cap), (100 * WAD, 200 * WAD));
+}
 
-    world.fake.state.lock().unwrap().fetched.clear();
-    world.serve(top_up_plan(&world.owner, "off", None, &attestor()));
+#[test]
+fn a_website_change_cannot_move_the_recipient_and_off_asks_for_revoke() {
+    let world = connected();
+    let config = limits();
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, on_chain(&config, 0));
+    let mut moved = config.clone();
+    moved.gas_wallet = key("another wallet").address();
+    again(&world, top_up_plan(&world.owner, "update", Some(&moved), &attestor()));
+    assert!(world.prepare().unwrap_err().message().contains("may not change its recipient"));
+    again(&world, top_up_plan(&world.owner, "off", None, &attestor()));
     let session = world.prepare().unwrap();
     assert_eq!(session.confirm_word(), "REVOKE");
-    assert!(session.summary_text().contains("no more top-ups; the 150 DAI already sent stay counted"));
+    assert!(session.summary_text().contains("no more top-ups; the 0 DAI already sent stay counted"));
     flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
     let state = world.fake.state.lock().unwrap();
     assert_eq!(state.top_up[&world.owner].gas_wallet, Address::default());
@@ -1268,19 +1298,45 @@ fn changing_the_limits_counts_what_was_sent_and_turning_off_asks_for_revoke() {
 }
 
 #[test]
+fn the_app_changes_the_total_as_what_remains_without_the_website() {
+    let world = connected();
+    let config = limits();
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, on_chain(&config, 150 * WAD));
+    let current = flow::read_top_up(RPC, &constants(), &world.owner, &world.fake.transport()).unwrap().unwrap();
+    assert_eq!((current.sent, current.total_cap, current.used_day, current.used_week), (150 * WAD, 200 * WAD, 20 * WAD, 40 * WAD));
+    let edit = helix_signer_core::topup::AppEdit {
+        remaining: 300 * WAD,
+        daily_cap: 40 * WAD,
+        weekly_cap: 80 * WAD,
+        below_balance: 60 * WAD,
+        amount: 20 * WAD,
+    };
+    let session = flow::prepare_app_top_up(RPC, &constants(), &world.owner, &edit, Some(&world.key), &world.fake.transport(), &quiet).unwrap();
+    let text = session.summary_text();
+    assert!(text.contains("Total left:  300 DAI more at most (150 DAI already sent)"), "{text}");
+    assert!(!text.contains("WARNING"), "the owner's own change: {text}");
+    flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!((state.top_up[&world.owner].total_cap, state.top_up[&world.owner].weekly_cap), (450 * WAD, 80 * WAD));
+    assert!(state.requests.iter().all(|(_, path)| !path.contains("/report")), "nothing reported to a website");
+}
+
+#[test]
 fn a_top_up_plan_that_hides_anything_or_names_another_recipient_is_refused() {
     let world = connected();
-    let config = limits(&world);
+    let config = limits();
     let refused = |plan: Value| {
-        world.fake.state.lock().unwrap().fetched.clear();
-        world.serve(plan);
+        again(&world, plan);
         world.prepare().unwrap_err().message().to_string()
     };
     // Call data other than the limits shown (here: a larger amount).
     let mut plan = top_up_plan(&world.owner, "enable", Some(&config), &attestor());
     let mut bigger = config.clone();
-    bigger.amount = 199 * WAD;
-    plan["data"] = json!(helix_signer_core::address::hex0x(&helix_signer_core::topup::enable_calldata(&Address::constant(helix_signer_core::topup::FACET), &bigger)));
+    bigger.amount = 39 * WAD;
+    plan["data"] = json!(helix_signer_core::address::hex0x(&helix_signer_core::topup::enable_calldata(
+        &Address::constant(helix_signer_core::topup::FACET),
+        &bigger
+    )));
     assert!(refused(plan).contains("not exactly the auto top-up it describes"));
     // A recipient the platform key did not attest.
     assert!(refused(top_up_plan(&world.owner, "enable", Some(&config), &key("not the platform"))).contains("gas wallet attestation was signed by"));
@@ -1289,12 +1345,12 @@ fn a_top_up_plan_that_hides_anything_or_names_another_recipient_is_refused() {
     plan["facet"] = json!(Address::constant("0x000000000000000000000000000000000000dEaD").to_checksum());
     assert!(refused(plan).contains("only the reviewed facet"));
     // Limits the facet would refuse.
-    let mut fast = config.clone();
-    fast.min_interval = 60;
-    assert!(refused(top_up_plan(&world.owner, "enable", Some(&fast), &attestor())).contains("between 1 hour and 7 days"));
-    let mut many = config.clone();
-    many.per_week = 9;
-    assert!(refused(top_up_plan(&world.owner, "enable", Some(&many), &attestor())).contains("between 1 and 8"));
+    let mut daily = config.clone();
+    daily.daily_cap = 10 * WAD;
+    assert!(refused(top_up_plan(&world.owner, "enable", Some(&daily), &attestor())).contains("daily auto top-up limit is less than one top-up"));
+    let mut weekly = config.clone();
+    weekly.weekly_cap = 30 * WAD;
+    assert!(refused(top_up_plan(&world.owner, "enable", Some(&weekly), &attestor())).contains("weekly auto top-up limit is less than the daily limit"));
     // Turning on twice, or changing what was never added.
     world.fake.state.lock().unwrap().top_up.insert(world.owner, FakeTopUp { routed: true, ..FakeTopUp::default() });
     assert!(refused(top_up_plan(&world.owner, "enable", Some(&config), &attestor())).contains("already added"));
@@ -1309,9 +1365,7 @@ fn a_top_up_plan_that_hides_anything_or_names_another_recipient_is_refused() {
 #[test]
 fn auto_top_up_needs_an_account_connected_to_anubis_automation() {
     let world = world();
-    let config = limits(&world);
-    world.serve(top_up_plan(&world.owner, "enable", Some(&config), &attestor()));
+    world.serve(top_up_plan(&world.owner, "enable", Some(&limits()), &attestor()));
     let error = world.prepare().unwrap_err();
     assert!(error.message().contains("Authorize a bot first"), "{}", error.message());
 }
-

@@ -316,6 +316,8 @@ pub struct RestoreSummary {
 pub struct TopUpSummary {
     /// ``enable``, ``update`` or ``off``.
     pub action: crate::topup::TopUpAction,
+    /// ``website`` or ``app`` (the owner's own change in the app).
+    pub source: crate::topup::TopUpSource,
     /// The pinned facet.
     pub facet: Address,
     /// Whether its code hash was checked against the pinned one.
@@ -327,9 +329,12 @@ pub struct TopUpSummary {
     /// DAI still allowed in all after signing (wei; 0 when off).
     #[serde(serialize_with = "u256_decimal")]
     pub room: U256,
-    /// The most a week can send after signing (wei): per week × amount, at most the room.
-    #[serde(serialize_with = "u256_decimal")]
-    pub worst_week: U256,
+    /// A website plan raises the daily limit (warn).
+    pub raises_daily: bool,
+    /// A website plan raises the weekly limit (warn).
+    pub raises_weekly: bool,
+    /// The weekly limit is more than 8 top-ups can send (8 per 7 days bind first).
+    pub eight_bound: bool,
 }
 
 fn u256_decimal<S: serde::Serializer>(value: &U256, serializer: S) -> std::result::Result<S::Ok, S::Error> {
@@ -501,16 +506,6 @@ impl Summary {
     }
 }
 
-fn duration_words(seconds: u64) -> String {
-    if seconds % 86400 == 0 {
-        format!("{} day(s)", seconds / 86400)
-    } else if seconds % 3600 == 0 {
-        format!("{} hour(s)", seconds / 3600)
-    } else {
-        format!("{} minute(s)", seconds.div_ceil(60))
-    }
-}
-
 fn top_up_lines(top_up: &TopUpSummary, balance: &str) -> Vec<String> {
     let mut lines = vec![format!(
         "Contract:    {} (auto top-up facet, pinned{}",
@@ -521,25 +516,21 @@ fn top_up_lines(top_up: &TopUpSummary, balance: &str) -> Vec<String> {
     match &top_up.config {
         Some(config) => {
             lines.push(format!("Recipient:   {} (your gas wallet, attested by the platform key)", config.gas_wallet));
-            lines.push(format!("Amount:      {} DAI from this account per top-up", amount(&U256::from(config.amount), 18)));
-            lines.push(format!("When:        only while the gas wallet holds less than {}", dai(&U256::from(config.below_balance))));
             lines.push(format!(
-                "Limits:      at most once every {}, at most {} in any 7 days",
-                duration_words(config.min_interval),
-                config.per_week
+                "Top-up:      {} DAI from this account when the gas wallet holds less than {}",
+                amount(&U256::from(config.amount), 18),
+                dai(&U256::from(config.below_balance))
             ));
-            lines.push(format!(
-                "Total:       at most {} in all, including the {} already sent: {} more at most",
-                dai(&U256::from(config.total_cap)),
-                sent,
-                dai(&top_up.room)
-            ));
+            lines.push(format!("Daily limit: {} in any 24 hours", dai(&U256::from(config.daily_cap))));
+            lines.push(format!("Weekly limit: {} in any 168 hours", dai(&U256::from(config.weekly_cap))));
+            if top_up.raises_daily || top_up.raises_weekly {
+                lines.push("WARNING:     the website raises the daily or weekly limit; check the numbers before signing".into());
+            }
+            if top_up.eight_bound {
+                lines.push("Note:        at most 8 top-ups in any 7 days, so a week sends at most 8 x the amount".into());
+            }
+            lines.push(format!("Total left:  {} more at most ({} already sent)", dai(&top_up.room), sent));
             lines.push(format!("Ends:        {}", when(config.valid_until)));
-            lines.push(format!(
-                "Worst case:  even if the website were hacked, at most {} a week and {} in all leave this account, only to the gas wallet above",
-                dai(&top_up.worst_week),
-                dai(&top_up.room)
-            ));
         }
         None => {
             lines.push(format!("Turns off:   no more top-ups; the {sent} already sent stay counted"));
@@ -559,29 +550,30 @@ pub fn top_up_summary(
     rpc_url: &str,
     constants: &Constants,
 ) -> Summary {
-    use crate::topup::TopUpAction;
+    use crate::topup::{TopUpAction, TopUpSource};
     let mut summary = base(PlanKind::TopUp, plan.owner, state, api, rpc_url, constants);
     summary.transaction = match plan.action {
         TopUpAction::Enable => "ordinary self-call adding the reviewed auto top-up facet to this account and setting its limits (one diamondCut)".into(),
         TopUpAction::Update => "ordinary self-call changing the auto top-up limits".into(),
         TopUpAction::Off => "ordinary self-call turning the auto top-up off".into(),
     };
-    let (room, worst_week) = match &plan.config {
-        Some(config) => {
-            let room = U256::from(config.total_cap.saturating_sub(current.sent));
-            let week = U256::from(config.amount) * U256::from(config.per_week);
-            (room, week.min(room))
-        }
-        None => (U256::ZERO, U256::ZERO),
-    };
+    let room = plan.config.as_ref().map(|config| U256::from(config.total_cap.saturating_sub(current.sent))).unwrap_or(U256::ZERO);
+    let website_raise = |new: u128, old: u128| plan.source == TopUpSource::Website && current.on && new > old;
     summary.top_up = Some(TopUpSummary {
         action: plan.action,
+        source: plan.source,
         facet: constants.auto_top_up,
         code_hash_verified: constants.auto_top_up_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
         config: plan.config.clone(),
         current: current.clone(),
         room,
-        worst_week,
+        raises_daily: plan.config.as_ref().map(|config| website_raise(config.daily_cap, current.daily_cap)).unwrap_or(false),
+        raises_weekly: plan.config.as_ref().map(|config| website_raise(config.weekly_cap, current.weekly_cap)).unwrap_or(false),
+        eight_bound: plan
+            .config
+            .as_ref()
+            .map(|config| U256::from(config.weekly_cap) > U256::from(config.amount) * U256::from(crate::topup::HISTORY))
+            .unwrap_or(false),
     });
     summary
 }

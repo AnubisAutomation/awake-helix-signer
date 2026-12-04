@@ -132,13 +132,16 @@ export function summaryLines(summary: Summary): SummaryLine[] {
     line(topUp.codeHashVerified ? "summary.topUp.facetVerified" : "summary.topUp.facet", { facet: topUp.facet });
     const config = topUp.config;
     if (config) {
+      const used = topUp.current;
       line("summary.topUp.recipient", { wallet: config.gasWallet });
-      line("summary.topUp.amount", { amount: daiOf(config.amount) });
-      line("summary.topUp.when", { below: daiOf(config.belowBalance) });
-      line("summary.topUp.limits", { interval: intervalText(config.minInterval), perWeek: config.perWeek });
-      line("summary.topUp.total", { total: daiOf(config.totalCap), sent: daiOf(topUp.current.sent), room: daiOf(topUp.room) });
+      line("summary.topUp.rule", { amount: daiOf(config.amount), below: daiOf(config.belowBalance) });
+      line("summary.topUp.daily", { cap: daiOf(config.dailyCap), used: daiOf(used.usedDay) });
+      line("summary.topUp.weekly", { cap: daiOf(config.weeklyCap), used: daiOf(used.usedWeek) });
+      if (topUp.raisesDaily || topUp.raisesWeekly) line("summary.topUp.raised", {}, true);
+      if (topUp.eightBound) line("summary.topUp.eight", { max: daiOf((BigInt(config.amount) * 8n).toString()) });
+      line("summary.topUp.totalLeft", { room: daiOf(topUp.room), sent: daiOf(used.sent) });
       line("summary.topUp.ends", { when: formatWhen(config.validUntil) });
-      line("summary.topUp.worst", { week: daiOf(topUp.worstWeek), room: daiOf(topUp.room) }, true);
+      line("summary.topUp.worst", { daily: daiOf(config.dailyCap), weekly: daiOf(config.weeklyCap), room: daiOf(topUp.room) }, true);
     } else {
       line("summary.topUp.off", { sent: daiOf(topUp.current.sent) });
     }
@@ -181,11 +184,6 @@ export function daiOf(wei: string): string {
   const ten = (value % 10n ** 18n) / 10n ** 14n;
   const text = new Intl.NumberFormat(locale(), { maximumFractionDigits: 4 }).format(Number(whole) + Number(ten) / 10_000);
   return text;
-}
-
-/** An interval in hours or days. */
-export function intervalText(seconds: number): string {
-  return seconds % 86400 === 0 ? t("topup.days", { n: seconds / 86400 }) : t("topup.hours", { n: Math.round(seconds / 3600) });
 }
 
 export function shortHex(value: string): string {
@@ -241,15 +239,17 @@ export function plainSummary(summary: Summary): PlainSummary {
   if (topUp) {
     const config = topUp.config;
     if (!config) return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: t("summary.topUp.off", { sent: daiOf(topUp.current.sent) }) };
+    if (topUp.raisesDaily || topUp.raisesWeekly) warnings.push(t("summary.topUp.raised"));
     const facts = [
       fact("plain.label.account", summary.owner),
       fact("plain.label.topUpRecipient", config.gasWallet),
       fact("plain.label.topUpAmount", t("plain.topUpAmount", { amount: daiOf(config.amount), below: daiOf(config.belowBalance) }), false),
-      fact("plain.label.topUpLimits", t("plain.topUpLimits", { interval: intervalText(config.minInterval), perWeek: config.perWeek }), false),
+      fact("plain.label.topUpDaily", t("plain.topUpUsed", { cap: daiOf(config.dailyCap), used: daiOf(topUp.current.usedDay) }), false),
+      fact("plain.label.topUpWeekly", t("plain.topUpUsed", { cap: daiOf(config.weeklyCap), used: daiOf(topUp.current.usedWeek) }), false),
       fact("plain.label.topUpTotal", t("plain.topUpTotal", { room: daiOf(topUp.room), sent: daiOf(topUp.current.sent) }), false),
       fact("plain.label.until", formatWhen(config.validUntil), false),
     ];
-    return { warnings, facts, rules: [], note: t("summary.topUp.worst", { week: daiOf(topUp.worstWeek), room: daiOf(topUp.room) }) };
+    return { warnings, facts, rules: [], note: t("summary.topUp.worst", { daily: daiOf(config.dailyCap), weekly: daiOf(config.weeklyCap), room: daiOf(topUp.room) }) };
   }
   return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: "" };
 }
