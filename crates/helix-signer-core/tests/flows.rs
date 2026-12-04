@@ -1126,3 +1126,19 @@ fn a_bundle_edit_changes_every_grant_s_expiry_and_nothing_else() {
     let error = flow::customize(&updated, &CustomizeRequest::default(), &quiet).unwrap_err();
     assert!(error.message().contains("only the expiry"), "{}", error.message());
 }
+
+#[test]
+fn the_app_registers_its_push_token_with_the_plan_code_and_can_forget_it() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    flow::register_push(&session, "android", "fcm-token:abc", "zh-Hant").unwrap();
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.push_devices.len(), 1);
+    assert_eq!(state.push_devices[0].0, TOKEN);
+    assert_eq!(state.push_devices[0].1, json!({"platform": "android", "token": "fcm-token:abc", "language": "zh-Hant"}));
+    drop(state);
+    helix_signer_core::forget_push(API, "fcm-token:abc", &world.fake.transport()).unwrap();
+    assert_eq!(world.fake.state.lock().unwrap().forgotten_push, vec!["fcm-token:abc".to_string()]);
+}
+

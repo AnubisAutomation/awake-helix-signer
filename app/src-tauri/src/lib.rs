@@ -131,6 +131,10 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
         fn open(&self, url: &str) -> Result<(), String> {
             self.0.open_url(url)
         }
+        fn push_token(&self) -> Option<(String, String)> {
+            let push = self.0.push_token()?;
+            Some((push.platform, push.token?))
+        }
     }
     struct Missing;
     impl WatchStore for Missing {

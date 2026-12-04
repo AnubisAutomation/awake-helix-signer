@@ -173,7 +173,7 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     type("confirm-word", "ＡＵＴＨＯＲＩＺＥ");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false, language: "en" });
   });
 
   it("keeps the verified plan when the key is forgotten", async () => {
@@ -451,7 +451,7 @@ describe("Another platform's connection and restore", () => {
     type("confirm-word", "AUTHORIZE");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true, biometric: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true, biometric: false, language: "en" });
     expect(store.request.phase).toBe("done");
     // The account is checked from now on; a desktop never asks to notify.
     expect(store.watch?.entries.map((entry) => entry.address)).toEqual([OWNER]);
@@ -496,7 +496,7 @@ describe("Another platform's connection and restore", () => {
     $<HTMLInputElement>("foreign-confirm").click();
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true, biometric: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true, biometric: false, language: "en" });
     expect($("done-restored").hidden).toBe(false);
     expect($("done-restored").textContent).toContain("connected to Anubis Automation again");
   });
@@ -510,7 +510,7 @@ describe("Another platform's connection and restore", () => {
     type("confirm-word", "restore");
     expect($<HTMLButtonElement>("sign").disabled).toBe(false);
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false, biometric: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false, biometric: false, language: "en" });
   });
 
   it("has nothing to sign when the account is already connected", async () => {
@@ -578,7 +578,7 @@ describe("Biometrics instead of the typed word (phones)", () => {
     // Confirmed: signed without the word.
     await click("sign-biometric");
     expect(backend.prompts.at(-1)!.title).toBe("Confirm signing and broadcasting (AUTHORIZE)");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: true });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: true, language: "en" });
     expect(store.request.phase).toBe("done");
   });
 
@@ -589,7 +589,7 @@ describe("Biometrics instead of the typed word (phones)", () => {
     expect($("sign-biometric").textContent).toBe("Sign and broadcast with your fingerprint");
     type("confirm-word", "AUTHORIZE");
     await click("sign");
-    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false });
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false, language: "en" });
     expect(store.request.phase).toBe("done");
   });
 

@@ -63,6 +63,13 @@ fi
 node scripts/android-signing.mjs src-tauri/gen/android
 # Keep rules the generated project lacks (ML Kit for the QR scanner): its release build reads every app/**/*.pro.
 cp android/proguard-anubisauto.pro src-tauri/gen/android/app/proguard-anubisauto.pro
+# The Firebase settings (push alerts from the website), only when build.sh got them.
+firebase_values=src-tauri/gen/android/app/src/main/res/values/google-services.xml
+if [ -n "${HELIX_GOOGLE_SERVICES_JSON:-}" ] && [ -r "$HELIX_GOOGLE_SERVICES_JSON" ]; then
+  node scripts/firebase-values.mjs "$HELIX_GOOGLE_SERVICES_JSON" "$firebase_values" "$IDENTIFIER"
+else
+  rm -f "$firebase_values"
+fi
 # Tauri's template enables Gradle's configuration cache, which runs the per-ABI
 # Rust tasks in parallel; the two `android-studio-script` runs then race on
 # jniLibs and an ABI's library can be missing from the APK. Build them in turn.

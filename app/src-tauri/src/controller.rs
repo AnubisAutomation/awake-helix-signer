@@ -46,6 +46,8 @@ struct State<C: Core> {
     /// what "remember this key" saves on desktop), None for other sources.
     keystore: Option<String>,
     session: Option<C::Session>,
+    /// The plan just signed (its code registers this device's push token).
+    signed: Option<C::Session>,
     site: Option<Arc<C::Site>>,
     listing: Option<ListingView>,
     pending: Vec<C::Session>,
@@ -85,6 +87,7 @@ impl<C: Core> Controller<C> {
                 key: None,
                 keystore: None,
                 session: None,
+                signed: None,
                 site: None,
                 listing: None,
                 pending: Vec::new(),
@@ -350,10 +353,28 @@ impl<C: Core> Controller<C> {
         };
         let log = self.log_to("request");
         let result = self.core.execute(&session, key, replace_foreign, &log);
+        if result.is_ok() {
+            self.lock().signed = Some(session);
+        }
         drop(busy);
         // Done or refused, the request ends and the key is gone.
         self.end_request();
         result
+    }
+
+    /// Register this device's push token with the plan just signed (a grant,
+    /// a bundle or a restore): the website's alerts then reach the app.
+    pub fn register_push(&self, platform: &str, token: &str, language: &str) -> CommandResult<()> {
+        let signed = self.lock().signed.clone();
+        match signed {
+            Some(session) => self.core.register_push(&session, platform, token, language),
+            None => Ok(()),
+        }
+    }
+
+    /// Ask the website to forget this device's push token.
+    pub fn forget_push(&self, token: &str) -> CommandResult<()> {
+        self.core.forget_push(&self.api(), token)
     }
 
     // ------------------------------------------------------------ grants

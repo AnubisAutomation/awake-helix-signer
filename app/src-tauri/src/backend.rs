@@ -114,6 +114,15 @@ pub trait Core: Send + Sync + 'static {
         -> Result<RevokeDone, CommandError>;
 
     fn ping(&self, link: &LinkInfo) -> Result<PingView, CommandError>;
+    /// Give the website this device's push token with a signed plan's code,
+    /// so the owner's alerts reach the app too (APNs, Firebase).
+    fn register_push(&self, _session: &Self::Session, _platform: &str, _token: &str, _language: &str) -> Result<(), CommandError> {
+        Ok(())
+    }
+    /// Ask the website to forget this device's push token (alerts turned off).
+    fn forget_push(&self, _api: &str, _token: &str) -> Result<(), CommandError> {
+        Ok(())
+    }
 }
 
 // ------------------------------------------------------------------ real core
@@ -472,6 +481,14 @@ impl Core for RealCore {
     fn ping(&self, link: &LinkInfo) -> Result<PingView, CommandError> {
         let result = core::send_ping(&link.api, &link.token, self.transport.website.as_ref()).map_err(|error| refusal(&error))?;
         Ok(PingView { version: result.version, os: result.os, arch: result.arch, api: result.api })
+    }
+
+    fn register_push(&self, session: &Self::Session, platform: &str, token: &str, language: &str) -> Result<(), CommandError> {
+        core::register_push(session, platform, token, language).map_err(|error| refusal(&error))
+    }
+
+    fn forget_push(&self, api: &str, token: &str) -> Result<(), CommandError> {
+        core::forget_push(api, token, &self.transport).map_err(|error| refusal(&error))
     }
 }
 

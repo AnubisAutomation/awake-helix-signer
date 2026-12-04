@@ -519,8 +519,8 @@ export const en = {
   "watch.stopConfirm": "Stop checking {address}? You will not be told when another platform changes its connection.",
   "settings.watch": "Account connection checks",
   "settings.watchToggle": "Check account connections in the background",
-  "settings.watchHelpPhone": "This device checks every few minutes whether these accounts are still connected to Anubis Automation, and notifies you when another platform changes that. Only the account addresses are kept here, never a key.",
-  "settings.watchHelpIos": "Your iPhone checks in the background when iOS allows it (not on a fixed schedule) and every time you open this app, and notifies you when another platform changes a connection. Only the account addresses are kept here, never a key.",
+  "settings.watchHelpPhone": "This device checks every few minutes whether these accounts are still connected to Anubis Automation, and notifies you when another platform changes that. Only the account addresses are kept here, never a key. After you sign a grant, the website also pushes its alerts to this device: a changed connection, a grant ending soon or ended.",
+  "settings.watchHelpIos": "Your iPhone checks in the background when iOS allows it (not on a fixed schedule) and every time you open this app, and notifies you when another platform changes a connection. Only the account addresses are kept here, never a key. After you sign a grant, the website also pushes its alerts to this device: a changed connection, a grant ending soon or ended.",
   "settings.watchHelpDesktop": "This computer checks whenever you open this app or switch to its window, and shows a notice here. Only the account addresses are kept, never a key.",
   "settings.watchEmpty": "No account is checked yet. An account is added when you authorize a bot or restore its connection in this app.",
   "settings.watchRemove": "Remove",
@@ -544,6 +544,7 @@ export const en = {
   "core.log.confirmedRestore": "Confirmed in block {block}: the account is connected to Anubis Automation again (delegated to the version 2 Diamond); its stored grants act again.",
   "core.app.nothingToSign": "This account is already connected to Anubis Automation; there is nothing to sign.",
   "core.app.confirmReplace": "This account is connected to another platform: tick the box to replace that connection first.",
+  "core.push.noPlan": "No plan code to register this device with.",
   "core.app.watchSaveFailed": "Could not save the list of checked accounts.",
   "core.app.openFailed": "Could not open the website.",
 

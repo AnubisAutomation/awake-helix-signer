@@ -72,6 +72,13 @@ impl<R: Runtime> Accountwatch<R> {
         self.0.run_mobile_plugin::<Granted>("requestPermission", ()).map(|answer| answer.granted).unwrap_or(false)
     }
 
+    /// This device's push token, when the platform gave one (Firebase on
+    /// Android with Google Play services and the app's Firebase settings; APNs
+    /// on a signed iPhone/iPad build); asks for one when there is none yet.
+    pub fn push_token(&self) -> Option<crate::PushToken> {
+        self.0.run_mobile_plugin::<crate::PushToken>("pushToken", ()).ok().filter(|push| push.token.as_deref().is_some_and(|token| !token.is_empty()))
+    }
+
     /// Open a web page in the system browser.
     pub fn open_url(&self, url: &str) -> Result<(), String> {
         self.0.run_mobile_plugin::<serde_json::Value>("openUrl", Url { url }).map(|_| ()).map_err(|error| error.to_string())

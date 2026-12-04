@@ -1,4 +1,5 @@
-// "Check account connections" on iOS (best effort, no push server): the
+// "Check account connections" on iOS (best effort; the website also pushes its
+// alerts through APNs to a signed build that registered, bots.app_push): the
 // watched accounts (addresses and their last seen state; never a key) are kept
 // in the app's user defaults; a BGAppRefreshTask reads each account's code when
 // iOS lets it run, and an account that was delegated to one of the reviewed
@@ -7,6 +8,7 @@
 // checks again whenever it comes to the foreground.
 import BackgroundTasks
 import Foundation
+import ObjectiveC
 import SwiftRs
 import Tauri
 import UIKit
@@ -51,6 +53,45 @@ enum AccountWatch {
   private static var registered = false
 
   static var defaults: UserDefaults { UserDefaults.standard }
+  /// The APNs token of this install (the website pushes its alerts to it, bots.app_push).
+  static let pushToken = "anubisauto-signer.accountwatch.pushToken"
+  private static var hooked = false
+
+  /// Keep the APNs device token. iOS hands it to the app delegate only, and
+  /// Tauri's delegate does not pass it on, so this adds
+  /// application(_:didRegisterForRemoteNotificationsWithDeviceToken:) to the
+  /// delegate's class (calling the one it had, if any). Main thread, once.
+  static func catchPushToken() {
+    guard !hooked, let delegate = UIApplication.shared.delegate else { return }
+    hooked = true
+    let owner: AnyClass = type(of: delegate)
+    let selector = #selector(UIApplicationDelegate.application(_:didRegisterForRemoteNotificationsWithDeviceToken:))
+    typealias Handler = @convention(c) (AnyObject, Selector, UIApplication, Data) -> Void
+    let method = class_getInstanceMethod(owner, selector)
+    let previous: Handler? = method.map { unsafeBitCast(method_getImplementation($0), to: Handler.self) }
+    let block: @convention(block) (AnyObject, UIApplication, Data) -> Void = { this, application, token in
+      defaults.set(token.map { String(format: "%02x", $0) }.joined(), forKey: pushToken)
+      previous?(this, selector, application, token)
+    }
+    let implementation = imp_implementationWithBlock(block)
+    if let method = method {
+      method_setImplementation(method, implementation)
+    } else {
+      class_addMethod(owner, selector, implementation, "v@:@@")
+    }
+  }
+
+  /// Ask APNs for a token once notifications are allowed (a signed build with
+  /// the aps-environment entitlement gets one; others are refused quietly).
+  static func registerForPush() {
+    DispatchQueue.main.async {
+      catchPushToken()
+      UNUserNotificationCenter.current().getNotificationSettings { settings in
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+      }
+    }
+  }
 
   // Before 0.8.1 this plugin was "walletwatch" ("wallet" was taken out of the
   // app's names): its keys and background task had that name. migrate() moves
@@ -234,6 +275,19 @@ class AccountwatchPlugin: Plugin, UNUserNotificationCenterDelegate {
     ) { _ in AccountWatch.schedule() }
   }
 
+  // After launch (the app delegate exists): catch the APNs token.
+  @objc public override func load(webview: WKWebView) {
+    super.load(webview: webview)
+    AccountWatch.registerForPush()
+  }
+
+  /// This install's APNs token, or none yet (it is asked for again).
+  @objc public func pushToken(_ invoke: Invoke) {
+    let stored = AccountWatch.defaults.string(forKey: AccountWatch.pushToken)
+    AccountWatch.registerForPush()
+    invoke.resolve(["platform": "ios", "token": stored as Any])
+  }
+
   @objc public func configure(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ConfigureArgs.self)
     let defaults = AccountWatch.defaults
@@ -265,6 +319,7 @@ class AccountwatchPlugin: Plugin, UNUserNotificationCenterDelegate {
 
   @objc public func requestPermission(_ invoke: Invoke) {
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+      if granted { AccountWatch.registerForPush() }
       invoke.resolve(["granted": granted])
     }
   }

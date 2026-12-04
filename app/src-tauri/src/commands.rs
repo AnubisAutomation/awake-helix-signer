@@ -148,9 +148,10 @@ pub async fn customize(state: State<'_, AppState>, request: Value) -> CommandRes
 /// `biometric`: the owner confirmed with the device's biometrics
 /// (`confirm_biometric`, phones) instead of typing the word.
 #[tauri::command]
-pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Option<bool>, biometric: Option<bool>) -> CommandResult<SignResult> {
+pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Option<bool>, biometric: Option<bool>, language: Option<String>) -> CommandResult<SignResult> {
     let watch = Arc::clone(&state.watch);
     let vault = Arc::clone(&state.vault);
+    let pusher = Arc::clone(&state.controller);
     work(Arc::clone(&state.controller), move |controller| {
         let replace = replace_foreign.unwrap_or(false);
         let result = if biometric.unwrap_or(false) {
@@ -161,9 +162,17 @@ pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Opt
         } else {
             controller.sign_replacing(&word, replace)?
         };
-        if result.kind == "grant" || result.kind == "restore" {
+        if matches!(result.kind.as_str(), "grant" | "bundle" | "restore") {
             // Not watching it is no reason to fail what was signed.
             let _ = watch.add(&result.owner);
+            // The website's alerts reach this device too (APNs, Firebase): its
+            // token goes with the plan just signed, off the window's path.
+            let language = language.unwrap_or_default();
+            std::thread::spawn(move || {
+                if let Some((platform, token)) = watch.push_token() {
+                    let _ = pusher.register_push(&platform, &token, &language);
+                }
+            });
         }
         Ok(result)
     })
@@ -188,7 +197,16 @@ pub async fn watch_check(state: State<'_, AppState>) -> CommandResult<WatchView>
 #[tauri::command]
 pub async fn watch_set_enabled(state: State<'_, AppState>, enabled: bool) -> CommandResult<WatchView> {
     let watch = Arc::clone(&state.watch);
-    tauri::async_runtime::spawn_blocking(move || watch.set_enabled(enabled))
+    let controller = Arc::clone(&state.controller);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !enabled {
+            // Off: the website stops pushing to this device as well.
+            if let Some((_, token)) = watch.device_push_token() {
+                let _ = controller.forget_push(&token);
+            }
+        }
+        watch.set_enabled(enabled)
+    })
         .await
         .map_err(|error| CommandError::io(format!("worker failed: {error}")))?
 }

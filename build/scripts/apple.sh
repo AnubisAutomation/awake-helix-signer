@@ -127,6 +127,17 @@ if ! ls -d src-tauri/gen/apple/*.xcodeproj > /dev/null 2>&1 ||
   npx tauri ios init --ci
 fi
 if [ "$signing" = signed ]; then
+  # The website's alerts arrive through APNs (bots.app_push): a signed build
+  # carries the aps-environment entitlement (development for this debugging
+  # export; App Store builds get production). The App ID needs Push
+  # Notifications turned on. An unsigned IPA has none and gets no pushes.
+  entitlements=$(ls src-tauri/gen/apple/*_iOS/*_iOS.entitlements 2> /dev/null | head -n 1)
+  if [ -n "$entitlements" ]; then
+    /usr/libexec/PlistBuddy -c 'Delete :aps-environment' "$entitlements" > /dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' "$entitlements"
+  else
+    say "no entitlements file in src-tauri/gen/apple: this build gets no push alerts"
+  fi
   say "app: tauri ios build --export-method debugging ($PROFILE)"
   # shellcheck disable=SC2086
   npx tauri ios build $TAURI_PROFILE_FLAG --export-method debugging --ci

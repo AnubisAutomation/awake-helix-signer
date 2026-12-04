@@ -305,6 +305,9 @@ pub struct State {
     /// Every report's body (a bundle's carries ``grantId``).
     pub report_bodies: Vec<Value>,
     pub report_status: u16,
+    /// Push tokens the app registered, by plan token, and the ones it asked to forget.
+    pub push_devices: Vec<(String, Value)>,
+    pub forgotten_push: Vec<String>,
     pub customize: Option<CustomizeAnswer>,
     pub customized: Vec<Value>,
     pub challenges: HashMap<String, String>,
@@ -560,6 +563,13 @@ impl Fake {
                 let code = state.report_status;
                 return if code == 200 { ok(json!({"ok": true, "status": "done"})) } else { status(code, json!({"error": "rejected"})) };
             }
+            if parts.get(4) == Some(&"push-device") {
+                if !state.fetched.contains(&token) {
+                    return status(400, json!({"error": "not fetched"}));
+                }
+                state.push_devices.push((token, body.clone()));
+                return ok(json!({"ok": true, "platform": body["platform"], "sending": true}));
+            }
             if parts.get(4) == Some(&"customize") {
                 let request = body.get("bundle").cloned().unwrap_or_else(|| body["grant"].clone());
                 state.customized.push(request.clone());
@@ -567,6 +577,10 @@ impl Fake {
                 let (code, answer) = (state.customize.as_ref().expect("customize answer"))(&plan, &request);
                 return status(code, answer);
             }
+        }
+        if path == "/api/signer/push-devices/forget" {
+            state.forgotten_push.push(body["token"].as_str().unwrap_or_default().to_string());
+            return ok(json!({"removed": 1}));
         }
         let cookies: HashMap<String, String> = request
             .header("Cookie")

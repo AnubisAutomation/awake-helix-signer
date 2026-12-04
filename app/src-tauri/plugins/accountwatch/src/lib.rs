@@ -51,6 +51,15 @@ pub struct Texts {
     pub body: String,
 }
 
+/// This device's push token (the website sends the alerts too, through APNs
+/// or Firebase Cloud Messaging): `ios` or `android` and the token.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushToken {
+    pub platform: String,
+    pub token: Option<String>,
+}
+
 /// The plugin. On Android and iOS it registers the native code and manages a
 /// `Accountwatch`; on desktop it does nothing (the app checks while it runs).
 pub fn init<R: Runtime>() -> TauriPlugin<R> {

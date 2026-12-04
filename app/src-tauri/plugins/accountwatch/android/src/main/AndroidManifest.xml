@@ -2,4 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The local notification when another platform took a watched account (asked on Android 13+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application>
+        <!-- The website's alerts (bots.app_push) through Firebase Cloud Messaging. -->
+        <service android:name="com.sivilization.anubisauto.accountwatch.AccountPushService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Shown by Android itself while the app is in the background. -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="accountwatch" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_accountwatch" />
+    </application>
 </manifest>

@@ -519,8 +519,8 @@ export const zhHant: Dictionary = {
   "watch.stopConfirm": "要停止檢查 {address} 嗎？之後其他平台改走它的連結時，不會再通知你。",
   "settings.watch": "帳戶連結檢查",
   "settings.watchToggle": "在背景檢查帳戶連結",
-  "settings.watchHelpPhone": "這台裝置會每隔幾分鐘檢查這些帳戶是否仍連結到 Anubis Automation，被其他平台改走時會通知你。這裡只儲存帳戶地址，不會儲存私鑰。",
-  "settings.watchHelpIos": "iPhone 會在系統允許時於背景檢查（時間不固定），每次開啟本程式時也會檢查；被其他平台改走時會通知你。這裡只儲存帳戶地址，不會儲存私鑰。",
+  "settings.watchHelpPhone": "這台裝置會每隔幾分鐘檢查這些帳戶是否仍連結到 Anubis Automation，被其他平台改走時會通知你。這裡只儲存帳戶地址，不會儲存私鑰。簽署授權後，網站也會在帳戶連結被改走、授權快到期或已到期時，推播通知到這台裝置。",
+  "settings.watchHelpIos": "iPhone 會在系統允許時於背景檢查（時間不固定），每次開啟本程式時也會檢查；被其他平台改走時會通知你。這裡只儲存帳戶地址，不會儲存私鑰。簽署授權後，網站也會在帳戶連結被改走、授權快到期或已到期時，推播通知到這台裝置。",
   "settings.watchHelpDesktop": "這台電腦會在開啟本程式或切換到它的視窗時檢查，並在這裡顯示提醒。只儲存帳戶地址，不會儲存私鑰。",
   "settings.watchEmpty": "目前沒有檢查任何帳戶。在本程式授權 Bot 或恢復連結後，帳戶會自動加入。",
   "settings.watchRemove": "移除",
@@ -544,6 +544,7 @@ export const zhHant: Dictionary = {
   "core.log.confirmedRestore": "已在區塊 {block} 確認：帳戶已重新連結到 Anubis Automation（委派給第 2 版 Diamond），帳戶中已存的授權會再次生效。",
   "core.app.nothingToSign": "這個帳戶已經連結到 Anubis Automation，不需要簽署。",
   "core.app.confirmReplace": "這個帳戶正連結到其他平台：請先勾選確認框，解除那個平台的連結。",
+  "core.push.noPlan": "沒有可用來登記這台裝置的計畫代碼。",
   "core.app.watchSaveFailed": "無法儲存要檢查的帳戶清單。",
   "core.app.openFailed": "無法開啟網站。",
 

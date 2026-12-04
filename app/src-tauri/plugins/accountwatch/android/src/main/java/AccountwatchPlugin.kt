@@ -27,6 +27,10 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -77,6 +81,8 @@ object AccountWatch {
     const val AGENT = "agent"
     const val TITLE = "title"
     const val BODY = "body"
+    /** The token Firebase gave this install (the website pushes to it, bots.app_push). */
+    const val PUSH_TOKEN = "pushToken"
     private const val WORK = "anubisauto-signer-accountwatch"
     private const val CHANNEL = "accountwatch"
     private const val DEFAULT_TITLE = "Anubis Automation stopped"
@@ -226,14 +232,31 @@ object AccountWatch {
         val title = prefs.getString(TITLE, null) ?: DEFAULT_TITLE
         val short = if (address.length > 12) address.substring(0, 6) + "…" + address.takeLast(4) else address
         val body = (prefs.getString(BODY, null) ?: DEFAULT_BODY).replace("{address}", short)
+        // The website's alert for the same change has this tag: one replaces the other.
+        show(context, title, body, prefs.getString(DASHBOARD, null) ?: DEFAULT_DASHBOARD, "delegation-" + address.lowercase())
+    }
+
+    /** The channel the alerts use (created once; Android shows pushed alerts in it too). */
+    fun channel(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
+            val title = prefs(context).getString(TITLE, null) ?: DEFAULT_TITLE
             val channel = NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_HIGH)
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
-        val open = Intent(Intent.ACTION_VIEW, Uri.parse(prefs.getString(DASHBOARD, null) ?: DEFAULT_DASHBOARD))
+    }
+
+    /** One alert; tapping it opens `url` (the website). `tag`: one alert per account and kind. */
+    fun show(context: Context, title: String, body: String, url: String, tag: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        channel(context)
+        val open = Intent(Intent.ACTION_VIEW, Uri.parse(url.ifEmpty { DEFAULT_DASHBOARD }))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val tap = PendingIntent.getActivity(
-            context, address.lowercase().hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_accountwatch)
@@ -245,10 +268,26 @@ object AccountWatch {
             .setAutoCancel(true)
             .build()
         try {
-            NotificationManagerCompat.from(context).notify(address.lowercase().hashCode(), notification)
+            // By tag, as Firebase shows a pushed alert in the background (id 0): the same tag replaces it.
+            NotificationManagerCompat.from(context).notify(tag, 0, notification)
         } catch (error: SecurityException) {
             // Notifications are not allowed: the app shows the notice when it opens.
         }
+    }
+}
+
+/** The website's alerts (bots.app_push) through Firebase: shown like the app's own while it runs. */
+class AccountPushService : FirebaseMessagingService() {
+    override fun onNewToken(token: String) {
+        AccountWatch.prefs(applicationContext).edit().putString(AccountWatch.PUSH_TOKEN, token).apply()
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val notification = message.notification ?: return
+        AccountWatch.show(
+            applicationContext, notification.title ?: "", notification.body ?: "",
+            message.data["url"] ?: "", message.data["tag"] ?: (notification.title ?: "")
+        )
     }
 }
 
@@ -325,6 +364,33 @@ class AccountwatchPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve()
         } catch (error: Exception) {
             invoke.reject("No browser: ${error.message}")
+        }
+    }
+
+    /** This install's Firebase token, or none (no Firebase settings in this build, no Google Play services). */
+    @Command
+    fun pushToken(invoke: Invoke) {
+        val result = JSObject()
+        result.put("platform", "android")
+        val stored = AccountWatch.prefs(activity).getString(AccountWatch.PUSH_TOKEN, null)
+        try {
+            if (FirebaseApp.getApps(activity).isEmpty()) {
+                result.put("token", stored)
+                invoke.resolve(result)
+                return
+            }
+            AccountWatch.channel(activity)
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                val token = if (task.isSuccessful) task.result else stored
+                if (task.isSuccessful && task.result != null) {
+                    AccountWatch.prefs(activity).edit().putString(AccountWatch.PUSH_TOKEN, task.result).apply()
+                }
+                result.put("token", token)
+                invoke.resolve(result)
+            }
+        } catch (error: Exception) {
+            result.put("token", stored)
+            invoke.resolve(result)
         }
     }
 }

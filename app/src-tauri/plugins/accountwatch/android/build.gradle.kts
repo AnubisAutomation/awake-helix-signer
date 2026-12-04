@@ -31,5 +31,10 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     // The periodic background check (15 minutes at least, network required).
     implementation("androidx.work:work-runtime:2.9.1")
+    // The website's alerts pushed to this device (bots.app_push). Works only
+    // when the build carries the Firebase settings (google-services values,
+    // build/scripts/android.sh) and the device has Google Play services;
+    // otherwise the app's own background check stays the only one.
+    implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation(project(":tauri-android"))
 }

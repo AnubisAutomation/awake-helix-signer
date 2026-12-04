@@ -777,6 +777,25 @@ pub fn report(current: &Session, tx_hash: &str, log: Log) -> (bool, String) {
     report_body(current, &json!({"txHash": tx_hash}), log)
 }
 
+/// The push alerts of the plan's owner on this device (the signer app):
+/// give the website the token APNs or FCM gave the app, after a grant or a
+/// restore was signed. The plan code is the proof; it works while the plan
+/// may still be reported. `platform`: `ios` or `android`.
+pub fn register_push(current: &Session, platform: &str, device_token: &str, language: &str) -> Result<()> {
+    let (Some(api), Some(token)) = (current.api.as_deref(), current.token.as_deref()) else {
+        return Err(Error::coded(ErrorKind::Flow, msg!("push.noPlan", "No plan code to register this device with.")));
+    };
+    let url = format!("{}/push-device", plan_url(api, token));
+    let body = json!({"platform": platform, "token": device_token, "language": language});
+    http_json(current.transport.website.as_ref(), &url, "POST", Some(&body), WEBSITE_TIMEOUT).map(|_| ())
+}
+
+/// Ask the website to forget this device's push token (the app turned its alerts off).
+pub fn forget_push(api: &str, device_token: &str, transport: &Transport) -> Result<()> {
+    let url = format!("{}/api/signer/push-devices/forget", api.trim_end_matches('/'));
+    http_json(transport.website.as_ref(), &url, "POST", Some(&json!({"token": device_token})), WEBSITE_TIMEOUT).map(|_| ())
+}
+
 fn report_body(current: &Session, body: &Value, log: Log) -> (bool, String) {
     let (Some(api), Some(token)) = (current.api.as_deref(), current.token.as_deref()) else {
         return (false, "offline revoke: nothing to report".into());

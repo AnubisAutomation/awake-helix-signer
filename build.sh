@@ -39,6 +39,8 @@
 #   HELIX_ANDROID_KEYSTORE_PASSWORD_FILE  its password file (default: next to it, .password, mode 0600)
 #   HELIX_ANDROID_KEY_ALIAS               key alias (default: the keystore's only key; anubisauto-signer
 #                                         for a new keystore)
+#   HELIX_GOOGLE_SERVICES_JSON            android: the Firebase google-services.json (outside the repository);
+#                                         without it the app gets no push alerts from the website
 #   HELIX_MIN_FREE_GB                     refuse to start below this much free disk (default 10)
 #   HELIX_WAIT_MAX                        seconds to wait for a busy machine (default 1800)
 #   HELIX_TEST_PARTS                      test: a subset of "frontend rust e2e"
@@ -351,6 +353,16 @@ container_android() {
     -e HELIX_ANDROID_KEY_ALIAS="$alias" \
     -e HELIX_ANDROID_GENERATE="$generate" \
     -v "$PREFIX-gradle:/cache/gradle"
+  # The Firebase settings for the website's push alerts (optional; never in the repository).
+  firebase=${HELIX_GOOGLE_SERVICES_JSON:-}
+  if [ -n "$firebase" ]; then
+    [ -r "$firebase" ] || die "HELIX_GOOGLE_SERVICES_JSON is not a readable file ($firebase)"
+    firebase=$(cd "$(dirname "$firebase")" && pwd)/$(basename "$firebase")
+    case $firebase in "$RS"/*) die "keep google-services.json outside the repository ($firebase)" ;; esac
+    set -- "$@" -v "$firebase:/firebase/google-services.json:ro" -e HELIX_GOOGLE_SERVICES_JSON=/firebase/google-services.json
+  else
+    say "no HELIX_GOOGLE_SERVICES_JSON: this APK gets no push alerts from the website"
+  fi
   if [ "$use_emulator" = 1 ]; then
     set -- "$@" --device /dev/kvm -e HELIX_EMULATOR=1 \
       -e ANDROID_EMULATOR_IMAGE="$ANDROID_EMULATOR_IMAGE" \

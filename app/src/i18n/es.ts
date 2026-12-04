@@ -519,8 +519,8 @@ export const es: Dictionary = {
   "watch.stopConfirm": "¿Dejar de comprobar {address}? No te avisaremos si otra plataforma cambia su conexión.",
   "settings.watch": "Comprobación de conexiones de cuentas",
   "settings.watchToggle": "Comprobar en segundo plano las conexiones de cuentas",
-  "settings.watchHelpPhone": "Este dispositivo comprueba cada pocos minutos si estas cuentas siguen conectadas a Anubis Automation y te avisa cuando otra plataforma lo cambia. Aquí solo se guardan las direcciones de las cuentas, nunca una clave.",
-  "settings.watchHelpIos": "Tu iPhone lo comprueba en segundo plano cuando iOS lo permite (sin horario fijo) y cada vez que abres esta app, y te avisa cuando otra plataforma cambia una conexión. Aquí solo se guardan las direcciones de las cuentas, nunca una clave.",
+  "settings.watchHelpPhone": "Este dispositivo comprueba cada pocos minutos si estas cuentas siguen conectadas a Anubis Automation y te avisa cuando otra plataforma lo cambia. Aquí solo se guardan las direcciones de las cuentas, nunca una clave. Después de firmar un permiso, el sitio web también envía sus avisos a este dispositivo: una conexión cambiada o un permiso que vence pronto o ya venció.",
+  "settings.watchHelpIos": "Tu iPhone lo comprueba en segundo plano cuando iOS lo permite (sin horario fijo) y cada vez que abres esta app, y te avisa cuando otra plataforma cambia una conexión. Aquí solo se guardan las direcciones de las cuentas, nunca una clave. Después de firmar un permiso, el sitio web también envía sus avisos a este dispositivo: una conexión cambiada o un permiso que vence pronto o ya venció.",
   "settings.watchHelpDesktop": "Esta computadora lo comprueba cada vez que abres esta app o cambias a su ventana, y muestra un aviso aquí. Solo se guardan las direcciones de las cuentas, nunca una clave.",
   "settings.watchEmpty": "Todavía no se comprueba ninguna cuenta. Se añade una cuando autorizas un bot o restauras su conexión en esta app.",
   "settings.watchRemove": "Quitar",
@@ -544,6 +544,7 @@ export const es: Dictionary = {
   "core.log.confirmedRestore": "Confirmado en el bloque {block}: la cuenta vuelve a estar conectada a Anubis Automation (delegada en el Diamond versión 2); sus permisos guardados vuelven a actuar.",
   "core.app.nothingToSign": "Esta cuenta ya está conectada a Anubis Automation; no hay nada que firmar.",
   "core.app.confirmReplace": "Esta cuenta está conectada a otra plataforma: primero marca la casilla para reemplazar esa conexión.",
+  "core.push.noPlan": "No hay un código del plan para registrar este dispositivo.",
   "core.app.watchSaveFailed": "No se pudo guardar la lista de cuentas comprobadas.",
   "core.app.openFailed": "No se pudo abrir el sitio web.",
 

@@ -2,6 +2,7 @@
 // shapes the backend (src-tauri/src/views.rs) sends; tests and the browser
 // preview swap the transport with setTransport().
 import type { CustomizeRequest, EditorPlan } from "./editor";
+import { getLanguage } from "./i18n";
 
 /** A message of the core or the backend: a stable code, its values and the
  * English text the command line prints (the page translates `core.<code>`). */
@@ -372,7 +373,8 @@ export const api = {
   prepareRequest: () => call<SessionView>("prepare_request"),
   customize: (request: CustomizeRequest | Record<string, never>) => call<SessionView>("customize", { request }),
   /** Sign the verified plan: after the typed word, or (`biometric`, phones) after `confirmBiometric`. */
-  sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric }),
+  // language: the website's alerts pushed to this device use it (bots.app_push).
+  sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric, language: getLanguage() }),
   /** Phones: the system biometric prompt that stands in for the typed word of the next signature. */
   confirmBiometric: (prompt: BiometricPrompt) => call<void>("confirm_biometric", { prompt }),
   /** The accounts checked for another platform's delegation. */

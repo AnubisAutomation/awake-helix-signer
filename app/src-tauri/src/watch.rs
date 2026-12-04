@@ -139,6 +139,10 @@ pub trait WatchStore: Send + Sync {
     }
     /// Open a web page in the system browser.
     fn open(&self, url: &str) -> Result<(), String>;
+    /// This device's push token, `(platform, token)` (phones only).
+    fn push_token(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// Desktop: a JSON file in the app data folder.
@@ -286,6 +290,19 @@ impl Watch {
         self.change(|list| {
             list.remove(address);
         })
+    }
+
+    /// This device's push token while the check is on (phones only).
+    pub fn push_token(&self) -> Option<(String, String)> {
+        if !self.store.load().enabled {
+            return None;
+        }
+        self.store.push_token()
+    }
+
+    /// This device's push token whether the check is on or not (to forget it).
+    pub fn device_push_token(&self) -> Option<(String, String)> {
+        self.store.push_token()
     }
 
     pub fn set_enabled(&self, enabled: bool) -> Result<WatchView, CommandError> {

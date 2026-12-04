@@ -519,8 +519,8 @@ export const ko: Dictionary = {
   "watch.stopConfirm": "{address} 확인을 중지할까요? 다른 플랫폼이 연결을 바꿔도 더 이상 알려 드리지 않습니다.",
   "settings.watch": "계정 연결 확인",
   "settings.watchToggle": "백그라운드에서 계정 연결 확인",
-  "settings.watchHelpPhone": "이 기기는 몇 분마다 이 계정들이 아직 Anubis Automation에 연결되어 있는지 확인하고, 다른 플랫폼이 바꾸면 알려 드립니다. 여기에는 계정 주소만 저장하며 키는 저장하지 않습니다.",
-  "settings.watchHelpIos": "iPhone은 iOS가 허용할 때 백그라운드에서 확인하고(시간은 정해져 있지 않음), 이 앱을 열 때마다 확인합니다. 다른 플랫폼이 연결을 바꾸면 알려 드립니다. 여기에는 계정 주소만 저장하며 키는 저장하지 않습니다.",
+  "settings.watchHelpPhone": "이 기기는 몇 분마다 이 계정들이 아직 Anubis Automation에 연결되어 있는지 확인하고, 다른 플랫폼이 바꾸면 알려 드립니다. 여기에는 계정 주소만 저장하며 키는 저장하지 않습니다. 승인에 서명하면 연결이 바뀌거나 승인이 곧 만료되거나 만료되었을 때 웹사이트도 이 기기로 알림을 보냅니다.",
+  "settings.watchHelpIos": "iPhone은 iOS가 허용할 때 백그라운드에서 확인하고(시간은 정해져 있지 않음), 이 앱을 열 때마다 확인합니다. 다른 플랫폼이 연결을 바꾸면 알려 드립니다. 여기에는 계정 주소만 저장하며 키는 저장하지 않습니다. 승인에 서명하면 연결이 바뀌거나 승인이 곧 만료되거나 만료되었을 때 웹사이트도 이 기기로 알림을 보냅니다.",
   "settings.watchHelpDesktop": "이 컴퓨터는 이 앱을 열거나 창으로 전환할 때 확인하고 여기에 알림을 표시합니다. 계정 주소만 저장하며 키는 저장하지 않습니다.",
   "settings.watchEmpty": "아직 확인하는 계정이 없습니다. 이 앱에서 봇을 승인하거나 연결을 복구하면 계정이 추가됩니다.",
   "settings.watchRemove": "삭제",
@@ -544,6 +544,7 @@ export const ko: Dictionary = {
   "core.log.confirmedRestore": "블록 {block}에서 확정: 계정이 다시 Anubis Automation에 연결되었습니다(버전 2 Diamond에 위임). 저장된 권한이 다시 작동합니다.",
   "core.app.nothingToSign": "이 계정은 이미 Anubis Automation에 연결되어 있습니다. 서명할 것이 없습니다.",
   "core.app.confirmReplace": "이 계정은 다른 플랫폼에 연결되어 있습니다. 먼저 확인란을 선택해 그 연결을 바꾸세요.",
+  "core.push.noPlan": "이 기기를 등록할 플랜 코드가 없습니다.",
   "core.app.watchSaveFailed": "확인할 계정 목록을 저장하지 못했습니다.",
   "core.app.openFailed": "웹사이트를 열지 못했습니다.",
 
