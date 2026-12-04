@@ -98,8 +98,32 @@ export interface GrantSummary {
   customized: string[];
 }
 
+/** The limits an auto top-up signs (amounts in DAI wei, as decimal strings). */
+export interface TopUpConfigView {
+  gasWallet: string;
+  amount: string;
+  belowBalance: string;
+  minInterval: number;
+  perWeek: number;
+  totalCap: string;
+  validUntil: number;
+}
+
+/** An auto top-up plan: what it does, what the account holds, the worst case. */
+export interface TopUpSummary {
+  action: "enable" | "update" | "off";
+  facet: string;
+  codeHashVerified: boolean;
+  config: TopUpConfigView | null;
+  current: { routed: number; on: boolean; gasWallet: string | null; sent: string; totalCap: string };
+  /** DAI wei still allowed in all after signing. */
+  room: string;
+  /** The most a week can send after signing, in DAI wei. */
+  worstWeek: string;
+}
+
 export interface Summary {
-  kind: "grant" | "revoke" | "restore" | "bundle";
+  kind: "grant" | "revoke" | "restore" | "bundle" | "topup";
   signerVersion: string;
   website: string | null;
   officialWebsite: boolean;
@@ -122,6 +146,8 @@ export interface Summary {
     delegateName: string;
   } | null;
   restore?: RestoreSummary | null;
+  /** Auto top-up of the gas wallet. */
+  topUp?: TopUpSummary | null;
 }
 
 export interface AppInfo {
@@ -179,7 +205,7 @@ export interface BiometricPrompt {
 }
 
 export interface SessionView {
-  kind: "grant" | "revoke" | "restore" | "bundle";
+  kind: "grant" | "revoke" | "restore" | "bundle" | "topup";
   confirmWord: string;
   /** English text (as the command line prints it). */
   summary: string;
@@ -198,7 +224,7 @@ export interface SignResult {
   block: number;
   reported: boolean;
   reportMessage: string;
-  kind?: "grant" | "revoke" | "restore" | "bundle";
+  kind?: "grant" | "revoke" | "restore" | "bundle" | "topup";
   owner?: string;
   /** A bundle: each grant's transaction, in order. */
   items?: { txHash: string; block: number; reported: boolean }[];

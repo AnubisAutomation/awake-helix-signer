@@ -31,6 +31,7 @@ pub mod pyjson;
 pub mod register;
 pub mod secp;
 pub mod summary;
+pub mod topup;
 pub mod tx;
 pub mod website;
 

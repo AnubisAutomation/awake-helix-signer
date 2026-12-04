@@ -399,7 +399,9 @@ export class RequestView {
         ? t("request.headingRevoke")
         : bundle
           ? t("request.headingBundle", { n: bots })
-          : t("request.headingSign");
+          : session?.kind === "topup"
+            ? t("request.headingTopUp")
+            : t("request.headingSign");
     this.lead.textContent = t("request.restoreLead");
     const nothing = !!session?.nothingToSign;
     show(this.lead, restore && !nothing);
@@ -409,7 +411,13 @@ export class RequestView {
     if (!!session && !this.hadPlan) restoreFolds(this.allowedFold, this.rulesFold, this.detailsFold);
     this.hadPlan = !!session;
     this.reviewTitle.textContent =
-      session?.kind === "revoke" ? t("step.reviewRevoke") : session?.kind === "restore" ? t("step.reviewRestore") : t("step.reviewGrant");
+      session?.kind === "revoke"
+        ? t("step.reviewRevoke")
+        : session?.kind === "restore"
+          ? t("step.reviewRestore")
+          : session?.kind === "topup"
+            ? t("step.reviewTopUp")
+            : t("step.reviewGrant");
     // Rendered from the verified data, again after a language change.
     const summaryKey = session ? [session.summaryData, getLanguage()] : null;
     if (!session) {

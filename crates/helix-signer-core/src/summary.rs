@@ -28,6 +28,9 @@ pub enum PlanKind {
     Restore,
     /// Several bots' grants, one transaction each (AUTHORIZE once).
     Bundle,
+    /// Auto top-up of the gas wallet: turn on or change (AUTHORIZE), off (REVOKE).
+    #[serde(rename = "topup")]
+    TopUp,
 }
 
 impl PlanKind {
@@ -38,6 +41,7 @@ impl PlanKind {
             PlanKind::Revoke => "revoke",
             PlanKind::Restore => "restore",
             PlanKind::Bundle => "bundle",
+            PlanKind::TopUp => "topup",
         }
     }
 }
@@ -306,6 +310,32 @@ pub struct RestoreSummary {
     pub already_connected: bool,
 }
 
+/// What an auto top-up plan does, with the worst case it allows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopUpSummary {
+    /// ``enable``, ``update`` or ``off``.
+    pub action: crate::topup::TopUpAction,
+    /// The pinned facet.
+    pub facet: Address,
+    /// Whether its code hash was checked against the pinned one.
+    pub code_hash_verified: bool,
+    /// The limits signed (None to turn off).
+    pub config: Option<crate::topup::TopUpConfig>,
+    /// What the account holds now.
+    pub current: crate::topup::TopUpChain,
+    /// DAI still allowed in all after signing (wei; 0 when off).
+    #[serde(serialize_with = "u256_decimal")]
+    pub room: U256,
+    /// The most a week can send after signing (wei): per week × amount, at most the room.
+    #[serde(serialize_with = "u256_decimal")]
+    pub worst_week: U256,
+}
+
+fn u256_decimal<S: serde::Serializer>(value: &U256, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
 /// Everything the owner confirms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -339,6 +369,9 @@ pub struct Summary {
     /// A bundle's grants, in the order they are sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Vec<GrantSummary>>,
+    /// Auto top-up details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_up: Option<TopUpSummary>,
 }
 
 fn is_official(api: &str) -> bool {
@@ -461,8 +494,96 @@ impl Summary {
             lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, self.balance));
             lines.push("No funds move. The grants stored in the account act again.".into());
         }
+        if let Some(top_up) = &self.top_up {
+            lines.extend(top_up_lines(top_up, &self.balance));
+        }
         lines
     }
+}
+
+fn duration_words(seconds: u64) -> String {
+    if seconds % 86400 == 0 {
+        format!("{} day(s)", seconds / 86400)
+    } else if seconds % 3600 == 0 {
+        format!("{} hour(s)", seconds / 3600)
+    } else {
+        format!("{} minute(s)", seconds.div_ceil(60))
+    }
+}
+
+fn top_up_lines(top_up: &TopUpSummary, balance: &str) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Contract:    {} (auto top-up facet, pinned{}",
+        top_up.facet,
+        if top_up.code_hash_verified { ", code hash verified)" } else { ")" }
+    )];
+    let sent = dai(&U256::from(top_up.current.sent));
+    match &top_up.config {
+        Some(config) => {
+            lines.push(format!("Recipient:   {} (your gas wallet, attested by the platform key)", config.gas_wallet));
+            lines.push(format!("Amount:      {} DAI from this account per top-up", amount(&U256::from(config.amount), 18)));
+            lines.push(format!("When:        only while the gas wallet holds less than {}", dai(&U256::from(config.below_balance))));
+            lines.push(format!(
+                "Limits:      at most once every {}, at most {} in any 7 days",
+                duration_words(config.min_interval),
+                config.per_week
+            ));
+            lines.push(format!(
+                "Total:       at most {} in all, including the {} already sent: {} more at most",
+                dai(&U256::from(config.total_cap)),
+                sent,
+                dai(&top_up.room)
+            ));
+            lines.push(format!("Ends:        {}", when(config.valid_until)));
+            lines.push(format!(
+                "Worst case:  even if the website were hacked, at most {} a week and {} in all leave this account, only to the gas wallet above",
+                dai(&top_up.worst_week),
+                dai(&top_up.room)
+            ));
+        }
+        None => {
+            lines.push(format!("Turns off:   no more top-ups; the {sent} already sent stay counted"));
+        }
+    }
+    lines.push("Value:       0 (no native value is sent)".into());
+    lines.push(format!("Gas:         paid in {} by the owner; balance {}", c::GAS_SYMBOL, balance));
+    lines
+}
+
+/// Summarize a verified auto top-up plan.
+pub fn top_up_summary(
+    plan: &crate::topup::TopUpPlan,
+    current: &crate::topup::TopUpChain,
+    state: &AccountState,
+    api: Option<&str>,
+    rpc_url: &str,
+    constants: &Constants,
+) -> Summary {
+    use crate::topup::TopUpAction;
+    let mut summary = base(PlanKind::TopUp, plan.owner, state, api, rpc_url, constants);
+    summary.transaction = match plan.action {
+        TopUpAction::Enable => "ordinary self-call adding the reviewed auto top-up facet to this account and setting its limits (one diamondCut)".into(),
+        TopUpAction::Update => "ordinary self-call changing the auto top-up limits".into(),
+        TopUpAction::Off => "ordinary self-call turning the auto top-up off".into(),
+    };
+    let (room, worst_week) = match &plan.config {
+        Some(config) => {
+            let room = U256::from(config.total_cap.saturating_sub(current.sent));
+            let week = U256::from(config.amount) * U256::from(config.per_week);
+            (room, week.min(room))
+        }
+        None => (U256::ZERO, U256::ZERO),
+    };
+    summary.top_up = Some(TopUpSummary {
+        action: plan.action,
+        facet: constants.auto_top_up,
+        code_hash_verified: constants.auto_top_up_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
+        config: plan.config.clone(),
+        current: current.clone(),
+        room,
+        worst_week,
+    });
+    summary
 }
 
 fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
@@ -482,6 +603,7 @@ fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>,
         revoke: None,
         restore: None,
         bundle: None,
+        top_up: None,
     }
 }
 

@@ -78,6 +78,8 @@ pub enum VerifiedPlan {
     Restore(RestorePlan),
     /// Several grants, each installed by its own transaction.
     Bundle(BundlePlan),
+    /// Turn the auto top-up on, change it, or turn it off.
+    TopUp(crate::topup::TopUpPlan),
 }
 
 impl VerifiedPlan {
@@ -88,6 +90,7 @@ impl VerifiedPlan {
             VerifiedPlan::Revoke(plan) => plan.owner,
             VerifiedPlan::Restore(plan) => plan.owner,
             VerifiedPlan::Bundle(plan) => plan.owner,
+            VerifiedPlan::TopUp(plan) => plan.owner,
         }
     }
 
@@ -96,7 +99,7 @@ impl VerifiedPlan {
         match self {
             VerifiedPlan::Grant(plan) => &plan.grant_id,
             VerifiedPlan::Revoke(plan) => &plan.grant_id,
-            VerifiedPlan::Restore(_) | VerifiedPlan::Bundle(_) => "",
+            VerifiedPlan::Restore(_) | VerifiedPlan::Bundle(_) | VerifiedPlan::TopUp(_) => "",
         }
     }
 
@@ -107,6 +110,7 @@ impl VerifiedPlan {
             VerifiedPlan::Revoke(plan) => &plan.data,
             VerifiedPlan::Restore(plan) => &plan.data,
             VerifiedPlan::Bundle(_) => "",
+            VerifiedPlan::TopUp(plan) => &plan.data,
         }
     }
 }
@@ -150,6 +154,11 @@ impl Session {
             PlanKind::Grant | PlanKind::Bundle => AUTHORIZE,
             PlanKind::Revoke => REVOKE,
             PlanKind::Restore => RESTORE,
+            // Turning it off takes a permission away, like a revocation.
+            PlanKind::TopUp => match &self.plan {
+                VerifiedPlan::TopUp(plan) if plan.action == crate::topup::TopUpAction::Off => REVOKE,
+                _ => AUTHORIZE,
+            },
         }
     }
 
@@ -159,7 +168,7 @@ impl Session {
     pub fn foreign_delegation(&self) -> Option<&str> {
         match self.kind {
             PlanKind::Grant | PlanKind::Restore | PlanKind::Bundle => self.state.foreign(),
-            PlanKind::Revoke => None,
+            PlanKind::Revoke | PlanKind::TopUp => None,
         }
     }
 
@@ -430,6 +439,24 @@ pub fn prepare_sign(
     let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
     log(&msg!("log.fetchingPlan", "Fetching plan from {api} ...", api = &api));
     let raw = fetch_plan(&api, token, transport)?;
+    if raw.get("kind").and_then(Value::as_str) == Some("topup") {
+        let (plan, state, current) = (|| -> Result<(crate::topup::TopUpPlan, AccountState, crate::topup::TopUpChain)> {
+            crate::topup::verify_top_up_plan(&raw, constants, None)?;
+            log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));
+            let chain_time = chain::check_chain(&rpc, constants)?;
+            let plan = crate::topup::verify_top_up_plan(&raw, constants, Some(chain_time.max(unix_now())))?;
+            require_owner(material, &plan.owner)?;
+            crate::topup::check_facet(&rpc, constants)?;
+            let state = previewed_state(&rpc, &plan.owner, constants)?;
+            let current = crate::topup::read_chain(&rpc, &plan.owner, constants)?;
+            crate::topup::check_against_chain(&plan, &state, &current)?;
+            Ok((plan, state, current))
+        })()
+        .map_err(as_flow)?;
+        check_report_url(&raw, &api, token, log);
+        let summary = crate::summary::top_up_summary(&plan, &current, &state, Some(&api), &rpc.url, constants);
+        return Ok(session(PlanKind::TopUp, VerifiedPlan::TopUp(plan), rpc, constants, state, summary, Some(api), Some(token.to_string()), transport));
+    }
     if raw.get("kind").and_then(Value::as_str) == Some("bundle") {
         let (plan, state) = verified_bundle(&raw, &rpc, constants, material, log).map_err(as_flow)?;
         check_report_url(&raw, &api, token, log);
@@ -745,6 +772,8 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
                 chain::FALLBACK_GAS_BASE + chain::FALLBACK_GAS_PER_RULE * plan.rules.len() as u64
             }
             VerifiedPlan::Restore(_) => chain::RESTORE_FALLBACK_GAS + chain::AUTHORIZATION_GAS,
+            // The cut writes five routes and the configuration (about 420k on mainnet).
+            VerifiedPlan::TopUp(_) => 700_000,
             _ if authorization.is_some() => chain::REVOKE_FALLBACK_GAS + chain::AUTHORIZATION_GAS,
             _ => chain::REVOKE_FALLBACK_GAS,
         };
@@ -860,6 +889,9 @@ fn receipt_number(receipt: &Map<String, Value>, key: &str) -> u64 {
 /// Sign, broadcast and verify a grant install (every grant of a bundle, in
 /// order), then report it. The key is consumed and wiped.
 pub fn execute_sign(current: &Session, material: KeyMaterial, log: Log) -> Result<Outcome> {
+    if let VerifiedPlan::TopUp(plan) = &current.plan {
+        return execute_top_up(current, plan, material, log);
+    }
     if let Some(bundle) = current.bundle() {
         return execute_bundle(current, bundle, material, log);
     }
@@ -1003,6 +1035,60 @@ pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Re
         "Confirmed in block {block}: the account is connected to Anubis Automation again (delegated to the version 2 Diamond); its stored grants act again.",
         block = block
     ));
+    let (reported, report_message) = report(current, &sent.tx_hash, log);
+    Ok(Outcome {
+        tx_hash: sent.tx_hash,
+        tx_type: sent.tx_type,
+        block,
+        reported,
+        report_message,
+        gas_used: receipt_number(&sent.receipt, "gasUsed"),
+        stopped_bots: Vec::new(),
+        items: Vec::new(),
+    })
+}
+
+/// Turn the auto top-up on, change it or turn it off, then check the
+/// account's routes and configuration on chain. The key is consumed and wiped.
+fn execute_top_up(current: &Session, plan: &crate::topup::TopUpPlan, material: KeyMaterial, log: Log) -> Result<Outcome> {
+    // The chain again right before signing: facet, delegation, routes, room.
+    let checked = (|| -> Result<()> {
+        crate::topup::check_facet(&current.rpc, &current.constants)?;
+        let state = chain::account_state(&current.rpc, &plan.owner, &current.constants)?;
+        let now = crate::topup::read_chain(&current.rpc, &plan.owner, &current.constants)?;
+        crate::topup::check_against_chain(plan, &state, &now)
+    })();
+    if let Err(error) = checked {
+        let mut material = material;
+        material.wipe();
+        return Err(as_flow(error));
+    }
+    let sent = send(current, material, log, false)?;
+    let after = crate::topup::read_chain(&current.rpc, &plan.owner, &current.constants)
+        .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
+    let applied = match &plan.config {
+        Some(config) => {
+            after.routed == crate::topup::SELECTORS.len()
+                && after.gas_wallet == Some(config.gas_wallet)
+                && after.total_cap == config.total_cap
+        }
+        None => !after.on,
+    };
+    if !applied {
+        return Err(Error::coded(
+            ErrorKind::Flow,
+            msg!(
+                "topup.notApplied",
+                "Transaction {tx} was mined, but the account's auto top-up does not show it; check it on https://browser.anubispace.org.",
+                tx = &sent.tx_hash
+            ),
+        ));
+    }
+    let block = receipt_number(&sent.receipt, "blockNumber");
+    log(&match plan.action {
+        crate::topup::TopUpAction::Off => msg!("log.confirmedTopUpOff", "Confirmed in block {block}: auto top-up is off.", block = block),
+        _ => msg!("log.confirmedTopUp", "Confirmed in block {block}: auto top-up is on with the limits shown, verified on chain.", block = block),
+    });
     let (reported, report_message) = report(current, &sent.tx_hash, log);
     Ok(Outcome {
         tx_hash: sent.tx_hash,

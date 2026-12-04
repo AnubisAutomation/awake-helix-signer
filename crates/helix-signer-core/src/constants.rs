@@ -423,6 +423,12 @@ pub struct Constants {
     pub attestation_address: Address,
     /// Former single key, refused for new grants.
     pub legacy_session_key: Address,
+    /// The reviewed auto top-up facet an owner may add to its account.
+    #[serde(rename = "autoTopUp")]
+    pub auto_top_up: Address,
+    /// keccak of its runtime code (lowercase 0x hex), None to skip (dev only).
+    #[serde(rename = "autoTopUpCodeHash")]
+    pub auto_top_up_code_hash: Option<String>,
     /// True when loaded from ``--dev-constants``.
     pub development: bool,
 }
@@ -438,11 +444,13 @@ pub fn production() -> Constants {
         entry_point: Address::constant(ENTRY_POINT),
         attestation_address: Address::constant(ATTESTATION_ADDRESS),
         legacy_session_key: Address::constant(LEGACY_SESSION_KEY),
+        auto_top_up: Address::constant(crate::topup::FACET),
+        auto_top_up_code_hash: Some(crate::topup::FACET_CODE_HASH.to_string()),
         development: false,
     }
 }
 
-const OVERRIDE_FIELDS: [&str; 7] = [
+const OVERRIDE_FIELDS: [&str; 9] = [
     "implementation",
     "implementationCodeHash",
     "implementationV1",
@@ -450,6 +458,8 @@ const OVERRIDE_FIELDS: [&str; 7] = [
     "entryPoint",
     "attestationAddress",
     "legacySessionKey",
+    "autoTopUp",
+    "autoTopUpCodeHash",
 ];
 
 fn code_hash_of(value: Option<&Value>, field: &str) -> Result<Option<String>> {
@@ -502,6 +512,17 @@ impl Constants {
             (None, None | Some(Value::Null)) => Some(IMPLEMENTATION_V1_CODE_HASH.to_string()),
             (_, value) => code_hash_of(value, "implementationV1CodeHash")?,
         };
+        // The auto top-up facet: the pinned one and its hash unless named
+        // (then its hash only when given).
+        let named_top_up = map.get("autoTopUp").filter(|value| crate::pyfmt::truthy(value));
+        let auto_top_up = match named_top_up {
+            None => Address::constant(crate::topup::FACET),
+            Some(value) => Address::parse(&py_str(value)).ok_or_else(|| Error::plan("autoTopUp must be an address."))?,
+        };
+        let top_up_hash = match (named_top_up, map.get("autoTopUpCodeHash")) {
+            (None, None | Some(Value::Null)) => Some(crate::topup::FACET_CODE_HASH.to_string()),
+            (_, value) => code_hash_of(value, "autoTopUpCodeHash")?,
+        };
         Ok(Constants {
             chain_id: self.chain_id,
             implementation,
@@ -511,6 +532,8 @@ impl Constants {
             entry_point,
             attestation_address: attestation,
             legacy_session_key: legacy,
+            auto_top_up,
+            auto_top_up_code_hash: top_up_hash,
             development: true,
         })
     }

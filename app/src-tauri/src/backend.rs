@@ -423,7 +423,7 @@ impl Core for RealCore {
             session.confirm_replace_foreign();
         }
         let outcome = match session.kind {
-            core::PlanKind::Grant | core::PlanKind::Bundle => core::execute_sign(&session, key, log),
+            core::PlanKind::Grant | core::PlanKind::Bundle | core::PlanKind::TopUp => core::execute_sign(&session, key, log),
             core::PlanKind::Restore => core::execute_restore(&session, key, log),
             core::PlanKind::Revoke => core::execute_revoke(&session, key, log),
         }

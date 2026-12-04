@@ -8,7 +8,7 @@ import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from ".
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, bundleSession, click, FakeBackend, FOREIGN, listing, m, OWNER, restoreSession, session, settle, site, sliderSession, type } from "./fixtures";
+import { $, bundleSession, click, FakeBackend, FOREIGN, listing, m, OWNER, restoreSession, session, settle, site, sliderSession, topUpSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -560,6 +560,40 @@ describe("Another platform's connection and restore", () => {
     expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: true, biometric: false, language: "en" });
     expect($("done-restored").hidden).toBe(false);
     expect($("done-restored").textContent).toContain("connected to Anubis Automation again");
+  });
+
+  it("shows an auto top-up with its worst case, signs it with AUTHORIZE and turns it off with REVOKE", async () => {
+    backend.word = "AUTHORIZE";
+    backend.answers.prepare_request = () => topUpSession("enable");
+    await handleUrl(`anubisauto://sign?plan=${"T".repeat(32)}`);
+    expect($("request-heading").textContent).toBe("Auto top-up of the gas wallet");
+    const summary = $("summary").textContent!;
+    for (const text of [
+      "Contract: 0xBD2aFA323ADb32D4622f35cb405e06631e9f2648 (auto top-up, pinned, code hash verified)",
+      "Recipient: 0x9C7d5D3F42c1E5ba1A8f2e1c7c0D6e3B5A4f2E10 (your gas wallet, attested by the platform key)",
+      "Amount: 20 DAI from this account per top-up",
+      "When: only while the gas wallet holds less than 60 DAI",
+      "How often: at most once every 12 hour(s), at most 3 in any 7 days",
+      "Total: at most 200 DAI in all, including the 0 DAI already sent: 200 DAI more at most",
+      "Worst case: even if the website were hacked, at most 60 DAI a week and 200 DAI in all leave this account",
+    ]) {
+      expect(summary).toContain(text);
+    }
+    expect($("plain-summary").textContent).toContain("20 DAI, when the gas wallet holds less than 60 DAI");
+    expect($("plain-summary").textContent).toContain("200 DAI more at most (0 DAI already sent)");
+    await loadKey();
+    expect($("confirm-word").closest("label")!.textContent).toContain("Type AUTHORIZE to sign");
+    type("confirm-word", "AUTHORIZE");
+    await click("sign");
+    expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: false, biometric: false, language: "en" });
+    await click("done-close");
+
+    backend.word = "REVOKE";
+    backend.answers.prepare_request = () => topUpSession("off", "40000000000000000000");
+    await handleUrl(`anubisauto://sign?plan=${"U".repeat(32)}`);
+    expect($("summary").textContent).toContain("Turns off: no more top-ups; the 40 DAI already sent stay counted in the total.");
+    await loadKey();
+    expect($("confirm-word").closest("label")!.textContent).toContain("Type REVOKE to sign");
   });
 
   it("restores an account without a connection with RESTORE alone", async () => {

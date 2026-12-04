@@ -86,6 +86,8 @@ pub fn constants_hash(constants: &Constants) -> String {
         "entryPoint": constants.entry_point.to_lower(),
         "attestationAddress": constants.attestation_address.to_lower(),
         "legacySessionKey": constants.legacy_session_key.to_lower(),
+        "autoTopUp": constants.auto_top_up.to_lower(),
+        "autoTopUpCodeHash": constants.auto_top_up_code_hash,
         "ruleAllowlist": allowlist,
         "maxValiditySeconds": c::MAX_VALIDITY_SECONDS,
         "maxCalls": c::MAX_CALLS,

@@ -2,7 +2,7 @@
 // core decoded from the calldata (helix_signer_core::Summary): the same facts,
 // line for line, as the command line's English text (Summary::text).
 import type { RuleSummary, Summary } from "./api";
-import { formatNumber, formatWhen, t, tParts, unitName, type Parts } from "./i18n";
+import { formatNumber, formatWhen, locale, t, tParts, unitName, type Parts } from "./i18n";
 
 export interface SummaryLine {
   parts: Parts;
@@ -126,6 +126,25 @@ export function summaryLines(summary: Summary): SummaryLine[] {
     line("summary.gas", { balance: summary.balance });
     line("summary.restoreNote");
   }
+  const topUp = summary.topUp;
+  if (topUp) {
+    line("summary.transaction", { transaction: t(`summary.tx.topUp.${topUp.action}`) });
+    line(topUp.codeHashVerified ? "summary.topUp.facetVerified" : "summary.topUp.facet", { facet: topUp.facet });
+    const config = topUp.config;
+    if (config) {
+      line("summary.topUp.recipient", { wallet: config.gasWallet });
+      line("summary.topUp.amount", { amount: daiOf(config.amount) });
+      line("summary.topUp.when", { below: daiOf(config.belowBalance) });
+      line("summary.topUp.limits", { interval: intervalText(config.minInterval), perWeek: config.perWeek });
+      line("summary.topUp.total", { total: daiOf(config.totalCap), sent: daiOf(topUp.current.sent), room: daiOf(topUp.room) });
+      line("summary.topUp.ends", { when: formatWhen(config.validUntil) });
+      line("summary.topUp.worst", { week: daiOf(topUp.worstWeek), room: daiOf(topUp.room) }, true);
+    } else {
+      line("summary.topUp.off", { sent: daiOf(topUp.current.sent) });
+    }
+    line("summary.value");
+    line("summary.gas", { balance: summary.balance });
+  }
   return lines;
 }
 
@@ -155,6 +174,20 @@ export interface PlainSummary {
 }
 
 /** A long hex value shortened for reading (the full value is in the technical details). */
+/** DAI from wei (a decimal string), up to 4 decimals, in the current language. */
+export function daiOf(wei: string): string {
+  const value = /^\d+$/.test(wei) ? BigInt(wei) : 0n;
+  const whole = value / 10n ** 18n;
+  const ten = (value % 10n ** 18n) / 10n ** 14n;
+  const text = new Intl.NumberFormat(locale(), { maximumFractionDigits: 4 }).format(Number(whole) + Number(ten) / 10_000);
+  return text;
+}
+
+/** An interval in hours or days. */
+export function intervalText(seconds: number): string {
+  return seconds % 86400 === 0 ? t("topup.days", { n: seconds / 86400 }) : t("topup.hours", { n: Math.round(seconds / 3600) });
+}
+
 export function shortHex(value: string): string {
   return /^0x[0-9a-fA-F]{16,}$/.test(value) ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
 }
@@ -203,6 +236,20 @@ export function plainSummary(summary: Summary): PlainSummary {
       fact("plain.label.gas", summary.balance),
     ];
     return { warnings, facts, rules: [], note: t(restore.alreadyConnected ? "request.alreadyConnected" : "plain.restoreNote") };
+  }
+  const topUp = summary.topUp;
+  if (topUp) {
+    const config = topUp.config;
+    if (!config) return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: t("summary.topUp.off", { sent: daiOf(topUp.current.sent) }) };
+    const facts = [
+      fact("plain.label.account", summary.owner),
+      fact("plain.label.topUpRecipient", config.gasWallet),
+      fact("plain.label.topUpAmount", t("plain.topUpAmount", { amount: daiOf(config.amount), below: daiOf(config.belowBalance) }), false),
+      fact("plain.label.topUpLimits", t("plain.topUpLimits", { interval: intervalText(config.minInterval), perWeek: config.perWeek }), false),
+      fact("plain.label.topUpTotal", t("plain.topUpTotal", { room: daiOf(topUp.room), sent: daiOf(topUp.current.sent) }), false),
+      fact("plain.label.until", formatWhen(config.validUntil), false),
+    ];
+    return { warnings, facts, rules: [], note: t("summary.topUp.worst", { week: daiOf(topUp.worstWeek), room: daiOf(topUp.room) }) };
   }
   return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: "" };
 }
