@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 (test build, 2026-12-04; not a GitHub release)
 
 - **The app is a signing tool, not a wallet** (before the app stores). It no
   longer takes a mnemonic (recovery phrase): a keystore file or one account's
