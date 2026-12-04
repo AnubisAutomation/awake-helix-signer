@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.0 (test build, 2026-12-05; not a GitHub release)
+
+- **Auto top-up of the gas wallet** (a new plan kind, `topup`). When the gas
+  wallet holds less than the owner's threshold, the platform may move a set
+  amount of DAI from the account to it, never more than the limits the owner
+  signed: per rolling 24 hours, per rolling 168 hours, at most 8 times a week,
+  and a total that only goes down as it is used. The account adds the
+  reviewed HelixAutoTopUp facet (its code hash is pinned here) to its own
+  Diamond; the app rebuilds every call from the plan and compares it byte
+  for byte before signing, and the recipient must be the gas wallet the
+  platform attested for this account. Each change is one plan with one
+  signature (never in a bundle), confirmed with AUTHORIZE (REVOKE to turn it
+  off).
+- **The total is the owner's.** A website plan may name the total only to
+  turn auto top-up on (also again after it was turned off); while it is on,
+  a website plan that names a total is refused, and its recipient can never
+  change. The app raises or lowers the total itself.
+- **An Auto top-up section**, shown only while it is on: what remains of the
+  total, the weekly and daily limits with what the last 168 and 24 hours
+  used, and "when the gas wallet has less than [n] DAI, top up [m] DAI".
+  "Sign the change" signs a new configuration here, without the website;
+  raising a limit warns first.
+- **Every top-up is told from the chain**, never from the website: the
+  account check compares the facet's cumulative total with its last reading
+  (a notice on the desktop, a notification on phones, in the app's language).
+
 ## 0.8.2 (test build, 2026-12-04; not a GitHub release)
 
 - **The website's alerts reach the app.** After a grant, a bundle or a
