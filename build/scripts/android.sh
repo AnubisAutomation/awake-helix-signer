@@ -61,6 +61,8 @@ if [ ! -f src-tauri/gen/android/app/build.gradle.kts ]; then
   npm run --silent icons > /dev/null
 fi
 node scripts/android-signing.mjs src-tauri/gen/android
+# Keep rules the generated project lacks (ML Kit for the QR scanner): its release build reads every app/**/*.pro.
+cp android/proguard-anubisauto.pro src-tauri/gen/android/app/proguard-anubisauto.pro
 # Tauri's template enables Gradle's configuration cache, which runs the per-ABI
 # Rust tasks in parallel; the two `android-studio-script` runs then race on
 # jniLibs and an ABI's library can be missing from the APK. Build them in turn.
