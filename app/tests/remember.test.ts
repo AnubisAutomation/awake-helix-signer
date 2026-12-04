@@ -24,7 +24,7 @@ async function boot(vault?: Partial<FakeBackend["vault"]>, mobile = false): Prom
     settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null,
     link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null,
   });
-  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
+  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true };
   backend = new FakeBackend();
   Object.assign(backend.vault, vault ?? {});
   if (mobile) {
@@ -122,7 +122,7 @@ describe("remember this key: desktop", () => {
     privateKey();
     tick("key-remember");
     expect($("key-new-password").closest("[hidden]")).toBeNull();
-    expect($("key-remember-box").textContent).toContain("Recommended only for a dedicated bot wallet.");
+    expect($("key-remember-box").textContent).toContain("Recommended only for a dedicated bot account.");
     // Too short, then different: refused before anything is loaded; the fields are cleared.
     type("key-new-password", "short");
     type("key-repeat-password", "short");

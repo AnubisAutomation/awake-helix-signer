@@ -58,7 +58,6 @@ export interface KeyForm {
   /** Mobile keystore text (encrypted JSON). */
   json: string;
   fileName: string;
-  index: string;
   /** "Remember this key on this device" is ticked. */
   remember: boolean;
   /** Use the remembered key (false: the user chose another key). */
@@ -137,7 +136,7 @@ export const store: Store = {
   link: null,
   key: null,
   keyBusy: false,
-  keyForm: { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true },
+  keyForm: { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true },
   request: initialRequest,
   grants: initialGrants,
   editor: { fields: null, zone: LOCAL, error: null, refused: null, receivedAt: 0, callsManual: false, callsClamped: null },
@@ -166,8 +165,7 @@ export function changed(): void {
 export interface Typed {
   password: string;
   privateKey: string;
-  mnemonic: string;
-  /** The new password of a key being remembered (desktop, private key or mnemonic), twice. */
+  /** The new password of a key being remembered (desktop, private key), twice. */
   newPassword: string;
   repeatPassword: string;
   /** The password of the remembered key (desktop). */
@@ -177,7 +175,7 @@ export interface SecretInputs {
   read(): Typed;
   clear(): void;
 }
-const NO_SECRETS: Typed = { password: "", privateKey: "", mnemonic: "", newPassword: "", repeatPassword: "", rememberedPassword: "" };
+const NO_SECRETS: Typed = { password: "", privateKey: "", newPassword: "", repeatPassword: "", rememberedPassword: "" };
 let secrets: SecretInputs = { read: () => ({ ...NO_SECRETS }), clear: () => {} };
 export function useSecrets(value: SecretInputs): void {
   secrets = value;
@@ -358,13 +356,9 @@ export function keySource(): KeySource {
       ? { kind: "keystore", path: form.path, password: typed.password }
       : { kind: "keystore", json: form.json, password: typed.password };
   }
-  if (form.source === "privateKey") {
-    if (!typed.privateKey.trim()) throw uiError("key.needSecret");
-    return { kind: "privateKey", secret: typed.privateKey };
-  }
-  if (!typed.mnemonic.trim()) throw uiError("key.needSecret");
-  if (!/^\d{1,6}$/.test(form.index.trim() || "0")) throw uiError("key.badIndex");
-  return { kind: "mnemonic", phrase: typed.mnemonic, index: Number(form.index.trim() || "0") };
+  // No mnemonic (recovery phrase): the app signs with one account's key, it is not a wallet (2026-12-04).
+  if (!typed.privateKey.trim()) throw uiError("key.needSecret");
+  return { kind: "privateKey", secret: typed.privateKey };
 }
 
 /** The system prompt's texts (phones): unlocking or remembering a key, or confirming a signature. */

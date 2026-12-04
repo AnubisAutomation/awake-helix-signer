@@ -79,7 +79,7 @@ object WalletWatch {
     private const val WORK = "anubisauto-signer-walletwatch"
     private const val CHANNEL = "walletwatch"
     private const val DEFAULT_TITLE = "Anubis Automation stopped"
-    private const val DEFAULT_BODY = "Another platform changed the connection of wallet {address}. Tap here to reconnect it."
+    private const val DEFAULT_BODY = "Another platform changed the connection of account {address}. Tap here to reconnect it."
     private const val DEFAULT_DASHBOARD = "https://anubis.sivilization.com/dashboard"
 
     fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

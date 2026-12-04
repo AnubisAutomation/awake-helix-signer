@@ -146,12 +146,11 @@ export interface LinkView {
 
 export type KeySource =
   | { kind: "keystore"; path?: string; json?: string; password: string }
-  | { kind: "privateKey"; secret: string }
-  | { kind: "mnemonic"; phrase: string; index: number };
+  | { kind: "privateKey"; secret: string };
 
 export interface KeyView {
   address: string;
-  source: "keystore" | "privateKey" | "mnemonic";
+  source: "keystore" | "privateKey";
   derivationPath: string | null;
 }
 

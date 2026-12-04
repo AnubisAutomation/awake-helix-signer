@@ -19,8 +19,8 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
 
 ## Security model
 
-- **Keys never leave the device.** A keystore, private key or mnemonic is read
-  from a hidden prompt or password field, decrypted in memory and wiped after
+- **Keys never leave the device.** A keystore or private key (and, on the
+  command line only, a mnemonic) is read from a hidden prompt or password field, decrypted in memory and wiped after
   signing, on *Forget*, after 10 idle minutes and on exit. Nothing secret is
   sent or logged, and nothing is written unless you save an encrypted keystore
   (command line) or tick *Remember this key on this device* (app).

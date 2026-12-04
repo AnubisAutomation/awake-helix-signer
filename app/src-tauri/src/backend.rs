@@ -42,8 +42,8 @@ pub enum KeyInput {
     Keystore { path: Option<PathBuf>, json: Option<String>, password: Secret },
     #[serde(rename_all = "camelCase")]
     PrivateKey { secret: Secret },
-    #[serde(rename_all = "camelCase")]
-    Mnemonic { phrase: Secret, index: u32 },
+    // No mnemonic (recovery phrase): the app signs with one account's key, it
+    // is not a wallet (owner, 2026-12-04, before the app stores). The CLI keeps it.
 }
 
 /// A parsed link, as the controller needs it.
@@ -159,7 +159,6 @@ impl RealCore {
 fn source_name(source: &str) -> &'static str {
     match source {
         "keystore" => "keystore",
-        "mnemonic" => "mnemonic",
         _ => "privateKey",
     }
 }
@@ -351,7 +350,6 @@ impl Core for RealCore {
             KeyInput::Keystore { json: Some(json), password, .. } => core::KeyMaterial::from_keystore_json(&json, "keystore", &password.0),
             KeyInput::Keystore { .. } => return Err(CommandError::refused(core::msg!("app.chooseKeystore", "Choose the keystore file."))),
             KeyInput::PrivateKey { secret } => core::KeyMaterial::from_private_key(&secret.0),
-            KeyInput::Mnemonic { phrase, index } => core::KeyMaterial::from_mnemonic(&phrase.0, i64::from(index), ""),
         };
         result.map_err(|error| refusal(&error))
     }

@@ -75,7 +75,7 @@ pub struct LinkView {
 #[serde(rename_all = "camelCase")]
 pub struct KeyView {
     pub address: String,
-    /// `keystore`, `privateKey` or `mnemonic`.
+    /// `keystore` or `privateKey`.
     pub source: String,
     pub derivation_path: Option<String>,
 }

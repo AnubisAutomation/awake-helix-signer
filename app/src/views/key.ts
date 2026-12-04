@@ -1,6 +1,7 @@
 // The Key section (always shown, first): the remembered key (its password on
 // desktop, fingerprint / Face ID on phones), or a keystore file / private key
-// / mnemonic with an optional "remember this key", and Load. Once loaded: the
+// with an optional "remember this key", and Load (no mnemonic: the app signs
+// with one account's key, it is not a wallet). Once loaded: the
 // address and Forget. Secret fields are password inputs read once at use and
 // cleared at once; nothing secret enters `store`.
 import { changed, chooseRemembered, confirmForgetKey, loadKey, rememberNeedsPassword, store, useSecrets, usingRemembered, type KeyKind } from "../app";
@@ -38,16 +39,10 @@ export class KeyPanel {
   private fileName = h("span", { class: "muted file-name", "data-testid": "key-file-name" });
   private password = h("input", { type: "password", autocomplete: "off", "data-testid": "key-password" });
   private privateKey = h("input", { type: "password", autocomplete: "off", spellcheck: false, "data-testid": "key-private" });
-  private mnemonic = h("textarea", { rows: 2, autocomplete: "off", spellcheck: false, class: "secret", "data-testid": "key-mnemonic" });
-  private index = h("input", { type: "text", inputmode: "numeric", value: "0", class: "short", "data-testid": "key-index" });
   private keystoreRow: HTMLElement;
   private privateRow: HTMLElement;
-  private mnemonicRow: HTMLElement;
   private passwordLabel: HTMLLabelElement;
   private privateLabel: HTMLLabelElement;
-  private mnemonicLabel: HTMLLabelElement;
-  private indexLabel: HTMLLabelElement;
-  private warning = h("p", { class: "hint warning" });
   private notStored = h("p", { class: "hint" });
 
   // Remember this key.
@@ -73,13 +68,12 @@ export class KeyPanel {
       read: () => ({
         password: this.password.value,
         privateKey: this.privateKey.value,
-        mnemonic: this.mnemonic.value,
         newPassword: this.newPassword.value,
         repeatPassword: this.repeatPassword.value,
         rememberedPassword: this.rememberedPassword.value,
       }),
       clear: () => {
-        for (const input of [this.password, this.privateKey, this.mnemonic, this.newPassword, this.repeatPassword, this.rememberedPassword]) input.value = "";
+        for (const input of [this.password, this.privateKey, this.newPassword, this.repeatPassword, this.rememberedPassword]) input.value = "";
       },
     });
     // Enter in a secret field loads the key.
@@ -89,7 +83,7 @@ export class KeyPanel {
       });
     }
     const radios = h("div", { class: "segmented", role: "radiogroup" });
-    for (const kind of ["keystore", "privateKey", "mnemonic"] as const) {
+    for (const kind of ["keystore", "privateKey"] as const) {
       const input = h("input", {
         type: "radio",
         name: "key-source",
@@ -107,21 +101,17 @@ export class KeyPanel {
       radios.appendChild(h("label", { class: "segment" }, input, label));
     }
     this.fileButton.addEventListener("click", () => void this.pick());
-    this.index.addEventListener("input", () => (store.keyForm.index = this.index.value));
     this.remember.addEventListener("change", () => {
       store.keyForm.remember = this.remember.checked;
       changed();
     });
     this.passwordLabel = field("", this.password);
     this.privateLabel = field("", this.privateKey);
-    this.mnemonicLabel = field("", this.mnemonic);
-    this.indexLabel = field("", this.index);
     this.rememberedPasswordField = field("", this.rememberedPassword);
     this.newPasswordLabel = field("", this.newPassword);
     this.repeatPasswordLabel = field("", this.repeatPassword);
     this.keystoreRow = h("div", { class: "stack" }, h("div", { class: "row wrap" }, this.fileButton, this.fileName), this.passwordLabel);
     this.privateRow = h("div", { class: "stack" }, this.privateLabel);
-    this.mnemonicRow = h("div", { class: "stack" }, this.mnemonicLabel, this.indexLabel, this.warning);
     this.newPasswords = h("div", { class: "row wrap two" }, this.newPasswordLabel, this.repeatPasswordLabel);
     this.rememberBox.append(
       h("label", { class: "check" }, this.remember, this.rememberLabel),
@@ -133,7 +123,6 @@ export class KeyPanel {
       h("fieldset", { class: "plain" }, this.sourceTitle, radios),
       this.keystoreRow,
       this.privateRow,
-      this.mnemonicRow,
       this.rememberBox,
       this.notStored,
       this.useRemembered,
@@ -204,13 +193,9 @@ export class KeyPanel {
     this.fileName.toggleAttribute("data-raw", !!form.fileName);
     (this.passwordLabel.firstChild as HTMLElement).textContent = t("key.password");
     (this.privateLabel.firstChild as HTMLElement).textContent = t("key.privateKey");
-    (this.mnemonicLabel.firstChild as HTMLElement).textContent = t("key.mnemonic");
-    (this.indexLabel.firstChild as HTMLElement).textContent = t("key.index");
-    this.warning.textContent = t("key.mnemonicWarning");
     this.notStored.textContent = t("key.notStored");
     show(this.keystoreRow, form.source === "keystore");
     show(this.privateRow, form.source === "privateKey");
-    show(this.mnemonicRow, form.source === "mnemonic");
 
     // Remember this key (only where this device can).
     show(this.rememberBox, !!vault?.method);
@@ -227,7 +212,7 @@ export class KeyPanel {
     this.useRemembered.textContent = t("key.useRemembered");
     show(this.useRemembered, !!remembered);
 
-    for (const input of [this.password, this.privateKey, this.mnemonic, this.index, this.fileButton, this.remember, this.newPassword, this.repeatPassword, this.rememberedPassword]) {
+    for (const input of [this.password, this.privateKey, this.fileButton, this.remember, this.newPassword, this.repeatPassword, this.rememberedPassword]) {
       input.disabled = store.keyBusy;
     }
   }

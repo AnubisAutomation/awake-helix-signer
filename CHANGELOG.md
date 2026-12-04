@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **The app is a signing tool, not a wallet** (before the app stores). It no
+  longer takes a mnemonic (recovery phrase): a keystore file or one account's
+  private key only; the command line still takes `--mnemonic`. Its texts say
+  "account" instead of "wallet" in every language (the account connection
+  check in Settings, the restore and other-platform notices, the Android
+  notification). A key remembered from a mnemonic before still unlocks: it
+  was stored as that account's key.
+- **Android: scanning a QR code no longer crashes the app.** R8's full mode
+  stripped what ML Kit builds by reflection (a NullPointerException in
+  mlkit_vision_common on the first camera frame); the release build now
+  keeps ML Kit (`app/android/proguard-anubisauto.pro`).
+
 ## 0.8.0 (test build, 2026-12-04; not a GitHub release)
 
 - **Several bots at once.** The website's bot board can hand over one

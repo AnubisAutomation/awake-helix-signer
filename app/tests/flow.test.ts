@@ -27,7 +27,7 @@ beforeEach(async () => {
   };
   setLanguage("en");
   Object.assign(store, { settingsOpen: false, planCode: "", scanning: false, grantsWanted: false, focus: null, statusArea: "app", vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null, replaceForeign: false, watch: null });
-  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
+  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
   document.body.replaceChildren(new Shell().root);
@@ -431,7 +431,7 @@ describe("Another platform's connection and restore", () => {
     await loadKey();
     // The plain warning, with the platform's short address, and the box unticked.
     expect($("foreign").hidden).toBe(false);
-    expect($("foreign").textContent).toContain("This wallet is being used by another platform");
+    expect($("foreign").textContent).toContain("This account is being used by another platform");
     expect($("foreign-body").textContent).toContain("0xd313…852a");
     expect($("foreign-body").textContent).toContain("gas-free swaps");
     expect($<HTMLInputElement>("foreign-confirm").checked).toBe(false);
@@ -484,7 +484,7 @@ describe("Another platform's connection and restore", () => {
     await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
     expect($("request-heading").textContent).toBe("Restore Anubis Automation's connection");
     expect($("request-lead").hidden).toBe(false);
-    expect($("request-lead").textContent).toContain("Another platform changed this wallet's connection, so your bots stopped.");
+    expect($("request-lead").textContent).toContain("Another platform changed this account's connection, so your bots stopped.");
     expect($("plain-summary").textContent).toContain("No funds move");
     expect($("summary").textContent).toContain("Call: none (no data): only the delegation changes");
     expect($("summary").textContent).toContain(`Replaces: ${FOREIGN}`);
@@ -517,10 +517,10 @@ describe("Another platform's connection and restore", () => {
     backend.answers.prepare_request = () => restoreSession("v2", "0xa37ebf54868c76b52a35741859d9835609d48695");
     await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
     expect($("nothing-to-sign").hidden).toBe(false);
-    expect($("nothing-to-sign").textContent).toBe("This wallet is already connected to Anubis Automation. There is nothing to sign.");
+    expect($("nothing-to-sign").textContent).toBe("This account is already connected to Anubis Automation. There is nothing to sign.");
     expect($("request-lead").hidden).toBe(true);
     expect($("confirm-word").closest("[hidden]")).not.toBeNull();
-    expect($("status").textContent).toBe("This wallet is already connected to Anubis Automation. There is nothing to sign.");
+    expect($("status").textContent).toBe("This account is already connected to Anubis Automation. There is nothing to sign.");
   });
 
   it("asks a phone once whether it may notify, after the first authorization", async () => {
@@ -625,14 +625,14 @@ describe("Checked wallets", () => {
     expect(backend.commands()).toEqual(expect.arrayContaining(["watch_texts", "watch_check"]));
     expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
       title: "Anubis Automation stopped",
-      body: "Another platform changed the connection of wallet {address}. Tap here to reconnect it.",
+      body: "Another platform changed the connection of account {address}. Tap here to reconnect it.",
     });
     expect($("watch-notices").hidden).toBe(true);
     backend.watch.entries = [{ address: OWNER, state: "lost", target: FOREIGN, checked: 2 }];
     await checkWatch(true);
     expect($("watch-notices").hidden).toBe(false);
     expect($("watch-notice").textContent).toContain("Anubis Automation stopped");
-    expect($("watch-notice").textContent).toContain("Another platform changed the connection of wallet 0x814C…3bDF, so its bots stopped.");
+    expect($("watch-notice").textContent).toContain("Another platform changed the connection of account 0x814C…3bDF, so its bots stopped.");
     // Throttled: focusing again right away reads nothing.
     const checks = backend.commands().filter((command) => command === "watch_check").length;
     window.dispatchEvent(new Event("focus"));
@@ -643,10 +643,10 @@ describe("Checked wallets", () => {
     // The language follows (and so do the notification texts).
     setLanguage("zh-Hant");
     await settle();
-    expect($("watch-notice").textContent).toContain("錢包 0x814C…3bDF 的連結被其他平台改走了");
+    expect($("watch-notice").textContent).toContain("帳戶 0x814C…3bDF 的連結被其他平台改走了");
     expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
       title: "Anubis Automation 已停止",
-      body: "錢包 {address} 的連結被其他平台改走了，點這裡重新連結",
+      body: "帳戶 {address} 的連結被其他平台改走了，點這裡重新連結",
     });
     setLanguage("en");
     const stopping = click("watch-stop");

@@ -329,8 +329,8 @@ fn key_input_deserializes_every_source() {
     assert!(matches!(keystore, KeyInput::Keystore { path: Some(_), json: None, .. }));
     let mobile: KeyInput = serde_json::from_value(json!({ "kind": "keystore", "json": "{}", "password": "pw" })).unwrap();
     assert!(matches!(mobile, KeyInput::Keystore { path: None, json: Some(_), .. }));
-    let mnemonic: KeyInput = serde_json::from_value(json!({ "kind": "mnemonic", "phrase": "abandon", "index": 3 })).unwrap();
-    assert!(matches!(mnemonic, KeyInput::Mnemonic { index: 3, .. }));
+    // The app takes no mnemonic (it is not a wallet); the CLI still does.
+    assert!(serde_json::from_value::<KeyInput>(json!({ "kind": "mnemonic", "phrase": "abandon", "index": 3 })).is_err());
     // The secret never shows in Debug output.
     assert!(!format!("{:?}", private_key("0xdeadbeef")).contains("deadbeef"));
     assert!(serde_json::from_value::<KeyInput>(json!({ "kind": "seed", "x": 1 })).is_err());
@@ -702,7 +702,7 @@ fn the_keystore_a_key_came_from_is_kept_for_remembering() {
     assert_eq!(controller.keystore_text().as_deref(), Some(text));
     controller.forget_key();
 
-    // A private key or a mnemonic has no keystore to keep.
+    // A private key has no keystore to keep.
     controller.load_key(private_key("good")).unwrap();
     assert_eq!(controller.keystore_text(), None);
 }

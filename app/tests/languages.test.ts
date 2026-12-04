@@ -24,7 +24,7 @@ beforeEach(async () => {
   };
   setLanguage("en");
   Object.assign(store, { screen: "request", settingsOpen: false, vault: null, notice: null, link: null, key: null, request: initialRequest, grants: initialGrants, logs: { request: [], grants: [] }, status: null, ping: null });
-  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", index: "0", remember: false, useRemembered: true };
+  store.keyForm = { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true };
   backend = new FakeBackend();
   setTransport(backend);
   document.body.replaceChildren(new Shell().root);

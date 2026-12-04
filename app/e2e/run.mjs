@@ -368,7 +368,7 @@ try {
     return (await text("plain-summary")).includes(fake.owner);
   });
   assert((await text("request-lead")).includes("so your bots stopped"), "it says why the bots stopped");
-  assert((await text("foreign")).includes("This wallet is being used by another platform"), "the plain warning about the other platform");
+  assert((await text("foreign")).includes("This account is being used by another platform"), "the plain warning about the other platform");
   assert((await text("foreign-body")).includes("0xd313…852a"), "naming its contract by its short address");
   const enabled = async (testid) => wd("GET", s(`/element/${await find(testid)}/enabled`));
   await type("confirm-word", "RESTORE");

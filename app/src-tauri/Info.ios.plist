@@ -8,7 +8,7 @@
 	<!-- The QR code button next to the plan code field scans it with the camera. -->
 	<key>NSCameraUsageDescription</key>
 	<string>The camera scans the QR code of a plan code shown on the website. Nothing is recorded.</string>
-	<!-- "Check wallet connections in the background" (tauri-plugin-walletwatch): iOS runs the
+	<!-- "Check account connections in the background" (tauri-plugin-walletwatch): iOS runs the
 	     check as a background app refresh when it allows; the identifier is registered at launch. -->
 	<key>UIBackgroundModes</key>
 	<array>
