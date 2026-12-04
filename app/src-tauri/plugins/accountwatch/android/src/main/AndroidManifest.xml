@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The local notification when another platform took a watched wallet (asked on Android 13+). -->
+    <!-- The local notification when another platform took a watched account (asked on Android 13+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

@@ -43,7 +43,7 @@ pub enum KeyInput {
     #[serde(rename_all = "camelCase")]
     PrivateKey { secret: Secret },
     // No mnemonic (recovery phrase): the app signs with one account's key, it
-    // is not a wallet (owner, 2026-12-04, before the app stores). The CLI keeps it.
+    // is not a wallet app (owner, 2026-12-04, before the app stores). The CLI keeps it.
 }
 
 /// A parsed link, as the controller needs it.

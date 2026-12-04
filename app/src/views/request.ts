@@ -2,7 +2,7 @@
 // by a plan code opened from the website, pasted, or scanned as a QR code on a
 // phone). A plan is fetched and verified without the key: plain words first,
 // "Adjust this grant" and the full decoded summary folded below; signing needs
-// the loaded key (the plan's account) and the typed word, and, when the wallet
+// the loaded key (the plan's account) and the typed word, and, when the account
 // is connected to another platform, the box that replaces that connection.
 // The order (owner, 2026-12-03): warnings always on top; then, for a grant
 // from a website that sends its clock, "How long to authorize" in large type
@@ -19,7 +19,7 @@
 // at once: one length for all of them on top, then one block per bot (its
 // facts and calls, folded like a single grant's), one confirmation, and one
 // transaction per bot in that order.
-// A restore plan code (another platform took the wallet) opens here too.
+// A restore plan code (another platform took the account) opens here too.
 // Then: done.
 import type { GrantSummary, Summary } from "../api";
 import {
@@ -226,7 +226,7 @@ export class RequestView {
   private foreignBody = h("p", { class: "foreign-body", "data-testid": "foreign-body" });
   private foreignCheck = h("input", { type: "checkbox", "data-testid": "foreign-confirm" });
   private foreignLabel = h("span", {});
-  /** A restore of a wallet already connected: nothing to sign. */
+  /** A restore of an account already connected: nothing to sign. */
   private nothing = h("p", { class: "notice ok", "data-testid": "nothing-to-sign" });
   private wrongKey = h("p", { class: "alert", "data-testid": "sign-wrong-key" });
   /** Phones with biometrics: the system prompt confirms instead of the typed word. */

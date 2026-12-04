@@ -9,6 +9,18 @@
   check in Settings, the restore and other-platform notices, the Android
   notification). A key remembered from a mnemonic before still unlocks: it
   was stored as that account's key.
+- **No "wallet" in the app's own names either.** The background check is
+  the `accountwatch` plugin (was `walletwatch`); its storage moves over by
+  itself the first time the new version runs: the desktop list file
+  (`watched-wallets.json` → `watched-accounts.json`), Android's preferences,
+  periodic work and notification channel, iOS's keys and background task
+  (the old task stays permitted and registered so a request 0.8.0 made ends
+  quietly). Remove that migration once no 0.8.0 or older app is left.
+- **Signing in to the website says `account`.** The app and the CLI send
+  `{"account"}` to /api/auth/challenge and /api/auth/verify and read
+  `account` / `pendingAccount` (the website still takes and answers `wallet`
+  for itself and older signers). Needs the website from 2026-12-04 or later:
+  publish after it.
 - **Android: scanning a QR code no longer crashes the app.** R8's full mode
   stripped what ML Kit builds by reflection (a NullPointerException in
   mlkit_vision_common on the first camera frame); the release build now

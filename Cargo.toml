@@ -7,7 +7,7 @@ members = [
     "crates/helix-signer-cli",
     "app/src-tauri",
     "app/src-tauri/plugins/keyvault",
-    "app/src-tauri/plugins/walletwatch",
+    "app/src-tauri/plugins/accountwatch",
 ]
 # A plain `cargo build` / `cargo test` on a developer machine builds the core
 # and the CLI only; the app needs webkit2gtk (Linux) or a mobile toolchain and

@@ -1,14 +1,14 @@
-//! The background half of "check wallet connections" of the Anubis Automation
+//! The background half of "check account connections" of the Anubis Automation
 //! Script Signer on Android and iOS: no push server is involved, the phone
 //! itself reads the chain.
 //!
-//! * The list of watched wallets (addresses and their last seen state, never
+//! * The list of watched accounts (addresses and their last seen state, never
 //!   a key) lives in the platform's own storage (Android shared preferences,
 //!   iOS user defaults), so the background check reads it without the app.
-//!   The app reads and writes it through [`Walletwatch::load`] and
-//!   [`Walletwatch::save`].
+//!   The app reads and writes it through [`Accountwatch::load`] and
+//!   [`Accountwatch::save`].
 //! * Android: a WorkManager periodic job (every 15 minutes, network required)
-//!   calls `eth_getCode` on the app's RPC for each wallet. A wallet that was
+//!   calls `eth_getCode` on the app's RPC for each account. An account that was
 //!   delegated to one of the reviewed Diamonds and no longer is becomes
 //!   "lost" and gets one local notification (one per change); tapping it
 //!   opens the website's dashboard.
@@ -25,7 +25,7 @@ use tauri::Runtime;
 #[cfg(mobile)]
 mod mobile;
 #[cfg(mobile)]
-pub use mobile::Walletwatch;
+pub use mobile::Accountwatch;
 
 /// What the background check needs to know, set by the app at every start.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub struct Config {
 }
 
 /// The notification's texts in the page's language; `{address}` in the body
-/// is replaced by the wallet's short address (0x1234…abcd).
+/// is replaced by the account's short address (0x1234…abcd).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Texts {
@@ -52,9 +52,9 @@ pub struct Texts {
 }
 
 /// The plugin. On Android and iOS it registers the native code and manages a
-/// `Walletwatch`; on desktop it does nothing (the app checks while it runs).
+/// `Accountwatch`; on desktop it does nothing (the app checks while it runs).
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("walletwatch")
+    Builder::new("accountwatch")
         .setup(|app, api| {
             #[cfg(mobile)]
             {

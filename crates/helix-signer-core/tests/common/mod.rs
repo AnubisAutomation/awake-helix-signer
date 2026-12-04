@@ -585,14 +585,15 @@ impl Fake {
                 if !csrf_ok {
                     return status(403, json!({"error": "CSRF verification failed."}));
                 }
-                let wallet = body["wallet"].as_str().unwrap_or_default().to_string();
+                // The signer says "account" since 0.8.1 (the website also takes "wallet").
+                let wallet = body["account"].as_str().unwrap_or_default().to_string();
                 let domain = state.login_domain.clone();
                 let message = format!("{domain} wants you to sign in with your Ethereum account:\n{wallet}\n\nx\n\nURI: http://{domain}\nVersion: 1\nChain ID: 6714\nNonce: 1\nIssued At: now");
                 state.challenges.insert(wallet, message.clone());
                 return ok(json!({"message": message}));
             }
             "/api/auth/verify" => {
-                let wallet = body["wallet"].as_str().unwrap_or_default().to_string();
+                let wallet = body["account"].as_str().unwrap_or_default().to_string();
                 let message = body["message"].as_str().unwrap_or_default();
                 if !csrf_ok || state.challenges.get(&wallet).map(String::as_str) != Some(message) {
                     return status(400, json!({"error": "expired"}));
@@ -607,7 +608,7 @@ impl Fake {
                 return Ok(HttpResponse {
                     status: 200,
                     headers: vec![cookie("sessionid=session-1; HttpOnly; Path=/"), cookie("csrftoken=csrf-2; Path=/")],
-                    body: serde_json::to_vec(&json!({"wallet": wallet})).unwrap(),
+                    body: serde_json::to_vec(&json!({"wallet": wallet, "pendingWallet": null, "account": wallet, "pendingAccount": null})).unwrap(),
                 });
             }
             "/api/auth/logout" => {

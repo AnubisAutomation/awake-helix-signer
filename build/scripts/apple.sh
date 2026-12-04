@@ -158,9 +158,9 @@ check_plist "$info"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info"
 /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$info"
-# The background check of the watched wallets (Info.ios.plist).
-/usr/libexec/PlistBuddy -c 'Print :BGTaskSchedulerPermittedIdentifiers' "$info" | grep -q 'com.sivilization.anubisauto.signer.walletwatch' \
-  || die "Info.plist does not permit the walletwatch background task"
+# The background check of the watched accounts (Info.ios.plist).
+/usr/libexec/PlistBuddy -c 'Print :BGTaskSchedulerPermittedIdentifiers' "$info" | grep -q 'com.sivilization.anubisauto.signer.accountwatch' \
+  || die "Info.plist does not permit the accountwatch background task"
 /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$info" | grep -q 'fetch' || die "Info.plist has no fetch background mode"
 cp "$ipa" "$out/$(release_name "$ipa_name")"
 if [ "$signing" = signed ]; then

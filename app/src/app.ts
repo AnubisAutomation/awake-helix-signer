@@ -116,7 +116,7 @@ export interface Store {
   ping: PingState | null;
   /** The owner ticked "remove the other platform's connection" for the verified plan. */
   replaceForeign: boolean;
-  /** The wallets checked for another platform's delegation (null until read). */
+  /** The accounts checked for another platform's delegation (null until read). */
   watch: WatchView | null;
 }
 
@@ -356,7 +356,7 @@ export function keySource(): KeySource {
       ? { kind: "keystore", path: form.path, password: typed.password }
       : { kind: "keystore", json: form.json, password: typed.password };
   }
-  // No mnemonic (recovery phrase): the app signs with one account's key, it is not a wallet (2026-12-04).
+  // No mnemonic (recovery phrase): the app signs with one account's key, it is not a wallet app (2026-12-04).
   if (!typed.privateKey.trim()) throw uiError("key.needSecret");
   return { kind: "privateKey", secret: typed.privateKey };
 }
@@ -839,7 +839,7 @@ export async function sign(word: string, biometric = false): Promise<boolean> {
     log("request", note(result.reported ? "result.reported" : "result.onChain"));
     say({ key: "result.done", params: { tx: result.txHash, block: result.block }, tone: "ok" }, "plan");
     await syncKey();
-    // The backend now checks this wallet: show it, and on a phone ask once to notify.
+    // The backend now checks this account: show it, and on a phone ask once to notify.
     if (state.session.kind !== "revoke") await watchedAfterSigning();
     return true;
   } catch (error) {
@@ -960,7 +960,7 @@ export async function cancelRevoke(): Promise<void> {
   dispatchGrants({ type: "cancel" });
 }
 
-// ------------------------------------------------------ watched wallets
+// ------------------------------------------------------ watched accounts
 
 /** Read again at most this often on focus / foreground. */
 export const WATCH_CHECK_MS = 60_000;
@@ -973,8 +973,8 @@ export async function refreshWatch(): Promise<void> {
   changed();
 }
 
-/** Read the watched wallets' connection now (start, focus, foreground); a
- * wallet another platform took shows a notice. */
+/** Read the watched accounts' connection now (start, focus, foreground); a
+ * account another platform took shows a notice. */
 export async function checkWatch(force = false): Promise<void> {
   const now = Date.now();
   if (!force && now - lastWatchCheck < WATCH_CHECK_MS) return;
@@ -983,14 +983,14 @@ export async function checkWatch(force = false): Promise<void> {
   changed();
 }
 
-/** The wallets another platform took (connection changed), shown as notices. */
-export function lostWallets(): string[] {
+/** The accounts another platform took (connection changed), shown as notices. */
+export function lostAccounts(): string[] {
   const watch = store.watch;
   if (!watch?.enabled) return [];
   return watch.entries.filter((entry) => entry.state === "lost").map((entry) => entry.address);
 }
 
-/** After a grant or restore: the wallet is checked from now on; a phone asks
+/** After a grant or restore: the account is checked from now on; a phone asks
  * once (here, not at start) whether the app may notify. */
 async function watchedAfterSigning(): Promise<void> {
   await refreshWatch();
@@ -1020,7 +1020,7 @@ export async function setWatchEnabled(enabled: boolean): Promise<void> {
   changed();
 }
 
-/** Stop checking a wallet (after asking). */
+/** Stop checking an account (after asking). */
 export async function stopWatching(address: string): Promise<void> {
   if (!(await confirmDialog(() => t("watch.stopConfirm", { address }), () => t("common.yes"), () => t("common.no")))) return;
   try {
@@ -1031,7 +1031,7 @@ export async function stopWatching(address: string): Promise<void> {
   changed();
 }
 
-/** Open the website's My bots page, where a taken wallet is reconnected. */
+/** Open the website's My bots page, where a taken account is reconnected. */
 export async function openDashboard(): Promise<void> {
   try {
     await api.openDashboard();
@@ -1163,7 +1163,7 @@ export async function start(): Promise<void> {
   if (initial) await handleUrl(initial);
   changed();
   if (!store.info.selftest) {
-    // The watched wallets: checked now, and again when the window gets the
+    // The watched accounts: checked now, and again when the window gets the
     // focus or the app comes back to the foreground.
     syncWatchTexts();
     void checkWatch(true);

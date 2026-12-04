@@ -1,6 +1,6 @@
 # The plugin class and its argument classes are found by reflection (Tauri
 # commands, Jackson); WorkManager creates the worker by its class name.
--keep class com.sivilization.anubisauto.walletwatch.** { *; }
+-keep class com.sivilization.anubisauto.accountwatch.** { *; }
 
 # WorkManager starts with the app (androidx.startup) and creates these by
 # reflection. R8's full mode drops constructors only reached that way, and

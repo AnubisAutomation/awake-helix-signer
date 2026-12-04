@@ -49,7 +49,7 @@ pub struct AppState {
     pub controller: Arc<Controller<RealCore>>,
     /// The optional remembered key (app data folder; biometrics on phones).
     pub vault: Arc<crate::vault::Vault>,
-    /// The wallets checked for another platform's delegation.
+    /// The accounts checked for another platform's delegation.
     pub watch: Arc<crate::watch::Watch>,
     pub options: Options,
     pub inbox: std::sync::Mutex<Inbox>,
@@ -106,12 +106,12 @@ fn biometrics(_app: &tauri::AppHandle) -> Option<Arc<dyn crate::vault::Biometric
     None
 }
 
-/// Where the watched wallets live: the walletwatch plugin's storage on
+/// Where the watched accounts live: the accountwatch plugin's storage on
 /// Android and iOS (its background check reads it), a file on desktop.
 #[cfg(mobile)]
-fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_plugin_walletwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
+fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_plugin_accountwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
     use crate::watch::{WatchList, WatchStore};
-    struct Plugin(tauri_plugin_walletwatch::Walletwatch<tauri::Wry>);
+    struct Plugin(tauri_plugin_accountwatch::Accountwatch<tauri::Wry>);
     impl WatchStore for Plugin {
         fn load(&self) -> WatchList {
             WatchList::parse(&self.0.load())
@@ -123,7 +123,7 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
             true
         }
         fn set_texts(&self, title: &str, body: &str) {
-            self.0.set_texts(&tauri_plugin_walletwatch::Texts { title: title.into(), body: body.into() })
+            self.0.set_texts(&tauri_plugin_accountwatch::Texts { title: title.into(), body: body.into() })
         }
         fn request_permission(&self) -> bool {
             self.0.request_permission()
@@ -144,7 +144,7 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
             Err("unavailable".into())
         }
     }
-    match app.try_state::<tauri_plugin_walletwatch::Walletwatch<tauri::Wry>>() {
+    match app.try_state::<tauri_plugin_accountwatch::Accountwatch<tauri::Wry>>() {
         Some(plugin) => {
             let plugin = plugin.inner().clone();
             // The background check runs without the app: it needs the RPC, the
@@ -168,7 +168,7 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
 }
 
 #[cfg(not(mobile))]
-fn watch_store(_app: &tauri::AppHandle, data: &std::path::Path, _config: &tauri_plugin_walletwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
+fn watch_store(_app: &tauri::AppHandle, data: &std::path::Path, _config: &tauri_plugin_accountwatch::Config) -> Arc<dyn crate::watch::WatchStore> {
     Arc::new(crate::watch::FileStore { path: data.join(crate::watch::FILE_NAME) })
 }
 
@@ -219,11 +219,11 @@ fn run_with(options: Options) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_keyvault::init())
-        .plugin(tauri_plugin_walletwatch::init())
+        .plugin(tauri_plugin_accountwatch::init())
         .setup(move |app| {
             use tauri_plugin_deep_link::DeepLinkExt;
             let handle = app.handle().clone();
-            let watch_config = tauri_plugin_walletwatch::Config {
+            let watch_config = tauri_plugin_accountwatch::Config {
                 rpc: core.rpc_url.clone(),
                 ours: crate::watch::Watch::connected_codes(&core.constants),
                 dashboard: format!("{}/dashboard", core.default_api.trim_end_matches('/')),

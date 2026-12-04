@@ -144,7 +144,7 @@ pub async fn customize(state: State<'_, AppState>, request: Value) -> CommandRes
 
 /// Sign the verified plan; `replace_foreign`: the owner ticked the box to
 /// replace another platform's delegation. A grant or restore that succeeded
-/// puts the wallet on the watch list.
+/// puts the account on the watch list.
 /// `biometric`: the owner confirmed with the device's biometrics
 /// (`confirm_biometric`, phones) instead of typing the word.
 #[tauri::command]
@@ -170,7 +170,7 @@ pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Opt
     .await
 }
 
-// ------------------------------------------------- watched wallets
+// ------------------------------------------------- watched accounts
 
 #[tauri::command]
 pub async fn watch_status(state: State<'_, AppState>) -> CommandResult<WatchView> {
@@ -178,7 +178,7 @@ pub async fn watch_status(state: State<'_, AppState>) -> CommandResult<WatchView
     tauri::async_runtime::spawn_blocking(move || watch.view()).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
 }
 
-/// Read the watched wallets' delegation now (start, focus, foreground).
+/// Read the watched accounts' delegation now (start, focus, foreground).
 #[tauri::command]
 pub async fn watch_check(state: State<'_, AppState>) -> CommandResult<WatchView> {
     let watch = Arc::clone(&state.watch);

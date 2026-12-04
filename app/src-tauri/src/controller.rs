@@ -311,7 +311,7 @@ impl<C: Core> Controller<C> {
 
     /// Sign and broadcast the verified plan after the typed word;
     /// `replace_foreign`: the owner ticked the box to replace another
-    /// platform's delegation of the wallet (needed when the plan shows one).
+    /// platform's delegation of the account (needed when the plan shows one).
     pub fn sign_replacing(&self, word: &str, replace_foreign: bool) -> CommandResult<SignResult> {
         self.sign_checked(Some(word), replace_foreign)
     }
@@ -330,7 +330,7 @@ impl<C: Core> Controller<C> {
             let session = state.session.clone().ok_or_else(|| CommandError::refused(msg!("app.noPlanToSign", "There is no verified plan to sign.")))?;
             let view = self.core.session_view(&session);
             if view.nothing_to_sign {
-                return Err(CommandError::refused(msg!("app.nothingToSign", "This wallet is already connected to Anubis Automation; there is nothing to sign.")));
+                return Err(CommandError::refused(msg!("app.nothingToSign", "This account is already connected to Anubis Automation; there is nothing to sign.")));
             }
             let expected = view.confirm_word;
             if let Some(word) = word {
@@ -341,7 +341,7 @@ impl<C: Core> Controller<C> {
             if view.foreign_delegation.is_some() && !replace_foreign {
                 return Err(CommandError::refused(msg!(
                     "app.confirmReplace",
-                    "This wallet is connected to another platform: tick the box to replace that connection first."
+                    "This account is connected to another platform: tick the box to replace that connection first."
                 )));
             }
             let key = state.key.take().ok_or_else(CommandError::no_key)?;

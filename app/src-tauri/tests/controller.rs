@@ -80,9 +80,9 @@ struct Mock {
     on_revoke: Mutex<Option<Hook>>,
     /// Rows listed after the three default ones.
     extra: Mutex<Vec<GrantRowView>>,
-    /// The wallet is delegated to another platform's contract (shown in the plan).
+    /// The account is delegated to another platform's contract (shown in the plan).
     foreign: Mutex<Option<String>>,
-    /// A restore of a wallet already connected.
+    /// A restore of an account already connected.
     connected: AtomicBool,
 }
 
@@ -329,7 +329,7 @@ fn key_input_deserializes_every_source() {
     assert!(matches!(keystore, KeyInput::Keystore { path: Some(_), json: None, .. }));
     let mobile: KeyInput = serde_json::from_value(json!({ "kind": "keystore", "json": "{}", "password": "pw" })).unwrap();
     assert!(matches!(mobile, KeyInput::Keystore { path: None, json: Some(_), .. }));
-    // The app takes no mnemonic (it is not a wallet); the CLI still does.
+    // The app takes no mnemonic (it is not a wallet app); the CLI still does.
     assert!(serde_json::from_value::<KeyInput>(json!({ "kind": "mnemonic", "phrase": "abandon", "index": 3 })).is_err());
     // The secret never shows in Debug output.
     assert!(!format!("{:?}", private_key("0xdeadbeef")).contains("deadbeef"));

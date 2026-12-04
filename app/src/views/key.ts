@@ -1,7 +1,7 @@
 // The Key section (always shown, first): the remembered key (its password on
 // desktop, fingerprint / Face ID on phones), or a keystore file / private key
 // with an optional "remember this key", and Load (no mnemonic: the app signs
-// with one account's key, it is not a wallet). Once loaded: the
+// with one account's key, it is not a wallet app). Once loaded: the
 // address and Forget. Secret fields are password inputs read once at use and
 // cleared at once; nothing secret enters `store`.
 import { changed, chooseRemembered, confirmForgetKey, loadKey, rememberNeedsPassword, store, useSecrets, usingRemembered, type KeyKind } from "../app";

@@ -1,5 +1,5 @@
 // Settings (the gear): language and theme, the remembered key, the key in
-// memory, the wallets checked for another platform's connection, this
+// memory, the accounts checked for another platform's connection, this
 // computer's link and command setup, the install check, and which website,
 // chain and RPC this window uses.
 import { confirmForgetKey, forgetRemembered, installCli, openSettings, registerLinks, setWatchEnabled, stopWatching, store } from "../app";
@@ -30,7 +30,7 @@ export class SettingsView {
   private keyText = h("p", { "data-testid": "settings-key" });
   private forgetButton = h("button", { type: "button", class: "secondary", onclick: () => void confirmForgetKey(), "data-testid": "setup-forget" });
 
-  // The wallets checked for another platform's connection.
+  // The accounts checked for another platform's connection.
   private watchTitle = h("h2", {});
   private watchToggle = h("input", { type: "checkbox", "data-testid": "settings-watch-toggle" });
   private watchToggleLabel = h("span", {});
@@ -131,7 +131,7 @@ export class SettingsView {
     this.forgetButton.textContent = t("key.forget");
     show(this.forgetButton, !!store.key);
 
-    // The wallets checked for another platform's connection (on once something is watched).
+    // The accounts checked for another platform's connection (on once something is watched).
     const watch = store.watch;
     const watched = watch?.entries ?? [];
     this.watchTitle.textContent = t("settings.watch");

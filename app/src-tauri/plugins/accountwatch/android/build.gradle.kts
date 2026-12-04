@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.sivilization.anubisauto.walletwatch"
+    namespace = "com.sivilization.anubisauto.accountwatch"
     compileSdk = 36
 
     defaultConfig {

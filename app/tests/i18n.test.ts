@@ -42,7 +42,7 @@ describe("dictionaries", () => {
       ko: /링크|토큰|url|token|anubisauto:\/\//i,
       es: /\benlaces?\b|\burls?\b|\btokens?\b|anubisauto:\/\//i,
     };
-    // In Traditional Chinese 連結 is also a wallet's connection to a platform
+    // In Traditional Chinese 連結 is also an account's connection to a platform
     // (its EIP-7702 delegation), the website's own word for it: allowed only in
     // those texts, and they never mention the plan code.
     const connection =

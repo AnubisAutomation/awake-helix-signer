@@ -453,7 +453,7 @@ describe("Another platform's connection and restore", () => {
     await click("sign");
     expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "AUTHORIZE", replaceForeign: true, biometric: false });
     expect(store.request.phase).toBe("done");
-    // The wallet is checked from now on; a desktop never asks to notify.
+    // The account is checked from now on; a desktop never asks to notify.
     expect(store.watch?.entries.map((entry) => entry.address)).toEqual([OWNER]);
     expect(backend.permissionAsked).toBe(0);
   });
@@ -478,7 +478,7 @@ describe("Another platform's connection and restore", () => {
     expect($("foreign").hidden).toBe(true);
   });
 
-  it("restores a wallet another platform took: RESTORE, the box, then done", async () => {
+  it("restores an account another platform took: RESTORE, the box, then done", async () => {
     backend.word = "RESTORE";
     backend.answers.prepare_request = () => restoreSession("other", FOREIGN);
     await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
@@ -501,7 +501,7 @@ describe("Another platform's connection and restore", () => {
     expect($("done-restored").textContent).toContain("connected to Anubis Automation again");
   });
 
-  it("restores a wallet without a connection with RESTORE alone", async () => {
+  it("restores an account without a connection with RESTORE alone", async () => {
     backend.word = "RESTORE";
     backend.answers.prepare_request = () => restoreSession("plain");
     await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
@@ -513,7 +513,7 @@ describe("Another platform's connection and restore", () => {
     expect(backend.calls.filter(([command]) => command === "sign").at(-1)![1]).toEqual({ word: "RESTORE", replaceForeign: false, biometric: false });
   });
 
-  it("has nothing to sign when the wallet is already connected", async () => {
+  it("has nothing to sign when the account is already connected", async () => {
     backend.answers.prepare_request = () => restoreSession("v2", "0xa37ebf54868c76b52a35741859d9835609d48695");
     await handleUrl(`anubisauto://restore?plan=${"R".repeat(32)}`);
     expect($("nothing-to-sign").hidden).toBe(false);
@@ -620,8 +620,8 @@ describe("Biometrics instead of the typed word (phones)", () => {
   });
 });
 
-describe("Checked wallets", () => {
-  it("shows a notice for a wallet another platform took, opens the website, stops checking it", async () => {
+describe("Checked accounts", () => {
+  it("shows a notice for an account another platform took, opens the website, stops checking it", async () => {
     expect(backend.commands()).toEqual(expect.arrayContaining(["watch_texts", "watch_check"]));
     expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
       title: "Anubis Automation stopped",
@@ -657,7 +657,7 @@ describe("Checked wallets", () => {
     expect($("watch-notices").hidden).toBe(true);
   });
 
-  it("lists the checked wallets in Settings with the background switch", async () => {
+  it("lists the checked accounts in Settings with the background switch", async () => {
     await click("settings-open");
     expect($("settings-watch-empty").hidden).toBe(false);
     expect($<HTMLInputElement>("settings-watch-toggle").disabled).toBe(true);
@@ -677,7 +677,7 @@ describe("Checked wallets", () => {
     toggle.click();
     await settle();
     expect(backend.calls.filter(([command]) => command === "watch_set_enabled").at(-1)![1]).toEqual({ enabled: false });
-    // Switched off: no notice even for a lost wallet.
+    // Switched off: no notice even for a lost account.
     expect($("watch-notices").hidden).toBe(true);
     expect($("settings-watch-toggle").getAttribute("data-testid")).toBe("settings-watch-toggle");
   });

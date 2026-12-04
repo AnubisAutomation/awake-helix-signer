@@ -523,7 +523,7 @@ fn run_restore(plan: &str, api: &str, replace_foreign: bool, key: &KeyOptions, c
             Ok(1)
         }
         Some(None) => {
-            console.out("This wallet is already connected to Anubis Automation; nothing was signed.");
+            console.out("This account is already connected to Anubis Automation; nothing was signed.");
             Ok(0)
         }
         Some(Some(outcome)) => {

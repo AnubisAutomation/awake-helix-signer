@@ -404,7 +404,7 @@ dialog.modal::backdrop { background: var(--overlay); }
 .foreign-body { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
 .foreign .check { font-weight: 600; }
 
-/* A watched wallet another platform took: one notice per wallet above the sections. */
+/* A watched account another platform took: one notice per account above the sections. */
 .watch-notice { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--danger); background: var(--danger-soft); display: flex; flex-direction: column; gap: 6px; }
 .watch-notice h2 { margin: 0; font-size: 1rem; color: var(--danger); }
 .watch-notice p { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }

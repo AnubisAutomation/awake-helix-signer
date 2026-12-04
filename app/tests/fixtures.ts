@@ -102,10 +102,10 @@ export function revokeSummary(grantId: string, redelegates = false): Summary {
   };
 }
 
-/** The "gasless swap" platform's contract that took a wallet. */
+/** The "gasless swap" platform's contract that took an account. */
 export const FOREIGN = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
 
-/** A restore as the core summarizes it: the wallet's delegation now and its target. */
+/** A restore as the core summarizes it: the account's delegation now and its target. */
 export function restoreSummary(from: "plain" | "v1" | "v2" | "other", previous = ""): Summary {
   return {
     ...grantSummary(0),
@@ -237,7 +237,7 @@ export class FakeBackend implements Transport {
   prompts: BiometricPrompt[] = [];
   /** The word the verified plan is signed with. */
   word = "AUTHORIZE";
-  /** The watched wallets (the backend adds the account after a grant or restore). */
+  /** The watched accounts (the backend adds the account after a grant or restore). */
   watch: WatchView = { enabled: true, background: false, entries: [] };
   /** Notification permission requests (phones). */
   permissionAsked = 0;

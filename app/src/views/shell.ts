@@ -1,9 +1,9 @@
 // The window: a slim top bar (name, settings gear) and three sections, always
 // shown top to bottom: Key, New grant (the plan code and its plan), Grant
 // management. The status line appears in the section it is about. Plus a
-// notice above them for each watched wallet another platform took, the
+// notice above them for each watched account another platform took, the
 // settings sheet, the camera overlay (phones) and the install-check overlay.
-import { cancelScan, closePing, lostWallets, openDashboard, openSettings, stopWatching, store, subscribe } from "../app";
+import { cancelScan, closePing, lostAccounts, openDashboard, openSettings, stopWatching, store, subscribe } from "../app";
 import { short } from "../links";
 import { h } from "../dom";
 import { msgParts, onLanguage, t } from "../i18n";
@@ -56,7 +56,7 @@ export class Shell {
   /** The status line, shown in the section it is about ("app": above the sections). */
   private status = h("p", { class: "status", role: "status", "aria-live": "polite", "data-testid": "status" });
   private appSlot = h("div", { class: "status-slot" });
-  /** A wallet another platform took: what happened and the one next action. */
+  /** An account another platform took: what happened and the one next action. */
   private notices = h("div", { class: "watch-notices", "data-testid": "watch-notices" });
   private noticesFor = "";
   private focused = 0;
@@ -124,9 +124,9 @@ export class Shell {
   }
 
   private updateNotices(): void {
-    const lost = lostWallets();
+    const lost = lostAccounts();
     show(this.notices, lost.length > 0);
-    // Rebuilt only when the wallets or the language change.
+    // Rebuilt only when the accounts or the language change.
     const key = `${lost.join(",")} ${document.documentElement.lang}`;
     if (key === this.noticesFor) return;
     this.noticesFor = key;

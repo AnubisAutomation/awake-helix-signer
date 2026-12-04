@@ -60,11 +60,11 @@ export interface RuleSummary {
   paysOwner: boolean;
 }
 
-/** A restore: delegate the wallet to the version 2 Diamond again. */
+/** A restore: delegate the account to the version 2 Diamond again. */
 export interface RestoreSummary {
   delegate: string;
   codeHashVerified: boolean;
-  /** The wallet's delegation now. */
+  /** The account's delegation now. */
   from: "plain" | "v1" | "v2" | "other" | "contract";
   /** Its target ("" for none). */
   previous: string;
@@ -185,10 +185,10 @@ export interface SessionView {
   /** The same summary as data: rendered in the selected language. */
   summaryData: Summary;
   editor: EditorPlan | null;
-  /** Another platform's contract the wallet is connected to: signing replaces
+  /** Another platform's contract the account is connected to: signing replaces
    * it only after the owner ticks the box (sent as `replaceForeign`). */
   foreignDelegation?: string | null;
-  /** A restore of a wallet already connected: nothing to sign. */
+  /** A restore of an account already connected: nothing to sign. */
   nothingToSign?: boolean;
 }
 
@@ -203,7 +203,7 @@ export interface SignResult {
   items?: { txHash: string; block: number; reported: boolean }[];
 }
 
-/** One wallet checked for another platform's delegation. */
+/** One account checked for another platform's delegation. */
 export interface WatchEntry {
   address: string;
   /** "ours": connected to Anubis Automation; "lost": another platform took it (or it has no connection). */
@@ -375,9 +375,9 @@ export const api = {
   sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric }),
   /** Phones: the system biometric prompt that stands in for the typed word of the next signature. */
   confirmBiometric: (prompt: BiometricPrompt) => call<void>("confirm_biometric", { prompt }),
-  /** The wallets checked for another platform's delegation. */
+  /** The accounts checked for another platform's delegation. */
   watchStatus: () => call<WatchView>("watch_status"),
-  /** Read the watched wallets' delegation now (start, focus, foreground). */
+  /** Read the watched accounts' delegation now (start, focus, foreground). */
   watchCheck: () => call<WatchView>("watch_check"),
   watchSetEnabled: (enabled: boolean) => call<WatchView>("watch_set_enabled", { enabled }),
   watchRemove: (address: string) => call<WatchView>("watch_remove", { address }),

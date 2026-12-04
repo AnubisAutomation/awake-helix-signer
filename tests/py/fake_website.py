@@ -168,7 +168,8 @@ class Website:
             return self.customize(url, path.split("/")[4], body)
         if path == "/api/auth/challenge":
             self._csrf(request)
-            wallet = body["wallet"]
+            # The signer says "account" since 0.8.1 (the website also takes "wallet").
+            wallet = body["account"]
             domain = self.login_domain
             message = (
                 f"{domain} wants you to sign in with your Ethereum account:\n{wallet}\n\n"
@@ -181,7 +182,7 @@ class Website:
             return _Response(json.dumps({"message": message}).encode())
         if path == "/api/auth/verify":
             self._csrf(request)
-            wallet = body["wallet"]
+            wallet = body["account"]
             if self.challenges.get(wallet) != body["message"]:
                 raise _gone(url, 400, "簽名請求已失效，請重新連接。")
             signer = Account.recover_message(encode_defunct(text=body["message"]), signature=body["signature"])
@@ -193,7 +194,7 @@ class Website:
             self.session_cookies.append(session)
             # Django rotates the CSRF token on login.
             return _Response(
-                json.dumps({"wallet": wallet}).encode(),
+                json.dumps({"wallet": wallet, "pendingWallet": None, "account": wallet, "pendingAccount": None}).encode(),
                 [f"sessionid={session}; HttpOnly; Path=/", "csrftoken=csrf-2; Path=/"],
             )
         if path == "/api/auth/logout":

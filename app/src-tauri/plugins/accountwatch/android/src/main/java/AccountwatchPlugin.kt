@@ -1,10 +1,10 @@
-// "Check wallet connections" on Android: the watched wallets (addresses and
+// "Check account connections" on Android: the watched accounts (addresses and
 // their last seen state; never a key) are kept in the app's private
-// preferences, a WorkManager job reads each wallet's code every 15 minutes
-// (network required), and a wallet that was delegated to one of the reviewed
+// preferences, a WorkManager job reads each account's code every 15 minutes
+// (network required), and an account that was delegated to one of the reviewed
 // Diamonds and no longer is gets one local notification. Tapping it opens the
 // website's dashboard. The app reads and writes the same list from Rust.
-package com.sivilization.anubisauto.walletwatch
+package com.sivilization.anubisauto.accountwatch
 
 import android.Manifest
 import android.app.Activity
@@ -13,6 +13,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -67,8 +68,8 @@ class UrlArgs {
 }
 
 /** The list, the configuration and the check, shared by the plugin and the worker. */
-object WalletWatch {
-    private const val PREFS = "anubisauto-signer-walletwatch"
+object AccountWatch {
+    private const val PREFS = "anubisauto-signer-accountwatch"
     const val LIST = "list"
     const val RPC = "rpc"
     const val OURS = "ours"
@@ -76,13 +77,59 @@ object WalletWatch {
     const val AGENT = "agent"
     const val TITLE = "title"
     const val BODY = "body"
-    private const val WORK = "anubisauto-signer-walletwatch"
-    private const val CHANNEL = "walletwatch"
+    private const val WORK = "anubisauto-signer-accountwatch"
+    private const val CHANNEL = "accountwatch"
     private const val DEFAULT_TITLE = "Anubis Automation stopped"
     private const val DEFAULT_BODY = "Another platform changed the connection of account {address}. Tap here to reconnect it."
     private const val DEFAULT_DASHBOARD = "https://anubis.sivilization.com/dashboard"
 
-    fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    // Before 0.8.1 this plugin was "walletwatch" ("wallet" was taken out of
+    // the app's names): its storage, periodic work and notification channel
+    // had that name. migrate() moves the storage over once, then drops the old
+    // work and channel. Remove once no 0.8.0 or older app is left.
+    private const val LEGACY_PREFS = "anubisauto-signer-walletwatch"
+    private const val LEGACY_WORK = "anubisauto-signer-walletwatch"
+    private const val LEGACY_CHANNEL = "walletwatch"
+
+    @Volatile
+    private var migrated = false
+
+    fun prefs(context: Context): SharedPreferences {
+        migrate(context)
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
+
+    /** Move the pre-0.8.1 list and settings to this plugin's storage (once; a newer list is never replaced). */
+    @Synchronized
+    private fun migrate(context: Context) {
+        if (migrated) return
+        migrated = true
+        val app = context.applicationContext
+        val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val old = legacy.all
+        if (old.isEmpty()) return
+        val current = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (current.all.isEmpty()) {
+            val edit = current.edit()
+            for ((key, value) in old) {
+                when (value) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            edit.commit()
+        }
+        legacy.edit().clear().commit()
+        if (Build.VERSION.SDK_INT >= 24) app.deleteSharedPreferences(LEGACY_PREFS)
+        // The old periodic work names a worker class that no longer exists.
+        WorkManager.getInstance(app).cancelUniqueWork(LEGACY_WORK)
+        if (Build.VERSION.SDK_INT >= 26) app.getSystemService(NotificationManager::class.java)?.deleteNotificationChannel(LEGACY_CHANNEL)
+        schedule(app)
+    }
 
     private fun parse(text: String?): JSONObject =
         try { JSONObject(text ?: "{}") } catch (error: Exception) { JSONObject() }
@@ -95,7 +142,7 @@ object WalletWatch {
         val active = list.optBoolean("enabled", true) && watched && !prefs.getString(RPC, "").isNullOrEmpty()
         val manager = WorkManager.getInstance(context.applicationContext)
         if (active) {
-            val request = PeriodicWorkRequest.Builder(WalletWatchWorker::class.java, 15, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequest.Builder(AccountWatchWorker::class.java, 15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             manager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
@@ -105,9 +152,9 @@ object WalletWatch {
     }
 
     /**
-     * Read each watched wallet's code. A wallet that was "ours" (delegated to
+     * Read each watched account's code. An account that was "ours" (delegated to
      * a reviewed Diamond) and no longer is becomes "lost": one notification
-     * per change, never one per check. A wallet that cannot be read keeps its
+     * per change, never one per check. An account that cannot be read keeps its
      * state.
      */
     @Synchronized
@@ -168,7 +215,7 @@ object WalletWatch {
         }
     }
 
-    /** One local notification for a wallet another platform took; tapping it opens the dashboard. */
+    /** One local notification for an account another platform took; tapping it opens the dashboard. */
     fun notify(context: Context, address: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -189,7 +236,7 @@ object WalletWatch {
             context, address.lowercase().hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_walletwatch)
+            .setSmallIcon(R.drawable.ic_stat_accountwatch)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -206,47 +253,47 @@ object WalletWatch {
 }
 
 /** The periodic background check (WorkManager runs it off the main thread). */
-class WalletWatchWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+class AccountWatchWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        WalletWatch.check(applicationContext)
+        AccountWatch.check(applicationContext)
         return Result.success()
     }
 }
 
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")])
-class WalletwatchPlugin(private val activity: Activity) : Plugin(activity) {
+class AccountwatchPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun configure(invoke: Invoke) {
         val args = invoke.parseArgs(ConfigureArgs::class.java)
-        WalletWatch.prefs(activity).edit()
-            .putString(WalletWatch.RPC, args.rpc)
-            .putString(WalletWatch.OURS, args.ours.joinToString(",") { it.lowercase() })
-            .putString(WalletWatch.DASHBOARD, args.dashboard)
-            .putString(WalletWatch.AGENT, args.agent)
+        AccountWatch.prefs(activity).edit()
+            .putString(AccountWatch.RPC, args.rpc)
+            .putString(AccountWatch.OURS, args.ours.joinToString(",") { it.lowercase() })
+            .putString(AccountWatch.DASHBOARD, args.dashboard)
+            .putString(AccountWatch.AGENT, args.agent)
             .commit()
-        WalletWatch.schedule(activity)
+        AccountWatch.schedule(activity)
         invoke.resolve()
     }
 
     @Command
     fun load(invoke: Invoke) {
         val result = JSObject()
-        result.put("json", WalletWatch.prefs(activity).getString(WalletWatch.LIST, "") ?: "")
+        result.put("json", AccountWatch.prefs(activity).getString(AccountWatch.LIST, "") ?: "")
         invoke.resolve(result)
     }
 
     @Command
     fun save(invoke: Invoke) {
         val args = invoke.parseArgs(SaveArgs::class.java)
-        WalletWatch.prefs(activity).edit().putString(WalletWatch.LIST, args.json).commit()
-        WalletWatch.schedule(activity)
+        AccountWatch.prefs(activity).edit().putString(AccountWatch.LIST, args.json).commit()
+        AccountWatch.schedule(activity)
         invoke.resolve()
     }
 
     @Command
     fun setTexts(invoke: Invoke) {
         val args = invoke.parseArgs(TextsArgs::class.java)
-        WalletWatch.prefs(activity).edit().putString(WalletWatch.TITLE, args.title).putString(WalletWatch.BODY, args.body).commit()
+        AccountWatch.prefs(activity).edit().putString(AccountWatch.TITLE, args.title).putString(AccountWatch.BODY, args.body).commit()
         invoke.resolve()
     }
 

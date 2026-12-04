@@ -144,7 +144,7 @@ describe("another platform's connection and restore", () => {
     expect(canSign(verified(restoreSession("plain")), false)).toBe(true);
   });
 
-  it("has nothing to sign for a wallet already connected, and says so", () => {
+  it("has nothing to sign for an account already connected, and says so", () => {
     const state = verified(restoreSession("v2", "0xa37ebf54868c76b52a35741859d9835609d48695"));
     expect(state.phase).toBe("verified");
     expect(canSign(state, false, true)).toBe(false);

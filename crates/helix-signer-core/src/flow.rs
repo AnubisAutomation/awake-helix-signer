@@ -325,7 +325,7 @@ fn require_owner(material: Option<&KeyMaterial>, owner: &Address) -> Result<()> 
             ErrorKind::Flow,
             msg!(
                 "flow.wrongKey",
-                "Wrong key: it controls {key}, but this plan is for {owner}. Use the key of the wallet you are signed in with on the website (for a mnemonic, check --account-index).",
+                "Wrong key: it controls {key}, but this plan is for {owner}. Use the key of the account you are signed in with on the website (for a mnemonic, check --account-index).",
                 key = material.address(),
                 owner = owner
             ),
@@ -682,7 +682,7 @@ pub fn prepare_restore(
 fn already_connected() -> Message {
     msg!(
         "flow.alreadyConnected",
-        "This wallet is already connected to Anubis Automation (delegated to the version 2 Diamond); there is nothing to sign."
+        "This account is already connected to Anubis Automation (delegated to the version 2 Diamond); there is nothing to sign."
     )
 }
 
@@ -959,7 +959,7 @@ pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Re
     let block = receipt_number(&sent.receipt, "blockNumber");
     log(&msg!(
         "log.confirmedRestore",
-        "Confirmed in block {block}: the wallet is connected to Anubis Automation again (delegated to the version 2 Diamond); its stored grants act again.",
+        "Confirmed in block {block}: the account is connected to Anubis Automation again (delegated to the version 2 Diamond); its stored grants act again.",
         block = block
     ));
     let (reported, report_message) = report(current, &sent.tx_hash, log);

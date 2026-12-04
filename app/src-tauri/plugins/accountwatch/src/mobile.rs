@@ -9,23 +9,23 @@ use tauri::{AppHandle, Runtime};
 use crate::{Config, Texts};
 
 #[cfg(target_os = "android")]
-const PLUGIN_IDENTIFIER: &str = "com.sivilization.anubisauto.walletwatch";
+const PLUGIN_IDENTIFIER: &str = "com.sivilization.anubisauto.accountwatch";
 
 #[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_walletwatch);
+tauri::ios_plugin_binding!(init_plugin_accountwatch);
 
-pub fn init<R: Runtime, C: DeserializeOwned>(_app: &AppHandle<R>, api: PluginApi<R, C>) -> Result<Walletwatch<R>, Box<dyn std::error::Error>> {
+pub fn init<R: Runtime, C: DeserializeOwned>(_app: &AppHandle<R>, api: PluginApi<R, C>) -> Result<Accountwatch<R>, Box<dyn std::error::Error>> {
     #[cfg(target_os = "android")]
-    let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, "WalletwatchPlugin")?;
+    let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, "AccountwatchPlugin")?;
     #[cfg(target_os = "ios")]
-    let handle = api.register_ios_plugin(init_plugin_walletwatch)?;
-    Ok(Walletwatch(handle))
+    let handle = api.register_ios_plugin(init_plugin_accountwatch)?;
+    Ok(Accountwatch(handle))
 }
 
 /// The native watch list and its background check.
-pub struct Walletwatch<R: Runtime>(PluginHandle<R>);
+pub struct Accountwatch<R: Runtime>(PluginHandle<R>);
 
-impl<R: Runtime> Clone for Walletwatch<R> {
+impl<R: Runtime> Clone for Accountwatch<R> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
@@ -46,7 +46,7 @@ struct Url<'a> {
     url: &'a str,
 }
 
-impl<R: Runtime> Walletwatch<R> {
+impl<R: Runtime> Accountwatch<R> {
     /// The RPC, the "connected" codes and the dashboard; (re)schedules the check.
     pub fn configure(&self, config: &Config) -> Result<(), String> {
         self.0.run_mobile_plugin::<serde_json::Value>("configure", config).map(|_| ()).map_err(|error| error.to_string())

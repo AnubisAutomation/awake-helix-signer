@@ -102,7 +102,7 @@ export function foreignOf(state: RequestState): string | null {
 }
 
 /** Whether the Sign button may be pressed: a verified plan with something to
- * sign, no unapplied edit, and, when the wallet is connected to another
+ * sign, no unapplied edit, and, when the account is connected to another
  * platform, the box ticked that replaces that connection. */
 export function canSign(state: RequestState, editorDirty: boolean, foreignConfirmed = false): boolean {
   if (state.phase !== "verified" || editorDirty || state.session.nothingToSign) return false;

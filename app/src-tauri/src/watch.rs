@@ -1,21 +1,21 @@
-//! "Check wallet connections": after this app authorized a bot or restored a
-//! wallet's connection, it keeps the wallet's address (never a key) on a small
-//! list and checks that the wallet is still delegated (EIP-7702) to one of the
+//! "Check account connections": after this app authorized a bot or restored a
+//! account's connection, it keeps the account's address (never a key) on a small
+//! list and checks that the account is still delegated (EIP-7702) to one of the
 //! reviewed Diamonds. When another platform took the delegation away, the
 //! bots stop: the owner is told once per change.
 //!
 //! * Android and iOS: the list lives in the platform's storage, where the
-//!   background check of `tauri-plugin-walletwatch` reads it (WorkManager
+//!   background check of `tauri-plugin-accountwatch` reads it (WorkManager
 //!   every 15 minutes; iOS background refresh when iOS allows it) and posts a
 //!   local notification. The app checks too whenever it comes to the
 //!   foreground.
-//! * Desktop: the list is `watched-wallets.json` in the app data folder; the
+//! * Desktop: the list is `watched-accounts.json` in the app data folder; the
 //!   app checks when it starts and when its window gets the focus, and shows a
 //!   notice in the window (no background process).
 //!
-//! A wallet is "ours" while its code is `0xef0100` + a reviewed Diamond, and
+//! An account is "ours" while its code is `0xef0100` + a reviewed Diamond, and
 //! "lost" when it was ours and is not any more (another platform's
-//! delegation, or none); a wallet that cannot be read keeps its state.
+//! delegation, or none); an account that cannot be read keeps its state.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -28,9 +28,13 @@ use crate::views::CommandError;
 
 pub const OURS: &str = "ours";
 pub const LOST: &str = "lost";
-pub const FILE_NAME: &str = "watched-wallets.json";
+pub const FILE_NAME: &str = "watched-accounts.json";
+/// The list's name before 0.8.1 ("wallet" was taken out of the app's names):
+/// moved to FILE_NAME the first time it is read. Remove once no 0.8.0 or
+/// older desktop app is left.
+pub const LEGACY_FILE_NAME: &str = "watched-wallets.json";
 
-/// One watched wallet.
+/// One watched account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchEntry {
@@ -38,7 +42,7 @@ pub struct WatchEntry {
     pub address: String,
     /// `ours` or `lost`.
     pub state: String,
-    /// When lost: the contract the wallet is delegated to now (lowercase), or
+    /// When lost: the contract the account is delegated to now (lowercase), or
     /// "" when it has no delegation.
     #[serde(default)]
     pub target: String,
@@ -55,7 +59,7 @@ fn enabled_default() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchList {
-    /// "Check wallet connections in the background" (on by default).
+    /// "Check account connections in the background" (on by default).
     #[serde(default = "enabled_default")]
     pub enabled: bool,
     #[serde(default)]
@@ -82,7 +86,7 @@ impl WatchList {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
     }
 
-    /// Watch a wallet the app just connected (a grant or a restore verified on
+    /// Watch an account the app just connected (a grant or a restore verified on
     /// chain): it is ours now.
     pub fn watch(&mut self, address: &str, now: u64) {
         let address = Address::parse(address).map(|parsed| parsed.to_checksum()).unwrap_or_else(|| address.to_string());
@@ -96,7 +100,7 @@ impl WatchList {
         }
     }
 
-    /// Stop watching a wallet; true when it was watched.
+    /// Stop watching an account; true when it was watched.
     pub fn remove(&mut self, address: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|entry| !same(&entry.address, address));
@@ -104,7 +108,7 @@ impl WatchList {
     }
 }
 
-/// Apply one reading of a watched wallet's delegation; true when it was ours
+/// Apply one reading of a watched account's delegation; true when it was ours
 /// and is not any more (the one moment to tell the owner).
 pub fn observe(entry: &mut WatchEntry, kind: AccountKind, target: &str, now: u64) -> bool {
     entry.checked = now;
@@ -142,8 +146,22 @@ pub struct FileStore {
     pub path: PathBuf,
 }
 
+impl FileStore {
+    /// Move the list kept under its pre-0.8.1 name (LEGACY_FILE_NAME, next
+    /// to it) to its own name, once; nothing happens when there is none or
+    /// the new file already exists.
+    fn migrate(&self) {
+        let Some(folder) = self.path.parent() else { return };
+        let legacy = folder.join(LEGACY_FILE_NAME);
+        if legacy != self.path && legacy.exists() && !self.path.exists() {
+            let _ = std::fs::rename(&legacy, &self.path);
+        }
+    }
+}
+
 impl WatchStore for FileStore {
     fn load(&self) -> WatchList {
+        self.migrate();
         std::fs::read_to_string(&self.path).map(|text| WatchList::parse(&text)).unwrap_or_default()
     }
 
@@ -251,7 +269,7 @@ impl Watch {
         edit(&mut list);
         self.store
             .save(&list)
-            .map_err(|detail| CommandError::error(msg!("app.watchSaveFailed", "Could not save the list of checked wallets: {detail}", detail = detail)))?;
+            .map_err(|detail| CommandError::error(msg!("app.watchSaveFailed", "Could not save the list of checked accounts: {detail}", detail = detail)))?;
         Ok(self.view_of(list))
     }
 
@@ -259,7 +277,7 @@ impl Watch {
         self.view_of(self.store.load())
     }
 
-    /// Watch a wallet this app just connected (a grant or a restore).
+    /// Watch an account this app just connected (a grant or a restore).
     pub fn add(&self, address: &str) -> Result<WatchView, CommandError> {
         self.change(|list| list.watch(address, now()))
     }
@@ -274,8 +292,8 @@ impl Watch {
         self.change(|list| list.enabled = enabled)
     }
 
-    /// Read every watched wallet's delegation now (the app's own check, in the
-    /// foreground); the page shows a notice for each lost wallet.
+    /// Read every watched account's delegation now (the app's own check, in the
+    /// foreground); the page shows a notice for each lost account.
     pub fn check(&self) -> WatchView {
         let list = self.store.load();
         if !list.enabled || list.entries.is_empty() {
@@ -369,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_desktop_list_is_a_file_in_the_app_folder() {
-        let folder = std::env::temp_dir().join(format!("walletwatch-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("accountwatch-{}", std::process::id()));
         let store = FileStore { path: folder.join(FILE_NAME) };
         assert_eq!(store.load(), WatchList::default());
         let mut list = WatchList::default();
@@ -378,6 +396,22 @@ mod tests {
         assert_eq!(store.load(), list);
         assert!(!store.background());
         assert!(open_in_browser("file:///etc/passwd").is_err());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_list_kept_under_the_old_name_is_moved_once() {
+        let folder = std::env::temp_dir().join(format!("accountwatch-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut list = WatchList::default();
+        list.watch(OWNER, 1);
+        std::fs::write(folder.join(LEGACY_FILE_NAME), list.to_json()).unwrap();
+        let store = FileStore { path: folder.join(FILE_NAME) };
+        assert_eq!(store.load(), list);
+        assert!(!folder.join(LEGACY_FILE_NAME).exists());
+        // A newer list is never replaced by an old one.
+        std::fs::write(folder.join(LEGACY_FILE_NAME), WatchList::default().to_json()).unwrap();
+        assert_eq!(store.load(), list);
         let _ = std::fs::remove_dir_all(folder);
     }
 

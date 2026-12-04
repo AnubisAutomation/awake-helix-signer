@@ -2,7 +2,7 @@
 
 The Anubis Automation Script Signer authorizes and revokes the policy grants
 that let an [Anubis Automation](https://anubis.sivilization.com) hosted bot act
-for your wallet on Anubis Chain (chain ID 6714). Mainstream wallets refuse to
+for your account on Anubis Chain (chain ID 6714). Mainstream wallets refuse to
 sign an EIP-7702 delegation to a contract chosen by a website, so this small
 program does it on your own device, after checking every value itself.
 
@@ -37,12 +37,12 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   from the native code to the Rust backend only (`tauri-plugin-keyvault` has no
   command or permission the page could use). An unlocked remembered key is
   wiped from memory exactly like a typed one; *Settings → Forget the remembered
-  key* deletes the file and the seal. Use it only for a dedicated bot wallet.
+  key* deletes the file and the seal. Use it only for a dedicated bot account.
 - **The website is not trusted.** A plan from the website is signed only when
   it matches constants compiled into the program
   ([`constants.rs`](crates/helix-signer-core/src/constants.rs)): chain 6714,
   the pinned EIP-7702 delegates and their runtime code hashes (the version 2
-  Diamond for every grant; the version 1 Diamond only for wallets still on
+  Diamond for every grant; the version 1 Diamond only for accounts still on
   it), the EntryPoint, an allow-list of HELIX and Origin contracts and
   methods, and bounds on lifetime (10 years since 0.7.6, 90 days before),
   call count and caps. The calldata is decoded and re-encoded byte for byte.
@@ -51,19 +51,19 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   time ([`attestation_address.txt`](attestation_address.txt)); release builds
   refuse the placeholder.
 - **What it signs:** one EIP-7702 type-4 transaction (delegation plus the
-  `installPolicyGrant` self-call; a wallet on the version 1 Diamond moves to
+  `installPolicyGrant` self-call; an account on the version 1 Diamond moves to
   version 2 the same way and keeps its grants) or a plain self-call when
   already delegated to version 2, revocations (`revokePolicyGrant` / `revokeGrant`), and a
   `personal_sign` login message for listing the account's grants (Grant management). Each
   authorization shows a summary decoded from the calldata and needs you to
   type `AUTHORIZE` (`REVOKE` for revocations). Since 0.8.0 the website may ask
   for several bots at once (a bundle of at most 8 grants): each grant is
-  verified like a single one, all for the same wallet with one shared expiry,
+  verified like a single one, all for the same account with one shared expiry,
   shown one block per bot, confirmed once, and sent as one transaction each.
 - **Wrong chain or RPC is refused** (`eth_chainId`, delegate code hash), remote
   RPC and API must use HTTPS, and `anubisauto://` links (or legacy
   `awakehelix://` ones) naming another website are rejected. Use a dedicated
-  bot wallet.
+  bot account.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

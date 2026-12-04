@@ -16,9 +16,9 @@
 //      running window, which brings Grant management into view and asks for
 //      the key; unlock the remembered key with its password: the grants load,
 //      revoke one, revoke all.
-//   2b. Another platform takes the wallet (its delegation): the restore plan
+//   2b. Another platform takes the account (its delegation): the restore plan
 //      code is pasted, the plain warning and its box gate Sign, RESTORE signs
-//      one type-4 self-call that delegates the wallet to Anubis Automation's
+//      one type-4 self-call that delegates the account to Anubis Automation's
 //      Diamond again.
 //   3. Settings, languages, theme, phone width.
 //   The fake server's state is checked after each part (transactions,
@@ -357,8 +357,8 @@ try {
   assert(!left.includes(fake.grants[0]) && !left.includes(fake.grants[1]), "both active grants are gone from the chain");
   assert(left.includes(fake.grants[2]) && left.length === 2, "left on chain: the expired grant and the one authorized in part 1");
 
-  // ------------------------------------- 2b. another platform took the wallet
-  console.log("2b. another platform takes the wallet -> restore plan code pasted -> warning and box -> RESTORE");
+  // ------------------------------------- 2b. another platform took the account
+  console.log("2b. another platform takes the account -> restore plan code pasted -> warning and box -> RESTORE");
   const takeover = await (await fetch(`${fake.api}/__takeover`, { method: "POST" })).json();
   await type("plan-code", `anubisauto://restore?plan=${takeover.token}&api=${encodeURIComponent(fake.api)}`);
   await click("plan-open");
@@ -387,7 +387,7 @@ try {
   const sent = world.sent.at(-1);
   const v2 = "0xa37ebf54868c76b52a35741859d9835609d48695";
   assert(sent.type === 4 && sent.authorities.length === 1 && sent.authorities[0].address === v2, "one type-4 self-call authorizing the version 2 Diamond");
-  assert(world.code[fake.owner.toLowerCase()] === `0xef0100${v2.slice(2)}`, "the wallet is delegated to Anubis Automation again");
+  assert(world.code[fake.owner.toLowerCase()] === `0xef0100${v2.slice(2)}`, "the account is delegated to Anubis Automation again");
   assert(world.reports.some(([token]) => token === takeover.token), "the website got the restore report");
   await click("done-close");
 

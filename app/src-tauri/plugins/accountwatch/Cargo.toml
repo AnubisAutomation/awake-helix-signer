@@ -1,13 +1,13 @@
 [package]
 # Tauri requires plugin crates to be named tauri-plugin-<name> with a matching `links`.
-name = "tauri-plugin-walletwatch"
-description = "Anubis Automation Script Signer: a background check of the watched wallets' EIP-7702 delegation with a local notification (Android WorkManager, iOS BGAppRefreshTask). Called from Rust only; the page has no access."
+name = "tauri-plugin-accountwatch"
+description = "Anubis Automation Script Signer: a background check of the watched accounts' EIP-7702 delegation with a local notification (Android WorkManager, iOS BGAppRefreshTask). Called from Rust only; the page has no access."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
-links = "tauri-plugin-walletwatch"
+links = "tauri-plugin-accountwatch"
 
 [dependencies]
 tauri = { version = "2.12", features = [] }

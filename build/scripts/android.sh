@@ -99,7 +99,7 @@ for scheme in $SCHEMES; do
   grep -q "\"$scheme\"" /tmp/manifest.txt || die "the manifest has no $scheme:// intent filter"
 done
 grep -q 'android.intent.category.BROWSABLE' /tmp/manifest.txt || die "the link intent filter is not BROWSABLE"
-# The background check of the watched wallets (tauri-plugin-walletwatch): its notification permission and WorkManager.
+# The background check of the watched accounts (tauri-plugin-accountwatch): its notification permission and WorkManager.
 grep -q 'android.permission.POST_NOTIFICATIONS' /tmp/manifest.txt || die "the manifest does not ask for POST_NOTIFICATIONS"
 grep -q 'androidx.work.impl' /tmp/manifest.txt || die "the manifest has no WorkManager (background check)"
 cp "$apk" "$out/$(release_name android-universal.apk)"
