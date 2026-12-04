@@ -41,6 +41,8 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
@@ -64,6 +66,8 @@ class SaveArgs {
 class TextsArgs {
     var title: String = ""
     var body: String = ""
+    var topUpTitle: String = ""
+    var topUpBody: String = ""
 }
 
 @InvokeArg
@@ -81,6 +85,12 @@ object AccountWatch {
     const val AGENT = "agent"
     const val TITLE = "title"
     const val BODY = "body"
+    const val TOP_UP_TITLE = "topUpTitle"
+    const val TOP_UP_BODY = "topUpBody"
+    /** The auto top-up facet's `totalCap | sent` word in the account's storage (ERC-7201 slot + 3). */
+    private const val TOP_UP_TOTALS_SLOT = "0x9ceee37686bdbae6fdd07693bfd4ff3bee7d787f8fab3c3ef52998526c1da03"
+    private const val DEFAULT_TOP_UP_TITLE = "Auto top-up sent"
+    private const val DEFAULT_TOP_UP_BODY = "{amount} DAI moved from account {address} to its gas wallet."
     /** The token Firebase gave this install (the website pushes to it, bots.app_push). */
     const val PUSH_TOKEN = "pushToken"
     private const val WORK = "anubisauto-signer-accountwatch"
@@ -172,20 +182,30 @@ object AccountWatch {
         val before = parse(prefs.getString(LIST, null))
         if (!before.optBoolean("enabled", true) || rpc.isEmpty() || ours.isEmpty()) return
         val seen = mutableMapOf<String, Pair<String, String>>()
+        val sentNow = mutableMapOf<String, BigInteger>()
         val entries = before.optJSONArray("entries") ?: JSONArray()
         for (index in 0 until entries.length()) {
             val address = entries.optJSONObject(index)?.optString("address") ?: continue
             val code = try { code(rpc, agent, address) } catch (error: Exception) { null } ?: continue
             val target = if (code.startsWith("0xef0100") && code.length == 48) "0x" + code.substring(8) else ""
             seen[address.lowercase()] = Pair(if (ours.contains(code)) "ours" else "lost", if (ours.contains(code)) "" else target)
+            // The auto top-up's total sent, read from the account (never from the website).
+            try { topUpSent(rpc, agent, address) } catch (error: Exception) { null }?.let { sentNow[address.lowercase()] = it }
         }
         // The app may have changed the list meanwhile: apply the readings to the list as it is now.
         val now = parse(prefs.getString(LIST, null))
         val current = now.optJSONArray("entries") ?: JSONArray()
         val lost = mutableListOf<String>()
+        val topUps = mutableListOf<Pair<String, BigInteger>>()
         for (index in 0 until current.length()) {
             val entry = current.optJSONObject(index) ?: continue
             val address = entry.optString("address")
+            sentNow[address.lowercase()]?.let { sent ->
+                // The first reading only sets the baseline; a larger total later is a top-up.
+                val before = entry.optString("topUpSent", "").toBigIntegerOrNull()
+                if (before != null && sent > before) topUps.add(Pair(address, sent - before))
+                entry.put("topUpSent", sent.toString())
+            }
             val (state, target) = seen[address.lowercase()] ?: continue
             if (state == "lost" && entry.optString("state") == "ours") lost.add(address)
             entry.put("state", state)
@@ -194,9 +214,36 @@ object AccountWatch {
         }
         prefs.edit().putString(LIST, now.toString()).commit()
         for (address in lost) notify(context, address)
+        for ((address, amount) in topUps) notifyTopUp(context, address, amount)
     }
 
-    private fun code(rpc: String, agent: String, address: String): String {
+    /** DAI (wei) the account's auto top-up has sent in all: the high 128 bits of its totals word. */
+    private fun topUpSent(rpc: String, agent: String, address: String): BigInteger {
+        val word = call(rpc, agent, "eth_getStorageAt", JSONArray().put(address).put(TOP_UP_TOTALS_SLOT).put("latest")).removePrefix("0x").padStart(64, '0')
+        return BigInteger(word.substring(0, 32), 16)
+    }
+
+    /** One local notification per auto top-up; tapping it opens the dashboard. */
+    fun notifyTopUp(context: Context, address: String, amount: BigInteger) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val prefs = prefs(context)
+        val short = if (address.length > 12) address.substring(0, 6) + "…" + address.takeLast(4) else address
+        val dai = BigDecimal(amount).movePointLeft(18).stripTrailingZeros().toPlainString()
+        val title = prefs.getString(TOP_UP_TITLE, null)?.takeIf { it.isNotEmpty() } ?: DEFAULT_TOP_UP_TITLE
+        val body = (prefs.getString(TOP_UP_BODY, null)?.takeIf { it.isNotEmpty() } ?: DEFAULT_TOP_UP_BODY)
+            .replace("{address}", short)
+            .replace("{amount}", dai)
+        show(context, title, body, prefs.getString(DASHBOARD, null) ?: DEFAULT_DASHBOARD, "topup-" + address.lowercase() + "-" + amount.toString())
+    }
+
+    private fun code(rpc: String, agent: String, address: String): String =
+        call(rpc, agent, "eth_getCode", JSONArray().put(address).put("latest"))
+
+    private fun call(rpc: String, agent: String, method: String, params: JSONArray): String {
         val connection = URL(rpc).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -209,8 +256,8 @@ object AccountWatch {
             val body = JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", 1)
-                .put("method", "eth_getCode")
-                .put("params", JSONArray().put(address).put("latest"))
+                .put("method", method)
+                .put("params", params)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
             val answer = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
@@ -332,7 +379,10 @@ class AccountwatchPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setTexts(invoke: Invoke) {
         val args = invoke.parseArgs(TextsArgs::class.java)
-        AccountWatch.prefs(activity).edit().putString(AccountWatch.TITLE, args.title).putString(AccountWatch.BODY, args.body).commit()
+        val edit = AccountWatch.prefs(activity).edit().putString(AccountWatch.TITLE, args.title).putString(AccountWatch.BODY, args.body)
+        if (args.topUpTitle.isNotEmpty()) edit.putString(AccountWatch.TOP_UP_TITLE, args.topUpTitle)
+        if (args.topUpBody.isNotEmpty()) edit.putString(AccountWatch.TOP_UP_BODY, args.topUpBody)
+        edit.commit()
         invoke.resolve()
     }
 

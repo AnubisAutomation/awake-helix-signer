@@ -54,8 +54,10 @@ describe("the three sections and settings", () => {
 
   it("always shows Key, New grant and Grant management, in that order, with no tabs", async () => {
     const sections = [...document.querySelectorAll("main.sections > section")].map((section) => section.getAttribute("data-testid"));
-    expect(sections).toEqual(["section-key", "page-request", "page-grants"]);
-    for (const id of sections) expect($(id!).hidden, id!).toBe(false);
+    // Auto top-up sits between them, hidden unless the account's auto top-up is on.
+    expect(sections).toEqual(["section-key", "page-request", "page-topup", "page-grants"]);
+    for (const id of ["section-key", "page-request", "page-grants"]) expect($(id).hidden, id).toBe(false);
+    expect($("page-topup").hidden).toBe(true);
     expect(document.querySelector('[role="tablist"]')).toBeNull();
     expect($("section-key").textContent).toContain("Key");
     expect($("page-request").textContent).toContain("New grant");

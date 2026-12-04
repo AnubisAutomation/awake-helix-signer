@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use helix_signer_core::{msg, Message};
 use serde_json::Value;
 
-use crate::backend::{Core, KeyInput, LinkInfo};
+use crate::backend::{Core, KeyInput, LinkInfo, TopUpEdit};
 use crate::views::{CommandError, CommandResult, KeyView, LinkView, ListingView, PendingView, PingView, RevokeOutcome, SessionView, SignResult};
 
 /// An unlocked key is wiped after this long without use.
@@ -567,6 +567,34 @@ impl<C: Core> Controller<C> {
                 self.core.cancel(session);
             }
         }
+    }
+
+    /// The auto top-up of an account (the loaded key's when none is named):
+    /// None when the facet was never added, or no account is known.
+    pub fn top_up_status(&self, owner: Option<String>) -> CommandResult<Option<Value>> {
+        let owner = match owner {
+            Some(owner) => owner,
+            None => match self.lock().key.as_ref() {
+                Some(key) => self.core.key_view(key).address,
+                None => return Ok(None),
+            },
+        };
+        self.core.read_top_up(&owner)
+    }
+
+    /// The owner's own change of the auto top-up limits (the app's section):
+    /// checked against the chain and kept as the request to sign, like a plan.
+    pub fn top_up_edit(&self, edit: &TopUpEdit) -> CommandResult<SessionView> {
+        let _busy = self.begin()?;
+        let key = self.lock().key.clone().ok_or_else(CommandError::no_key)?;
+        let owner = self.core.key_view(&key).address;
+        let log = self.log_to("request");
+        let session = self.core.prepare_top_up_edit(&owner, edit, &key, &log)?;
+        let view = self.core.session_view(&session);
+        let mut state = self.lock();
+        state.link = None;
+        state.session = Some(session);
+        Ok(view)
     }
 
     /// Cancel the plan being signed (New grant's Cancel): it stops at its next

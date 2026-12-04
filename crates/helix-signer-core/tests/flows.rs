@@ -1279,6 +1279,24 @@ fn a_website_change_keeps_the_total_and_warns_when_it_raises_a_limit() {
 }
 
 #[test]
+fn turning_it_on_again_after_off_names_a_total_and_only_then() {
+    let world = connected();
+    let config = limits();
+    // Off: the facet stays, the limits are cleared, what was sent stays counted.
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, FakeTopUp { routed: true, sent: 60 * WAD, ..FakeTopUp::default() });
+    // A change without a total cannot turn it on again (the chain's total is 0).
+    again(&world, top_up_plan(&world.owner, "update", Some(&config), &attestor()));
+    assert!(world.prepare().unwrap_err().message().contains("must name its total"));
+    // With one, it can: the room is the total minus what was sent.
+    let mut plan = top_up_plan(&world.owner, "update", Some(&config), &attestor());
+    plan["config"]["totalCap"] = json!((200 * WAD).to_string());
+    plan["data"] = json!(helix_signer_core::address::hex0x(&helix_signer_core::topup::configure_calldata(&config)));
+    again(&world, plan);
+    let session = world.prepare().unwrap();
+    assert!(session.summary_text().contains("Total left:  140 DAI more at most (60 DAI already sent)"), "{}", session.summary_text());
+}
+
+#[test]
 fn a_website_change_cannot_move_the_recipient_and_off_asks_for_revoke() {
     let world = connected();
     let config = limits();

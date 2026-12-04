@@ -49,6 +49,31 @@ pub struct WatchEntry {
     /// Unix seconds of the last reading.
     #[serde(default)]
     pub checked: u64,
+    /// DAI (wei, decimal) the account's auto top-up had sent at the last
+    /// reading: a larger amount later is a top-up to tell the owner about
+    /// (the native background check reads and writes it too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_up_sent: Option<String>,
+}
+
+/// An auto top-up seen by the last check: DAI moved from `address` to its gas wallet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopUpNotice {
+    pub address: String,
+    /// DAI wei, decimal.
+    pub amount: String,
+}
+
+/// Record an account's auto top-up total; the DAI sent since the last
+/// reading, when there was one (the first reading only sets the baseline).
+pub fn observe_top_up(entry: &mut WatchEntry, sent: u128) -> Option<u128> {
+    let before = entry.top_up_sent.as_deref().and_then(|text| text.parse::<u128>().ok());
+    entry.top_up_sent = Some(sent.to_string());
+    match before {
+        Some(before) if sent > before => Some(sent - before),
+        _ => None,
+    }
 }
 
 fn enabled_default() -> bool {
@@ -96,7 +121,7 @@ impl WatchList {
                 entry.target.clear();
                 entry.checked = now;
             }
-            None => self.entries.push(WatchEntry { address, state: OURS.into(), target: String::new(), checked: now }),
+            None => self.entries.push(WatchEntry { address, state: OURS.into(), target: String::new(), checked: now, top_up_sent: None }),
         }
     }
 
@@ -131,8 +156,9 @@ pub trait WatchStore: Send + Sync {
     fn background(&self) -> bool {
         false
     }
-    /// The notification's texts in the page's language (phones).
-    fn set_texts(&self, _title: &str, _body: &str) {}
+    /// The notifications' texts in the page's language (phones): an account
+    /// another platform took, and an auto top-up that sent DAI.
+    fn set_texts(&self, _title: &str, _body: &str, _top_up_title: &str, _top_up_body: &str) {}
     /// Ask for permission to notify (phones); true when allowed.
     fn request_permission(&self) -> bool {
         true
@@ -224,6 +250,9 @@ pub struct WatchView {
     /// Checked in the background while the app is closed (phones).
     pub background: bool,
     pub entries: Vec<WatchEntry>,
+    /// Auto top-ups this check saw (empty but for the check that saw them).
+    #[serde(default)]
+    pub top_ups: Vec<TopUpNotice>,
 }
 
 /// The watch list and its checks.
@@ -264,7 +293,7 @@ impl Watch {
     }
 
     fn view_of(&self, list: WatchList) -> WatchView {
-        WatchView { enabled: list.enabled, background: self.store.background(), entries: list.entries }
+        WatchView { enabled: list.enabled, background: self.store.background(), entries: list.entries, top_ups: Vec::new() }
     }
 
     fn change(&self, edit: impl FnOnce(&mut WatchList)) -> Result<WatchView, CommandError> {
@@ -317,28 +346,37 @@ impl Watch {
             return self.view_of(list);
         }
         let Ok(rpc) = helix_signer_core::net::Rpc::new(&self.rpc_url, self.transport.rpc.clone()) else { return self.view_of(list) };
-        let readings: Vec<(String, AccountKind, String)> = list
+        let readings: Vec<(String, AccountKind, String, Option<u128>)> = list
             .entries
             .iter()
             .filter_map(|entry| {
                 let address = Address::parse(&entry.address)?;
                 let (kind, target) = chain::delegation_of(&rpc, &address, &self.constants).ok()?;
-                Some((entry.address.clone(), kind, target))
+                // The auto top-up's total sent (read from the account itself, not the website).
+                let sent = helix_signer_core::topup::read_sent(&rpc, &address).ok();
+                Some((entry.address.clone(), kind, target, sent))
             })
             .collect();
         let at = now();
-        self.change(|list| {
-            for (address, kind, target) in &readings {
-                if let Some(entry) = list.entries.iter_mut().find(|entry| same(&entry.address, address)) {
-                    observe(entry, *kind, target, at);
+        let mut top_ups = Vec::new();
+        let mut view = self
+            .change(|list| {
+                for (address, kind, target, sent) in &readings {
+                    if let Some(entry) = list.entries.iter_mut().find(|entry| same(&entry.address, address)) {
+                        observe(entry, *kind, target, at);
+                        if let Some(amount) = sent.and_then(|sent| observe_top_up(entry, sent)) {
+                            top_ups.push(TopUpNotice { address: entry.address.clone(), amount: amount.to_string() });
+                        }
+                    }
                 }
-            }
-        })
-        .unwrap_or_else(|_| self.view())
+            })
+            .unwrap_or_else(|_| self.view());
+        view.top_ups = top_ups;
+        view
     }
 
-    pub fn set_texts(&self, title: &str, body: &str) {
-        self.store.set_texts(title, body);
+    pub fn set_texts(&self, title: &str, body: &str, top_up_title: &str, top_up_body: &str) {
+        self.store.set_texts(title, body, top_up_title, top_up_body);
     }
 
     pub fn request_permission(&self) -> bool {
@@ -360,7 +398,22 @@ mod tests {
     const FOREIGN: &str = "0xd3135d98a7036605c1dd0117524f22d689b6852a";
 
     fn entry(state: &str) -> WatchEntry {
-        WatchEntry { address: OWNER.into(), state: state.into(), target: String::new(), checked: 0 }
+        WatchEntry { address: OWNER.into(), state: state.into(), target: String::new(), checked: 0, top_up_sent: None }
+    }
+
+    #[test]
+    fn each_auto_top_up_is_told_once_and_the_first_reading_only_sets_the_baseline() {
+        let mut watched = entry(OURS);
+        assert_eq!(observe_top_up(&mut watched, 40), None);
+        assert_eq!(watched.top_up_sent.as_deref(), Some("40"));
+        assert_eq!(observe_top_up(&mut watched, 40), None);
+        assert_eq!(observe_top_up(&mut watched, 60), Some(20));
+        assert_eq!(observe_top_up(&mut watched, 60), None);
+        // The native check wrote it in the shared list: kept through Rust's load and save.
+        let text = serde_json::to_string(&watched).unwrap();
+        assert!(text.contains("\"topUpSent\":\"60\""), "{text}");
+        let legacy: WatchEntry = serde_json::from_str(r#"{"address":"0x814CEceE4ab7a2c37ED2F2C67bef5B325Ac53bDF","state":"ours"}"#).unwrap();
+        assert_eq!(legacy.top_up_sent, None);
     }
 
     #[test]
@@ -386,7 +439,7 @@ mod tests {
         assert!(list.enabled);
         list.watch(&OWNER.to_lowercase(), 10);
         list.watch(OWNER, 11);
-        assert_eq!(list.entries, vec![WatchEntry { address: OWNER.into(), state: OURS.into(), target: String::new(), checked: 11 }]);
+        assert_eq!(list.entries, vec![WatchEntry { address: OWNER.into(), state: OURS.into(), target: String::new(), checked: 11, top_up_sent: None }]);
         list.entries[0].state = LOST.into();
         list.entries[0].target = FOREIGN.into();
         // A restore from this app makes it ours again.

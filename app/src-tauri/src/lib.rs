@@ -122,8 +122,13 @@ fn watch_store(app: &tauri::AppHandle, _data: &std::path::Path, config: &tauri_p
         fn background(&self) -> bool {
             true
         }
-        fn set_texts(&self, title: &str, body: &str) {
-            self.0.set_texts(&tauri_plugin_accountwatch::Texts { title: title.into(), body: body.into() })
+        fn set_texts(&self, title: &str, body: &str, top_up_title: &str, top_up_body: &str) {
+            self.0.set_texts(&tauri_plugin_accountwatch::Texts {
+                title: title.into(),
+                body: body.into(),
+                top_up_title: top_up_title.into(),
+                top_up_body: top_up_body.into(),
+            })
         }
         fn request_permission(&self) -> bool {
             self.0.request_permission()
@@ -288,6 +293,8 @@ fn run_with(options: Options) {
             commands::customize,
             commands::sign,
             commands::cancel_sign,
+            commands::top_up_status,
+            commands::top_up_edit,
             commands::confirm_biometric,
             commands::watch_status,
             commands::watch_check,

@@ -29,6 +29,8 @@ struct SaveArgs: Decodable {
 struct TextsArgs: Decodable {
   let title: String
   let body: String
+  let topUpTitle: String?
+  let topUpBody: String?
 }
 
 struct UrlArgs: Decodable {
@@ -46,6 +48,12 @@ enum AccountWatch {
   static let agent = "anubisauto-signer.accountwatch.agent"
   static let title = "anubisauto-signer.accountwatch.title"
   static let body = "anubisauto-signer.accountwatch.body"
+  static let topUpTitle = "anubisauto-signer.accountwatch.topUpTitle"
+  static let topUpBody = "anubisauto-signer.accountwatch.topUpBody"
+  /// The auto top-up facet's `totalCap | sent` word in the account's storage (ERC-7201 slot + 3).
+  static let topUpTotalsSlot = "0x9ceee37686bdbae6fdd07693bfd4ff3bee7d787f8fab3c3ef52998526c1da03"
+  static let defaultTopUpTitle = "Auto top-up sent"
+  static let defaultTopUpBody = "{amount} DAI moved from account {address} to its gas wallet."
   static let defaultTitle = "Anubis Automation stopped"
   static let defaultBody = "Another platform changed the connection of account {address}. Tap here to reconnect it."
   static let defaultDashboard = "https://anubis.sivilization.com/dashboard"
@@ -191,8 +199,17 @@ enum AccountWatch {
     }
     let addresses = entries(list).compactMap { $0["address"] as? String }
     var seen: [String: (String, String)] = [:]
+    var sentNow: [String: Decimal] = [:]
     let group = DispatchGroup()
     for address in addresses {
+      // The auto top-up's total sent, read from the account (never from the website).
+      group.enter()
+      rpc(endpoint, "eth_getStorageAt", [address, topUpTotalsSlot, "latest"]) { word in
+        queue.async {
+          if let word = word, let sent = sentOf(word) { sentNow[address.lowercased()] = sent }
+          group.leave()
+        }
+      }
       group.enter()
       code(endpoint, address) { code in
         queue.async {
@@ -209,9 +226,17 @@ enum AccountWatch {
       // The app may have changed the list meanwhile: apply the readings to the list as it is now.
       var now = parse(defaults.string(forKey: AccountWatch.list))
       var lost: [String] = []
+      var topUps: [(String, Decimal)] = []
       var updated: [[String: Any]] = []
       for var entry in entries(now) {
         let address = entry["address"] as? String ?? ""
+        if let sent = sentNow[address.lowercased()] {
+          // The first reading only sets the baseline; a larger total later is a top-up.
+          if let text = entry["topUpSent"] as? String, let before = Decimal(string: text), sent > before {
+            topUps.append((address, sent - before))
+          }
+          entry["topUpSent"] = NSDecimalNumber(decimal: sent).stringValue
+        }
         if let reading = seen[address.lowercased()] {
           if reading.0 == "lost" && (entry["state"] as? String) == "ours" { lost.append(address) }
           entry["state"] = reading.0
@@ -225,11 +250,46 @@ enum AccountWatch {
         defaults.set(text, forKey: AccountWatch.list)
       }
       for address in lost { notify(address) }
+      for (address, amount) in topUps { notifyTopUp(address, amount) }
       done()
     }
   }
 
+  /// DAI (wei) sent in all: the high 128 bits of the totals word, as a Decimal (38 digits).
+  static func sentOf(_ word: String) -> Decimal? {
+    var hex = word.lowercased()
+    if hex.hasPrefix("0x") { hex.removeFirst(2) }
+    hex = String(repeating: "0", count: max(0, 64 - hex.count)) + hex
+    var value = Decimal(0)
+    for character in hex.prefix(32) {
+      guard let digit = character.hexDigitValue else { return nil }
+      value = value * 16 + Decimal(digit)
+    }
+    return value
+  }
+
+  /// One local notification per auto top-up; tapping it opens the dashboard.
+  static func notifyTopUp(_ address: String, _ amount: Decimal) {
+    let short = address.count > 12 ? String(address.prefix(6)) + "…" + String(address.suffix(4)) : address
+    let dai = NSDecimalNumber(decimal: amount / Decimal(sign: .plus, exponent: 18, significand: 1)).stringValue
+    let content = UNMutableNotificationContent()
+    let title = defaults.string(forKey: AccountWatch.topUpTitle) ?? ""
+    let body = defaults.string(forKey: AccountWatch.topUpBody) ?? ""
+    content.title = title.isEmpty ? defaultTopUpTitle : title
+    content.body = (body.isEmpty ? defaultTopUpBody : body)
+      .replacingOccurrences(of: "{address}", with: short)
+      .replacingOccurrences(of: "{amount}", with: dai)
+    content.sound = .default
+    content.userInfo = ["url": defaults.string(forKey: AccountWatch.dashboard) ?? defaultDashboard]
+    let identifier = "topup-" + address.lowercased() + "-" + NSDecimalNumber(decimal: amount).stringValue
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), withCompletionHandler: nil)
+  }
+
   private static func code(_ endpoint: URL, _ address: String, _ done: @escaping (String?) -> Void) {
+    rpc(endpoint, "eth_getCode", [address, "latest"], done)
+  }
+
+  private static func rpc(_ endpoint: URL, _ method: String, _ params: [String], _ done: @escaping (String?) -> Void) {
     var request = URLRequest(url: endpoint, timeoutInterval: 20)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -237,7 +297,7 @@ enum AccountWatch {
     if let value = defaults.string(forKey: AccountWatch.agent), !value.isEmpty {
       request.setValue(value, forHTTPHeaderField: "User-Agent")
     }
-    let body: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "eth_getCode", "params": [address, "latest"]]
+    let body: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
     request.httpBody = try? JSONSerialization.data(withJSONObject: body)
     URLSession.shared.dataTask(with: request) { data, response, error in
       guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data = data,
@@ -314,6 +374,8 @@ class AccountwatchPlugin: Plugin, UNUserNotificationCenterDelegate {
     let args = try invoke.parseArgs(TextsArgs.self)
     AccountWatch.defaults.set(args.title, forKey: AccountWatch.title)
     AccountWatch.defaults.set(args.body, forKey: AccountWatch.body)
+    if let title = args.topUpTitle, !title.isEmpty { AccountWatch.defaults.set(title, forKey: AccountWatch.topUpTitle) }
+    if let body = args.topUpBody, !body.isEmpty { AccountWatch.defaults.set(body, forKey: AccountWatch.topUpBody) }
     invoke.resolve()
   }
 

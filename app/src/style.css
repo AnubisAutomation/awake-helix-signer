@@ -498,3 +498,8 @@ details.fold .plain-rules { margin-top: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 button[aria-busy="true"]:disabled { opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
+/* Auto top-up: amounts typed inline ("When the gas wallet has less than [ ] DAI, top up [ ] DAI"). */
+#section-topup input.amount { width: 7.5em; display: inline-block; margin: 0 0.35em; text-align: right; }
+#section-topup .row { align-items: center; gap: 0.4em; flex-wrap: wrap; }
+.topup-rule { line-height: 2.6; margin: 8px 0 0; }

@@ -126,6 +126,47 @@ pub trait Core: Send + Sync + 'static {
     /// Stop a signing of this session at its next step (Cancel): before the
     /// broadcast nothing is sent; after it the receipt is no longer awaited.
     fn cancel(&self, _session: &Self::Session) {}
+    /// An account's auto top-up for the app's section (None: never added).
+    fn read_top_up(&self, _owner: &str) -> Result<Option<Value>, CommandError> {
+        Ok(None)
+    }
+    /// The owner's own change of the auto top-up limits, checked against the
+    /// chain, ready to sign like a plan (no website involved).
+    fn prepare_top_up_edit(&self, _owner: &str, _edit: &TopUpEdit, _key: &Self::Key, _log: Log) -> Result<Self::Session, CommandError> {
+        Err(CommandError::refused(core::msg!("app.noTopUp", "Auto top-up is not available in this build.")))
+    }
+}
+
+/// What the owner typed in the Auto top-up section (DAI wei, decimal strings):
+/// the total as what remains, the threshold without the platform's held fees.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopUpEdit {
+    pub remaining: String,
+    pub daily_cap: String,
+    pub weekly_cap: String,
+    pub threshold: String,
+    pub amount: String,
+}
+
+fn wei(text: &str) -> Result<u128, CommandError> {
+    if text.is_empty() || text.len() > 38 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(CommandError::refused(core::msg!("app.badAmount", "Enter amounts in DAI.")));
+    }
+    text.parse().map_err(|_| CommandError::refused(core::msg!("app.badAmount", "Enter amounts in DAI.")))
+}
+
+impl TopUpEdit {
+    /// The core's edit: the facet's threshold adds the platform's held fees.
+    pub fn to_core(&self) -> Result<helix_signer_core::topup::AppEdit, CommandError> {
+        Ok(helix_signer_core::topup::AppEdit {
+            remaining: wei(&self.remaining)?,
+            daily_cap: wei(&self.daily_cap)?,
+            weekly_cap: wei(&self.weekly_cap)?,
+            below_balance: wei(&self.threshold)?.saturating_add(helix_signer_core::topup::FEE_HOLD_CAP),
+            amount: wei(&self.amount)?,
+        })
+    }
 }
 
 // ------------------------------------------------------------------ real core
@@ -468,7 +509,7 @@ impl Core for RealCore {
         match &session.plan {
             core::VerifiedPlan::Grant(plan) => plan.grant_id.clone(),
             core::VerifiedPlan::Revoke(plan) => plan.grant_id.clone(),
-            core::VerifiedPlan::Restore(_) | core::VerifiedPlan::Bundle(_) => String::new(),
+            core::VerifiedPlan::Restore(_) | core::VerifiedPlan::Bundle(_) | core::VerifiedPlan::TopUp(_) => String::new(),
         }
     }
     fn execute_grant_revoke(&self, session: &Self::Session, key: &Self::Key, site: &Self::Site, log: Log)
@@ -496,6 +537,23 @@ impl Core for RealCore {
 
     fn cancel(&self, session: &Self::Session) {
         session.cancel.cancel();
+    }
+
+    fn read_top_up(&self, owner: &str) -> Result<Option<Value>, CommandError> {
+        let owner = core::Address::parse(owner).ok_or_else(|| CommandError::refused(core::msg!("app.badAddress", "Not an account address.")))?;
+        let chain = core::flow::read_top_up(&self.rpc_url, &self.constants, &owner, &self.transport).map_err(|error| refusal(&error))?;
+        Ok(chain.map(|chain| {
+            let mut view = serde_json::to_value(&chain).unwrap_or(Value::Null);
+            view["feeHoldCap"] = Value::String(core::topup::FEE_HOLD_CAP.to_string());
+            view["owner"] = Value::String(owner.to_checksum());
+            view
+        }))
+    }
+
+    fn prepare_top_up_edit(&self, owner: &str, edit: &TopUpEdit, key: &Self::Key, log: Log) -> Result<Self::Session, CommandError> {
+        let owner = core::Address::parse(owner).ok_or_else(|| CommandError::refused(core::msg!("app.badAddress", "Not an account address.")))?;
+        core::flow::prepare_app_top_up(&self.rpc_url, &self.constants, &owner, &edit.to_core()?, Some(key), &self.transport, log)
+            .map_err(|error| refusal(&error))
     }
 }
 

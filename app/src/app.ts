@@ -1,25 +1,7 @@
 // The app's state and actions. Views render `store` and call these actions;
 // every decision about what is safe to sign happens in the backend and the
 // core library, this only sequences the commands and shows their results.
-import {
-  api,
-  errorMsg,
-  on,
-  plainMsg,
-  type AppInfo,
-  type BiometricPrompt,
-  type CommandError,
-  type KeySource,
-  type KeyView,
-  type LinkView,
-  type LogEvent,
-  type Msg,
-  type PingView,
-  type SessionView,
-  type SetupView,
-  type VaultView,
-  type WatchView,
-} from "./api";
+import { api, errorMsg, on, plainMsg, type AppInfo, type BiometricPrompt, type CommandError, type KeySource, type KeyView, type LinkView, type LogEvent, type Msg, type PingView, type SessionView, type SetupView, type VaultView, type WatchView, type TopUpStatusView, type TopUpEditView } from "./api";
 import { buildRequest, EditError, fieldsOf, isDirty, LOCAL, type CustomizeRequest, type Fields } from "./editor";
 import { autoCalls, durationOf, durationRequest, DURATION_DEBOUNCE_MS, untilOf, type DurationWindow } from "./duration";
 import { classify, firstLink, tokenLink } from "./links";
@@ -90,6 +72,12 @@ export interface Store {
   keyBusy: boolean;
   /** Cancel was pressed while signing: the signing stops at its next step. */
   signCancelling: boolean;
+  /** The loaded (or last shown) account's auto top-up; null hides its section. */
+  topUp: TopUpStatusView | null;
+  /** The Auto top-up section is preparing a change. */
+  topUpBusy: boolean;
+  /** Auto top-ups the account check saw, shown until closed. */
+  topUpNotices: { address: string; amount: string }[];
   keyForm: KeyForm;
   request: RequestState;
   grants: GrantsState;
@@ -139,6 +127,9 @@ export const store: Store = {
   key: null,
   keyBusy: false,
   signCancelling: false,
+  topUp: null,
+  topUpBusy: false,
+  topUpNotices: [],
   keyForm: { source: "keystore", path: "", json: "", fileName: "", remember: false, useRemembered: true },
   request: initialRequest,
   grants: initialGrants,
@@ -421,7 +412,70 @@ export async function loadKey(): Promise<void> {
   }
   say(null, "key");
   changed();
+  void refreshTopUp();
   if (store.grantsWanted) await loadGrants();
+}
+
+// ------------------------------------------------------------ auto top-up
+
+/** Read the auto top-up of the loaded account (or the one last shown). */
+export async function refreshTopUp(): Promise<void> {
+  const owner = store.key?.address ?? store.topUp?.owner;
+  if (!owner) return;
+  store.topUp = await api.topUpStatus(owner).catch(() => store.topUp);
+  changed();
+}
+
+/** DAI typed by the owner ("12.5") as wei, or null when it is not an amount. */
+export function daiToWei(text: string): string | null {
+  const match = /^\s*(\d{1,24})(?:[.,](\d{0,18}))?\s*$/.exec(text);
+  if (!match) return null;
+  return (BigInt(match[1]) * 10n ** 18n + BigInt((match[2] ?? "").padEnd(18, "0") || "0")).toString();
+}
+
+/** Wei as the DAI an input shows ("12.5"; no grouping). */
+export function weiToDai(wei: string): string {
+  const value = /^\d+$/.test(wei) ? BigInt(wei) : 0n;
+  const whole = value / 10n ** 18n;
+  const fraction = (value % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : `${whole}`;
+}
+
+/** The owner's own change in the Auto top-up section: checked against the
+ * chain, then shown above like a plan, to sign with AUTHORIZE. */
+export async function editTopUp(values: { remaining: string; dailyCap: string; weeklyCap: string; threshold: string; amount: string }): Promise<boolean> {
+  if (!store.key) {
+    say(note("topup.needKey", {}, "error"), "plan");
+    changed();
+    return false;
+  }
+  if (requestBusy(store.request) || store.topUpBusy) return false;
+  const edit: Record<string, string> = {};
+  for (const [field, text] of Object.entries(values)) {
+    const wei = daiToWei(text);
+    if (wei === null) {
+      say(note("topup.badAmount", {}, "error"), "plan");
+      changed();
+      return false;
+    }
+    edit[field] = wei;
+  }
+  store.topUpBusy = true;
+  changed();
+  try {
+    const session = await api.topUpEdit(edit as unknown as TopUpEditView);
+    resetEditor();
+    dispatchRequest({ type: "local", session });
+    say(note("topup.review"), "plan");
+    focus("plan");
+    return true;
+  } catch (error) {
+    say(errorNote(error as CommandError), "plan");
+    return false;
+  } finally {
+    store.topUpBusy = false;
+    changed();
+  }
 }
 
 /** Whether the loaded key is the account of the verified plan (the core checks it again when it signs). */
@@ -845,6 +899,7 @@ export async function sign(word: string, biometric = false): Promise<boolean> {
     await syncKey();
     // The backend now checks this account: show it, and on a phone ask once to notify.
     if (state.session.kind !== "revoke") await watchedAfterSigning();
+    if (state.session.kind === "topup") void refreshTopUp();
     return true;
   } catch (error) {
     await requestFailed(error as CommandError);
@@ -997,6 +1052,18 @@ export async function checkWatch(force = false): Promise<void> {
   if (!force && now - lastWatchCheck < WATCH_CHECK_MS) return;
   lastWatchCheck = now;
   store.watch = await api.watchCheck().catch(() => store.watch);
+  // Each auto top-up the check saw (read on chain, not from the website): told once.
+  const seen = store.watch?.topUps ?? [];
+  if (seen.length) {
+    store.topUpNotices = [...store.topUpNotices, ...seen];
+    void refreshTopUp();
+  }
+  changed();
+}
+
+/** Close an auto top-up notice. */
+export function dismissTopUp(index: number): void {
+  store.topUpNotices = store.topUpNotices.filter((_, at) => at !== index);
   changed();
 }
 
@@ -1060,7 +1127,7 @@ export async function openDashboard(): Promise<void> {
 
 /** The background notification's texts follow the page's language. */
 function syncWatchTexts(): void {
-  void api.watchTexts(t("watch.alertTitle"), t("watch.alertBody")).catch(() => undefined);
+  void api.watchTexts(t("watch.alertTitle"), t("watch.alertBody"), t("watch.topUpTitle"), t("watch.topUpBody")).catch(() => undefined);
 }
 
 // --------------------------------------------------------------- computer

@@ -3,7 +3,7 @@
 // management. The status line appears in the section it is about. Plus a
 // notice above them for each watched account another platform took, the
 // settings sheet, the camera overlay (phones) and the install-check overlay.
-import { cancelScan, closePing, lostAccounts, openDashboard, openSettings, stopWatching, store, subscribe } from "../app";
+import { cancelScan, closePing, lostAccounts, openDashboard, openSettings, stopWatching, store, subscribe, dismissTopUp } from "../app";
 import { short } from "../links";
 import { h } from "../dom";
 import { msgParts, onLanguage, t } from "../i18n";
@@ -12,6 +12,8 @@ import { GrantsView } from "./grants";
 import { KeyPanel } from "./key";
 import { RequestView } from "./request";
 import { SettingsView } from "./settings";
+import { TopUpView } from "./topup";
+import { daiOf } from "../summary";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -52,6 +54,7 @@ export class Shell {
   readonly keys = new KeyPanel();
   private request = new RequestView();
   private grants = new GrantsView();
+  private topUp = new TopUpView();
   private settings = new SettingsView();
   /** The status line, shown in the section it is about ("app": above the sections). */
   private status = h("p", { class: "status", role: "status", "aria-live": "polite", "data-testid": "status" });
@@ -70,7 +73,7 @@ export class Shell {
     this.root.append(
       h("header", { class: "topbar" }, h("span", { class: "brand" }, h("span", { class: "brand-mark" }, markIcon()), this.title), h("span", { class: "spacer" }), this.settingsButton),
       this.dev,
-      h("main", { class: "sections" }, this.notices, this.appSlot, this.keys.root, this.request.root, this.grants.root),
+      h("main", { class: "sections" }, this.notices, this.appSlot, this.keys.root, this.request.root, this.topUp.root, this.grants.root),
       this.settings.root,
       this.scan,
       this.ping,
@@ -91,6 +94,7 @@ export class Shell {
     this.keys.update();
     this.request.update();
     this.grants.update();
+    this.topUp.update();
     this.settings.update();
 
     // The status line goes into the section it is about.
@@ -125,12 +129,21 @@ export class Shell {
 
   private updateNotices(): void {
     const lost = lostAccounts();
-    show(this.notices, lost.length > 0);
-    // Rebuilt only when the accounts or the language change.
-    const key = `${lost.join(",")} ${document.documentElement.lang}`;
+    const topUps = store.topUpNotices;
+    show(this.notices, lost.length > 0 || topUps.length > 0);
+    // Rebuilt only when the accounts, the top-ups or the language change.
+    const key = `${lost.join(",")} ${JSON.stringify(topUps)} ${document.documentElement.lang}`;
     if (key === this.noticesFor) return;
     this.noticesFor = key;
     this.notices.replaceChildren(
+      ...topUps.map((notice, index) =>
+        h(
+          "section",
+          { class: "watch-notice info", role: "status", "data-testid": "topup-notice" },
+          h("p", {}, t("watch.topUpNotice", { amount: daiOf(notice.amount), address: short(notice.address) })),
+          h("div", { class: "row" }, h("button", { type: "button", class: "secondary", onclick: () => dismissTopUp(index), "data-testid": "topup-notice-close" }, t("common.close"))),
+        ),
+      ),
       ...lost.map((address) =>
         h(
           "section",

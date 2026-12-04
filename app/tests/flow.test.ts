@@ -8,7 +8,7 @@ import { changed, checkWatch, handleUrl, REFRESH_POLL_MS, start, store } from ".
 import { setLanguage } from "../src/i18n";
 import { initialGrants, initialRequest, REFRESH_POLLS } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, bundleSession, click, FakeBackend, FOREIGN, listing, m, OWNER, restoreSession, session, settle, site, sliderSession, topUpSession, type } from "./fixtures";
+import { $, bundleSession, click, FakeBackend, FOREIGN, listing, m, OWNER, restoreSession, session, settle, site, sliderSession, topUpSession, topUpStatus, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -146,6 +146,57 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     expect($("sign-cancel").hidden).toBe(true);
     expect($("sign").querySelector(".spinner")).toBeNull();
     expect(store.signCancelling).toBe(false);
+  });
+
+  it("shows the auto top-up section while it is on, and signs the owner's own change", async () => {
+    expect($("page-topup").hidden).toBe(true);
+    backend.answers.top_up_status = () => topUpStatus();
+    await loadPrivateKey();
+    await settle(); await settle();
+    expect($("page-topup").hidden).toBe(false);
+    expect($("topup-heading").textContent).toBe("Auto top-up");
+    // The total as what remains; each limit with what its window already used.
+    expect($<HTMLInputElement>("topup-remaining").value).toBe("50");
+    expect($<HTMLInputElement>("topup-weeklyCap").value).toBe("60");
+    expect($<HTMLInputElement>("topup-dailyCap").value).toBe("40");
+    expect($("topup-used-week").textContent).toBe("topped up in the last 168 hours: 40 DAI");
+    expect($("topup-used-day").textContent).toBe("topped up in the last 24 hours: 20 DAI");
+    // The owner's threshold, without the platform's held fees.
+    expect($<HTMLInputElement>("topup-threshold").value).toBe("10");
+    expect($<HTMLInputElement>("topup-amount").value).toBe("20");
+    expect($("topup-rule").textContent).toBe("When the gas wallet has less than  DAI, top up  DAI");
+    expect($("topup-fee-note").textContent).toContain("up to 50 DAI of platform fees held in the gas wallet, so it checks for less than 60 DAI");
+    expect($<HTMLButtonElement>("topup-apply").disabled).toBe(true);
+    expect($("topup-raise").hidden).toBe(true);
+    // Raising the total warns; the change is checked and shown above to sign.
+    type("topup-remaining", "300");
+    expect($("topup-raise").hidden).toBe(false);
+    expect($<HTMLButtonElement>("topup-apply").disabled).toBe(false);
+    await click("topup-apply");
+    const wei = (dai: number) => (BigInt(dai) * 10n ** 18n).toString();
+    expect(backend.calls.filter(([command]) => command === "top_up_edit").at(-1)![1]).toEqual({
+      edit: { remaining: wei(300), weeklyCap: wei(60), dailyCap: wei(40), threshold: wei(10), amount: wei(20) },
+    });
+    expect(store.request.phase).toBe("verified");
+    expect($("request-heading").textContent).toBe("Auto top-up of the gas wallet");
+    expect($("status").textContent).toContain("Check the change above and sign it.");
+    backend.word = "AUTHORIZE";
+    type("confirm-word", "AUTHORIZE");
+    const reads = backend.calls.filter(([command]) => command === "top_up_status").length;
+    await click("sign");
+    await settle(); await settle();
+    expect(store.request.phase).toBe("done");
+    expect(backend.calls.filter(([command]) => command === "top_up_status").length).toBeGreaterThan(reads);
+  });
+
+  it("refuses amounts that are not DAI before asking the chain", async () => {
+    backend.answers.top_up_status = () => topUpStatus();
+    await loadPrivateKey();
+    await settle(); await settle();
+    type("topup-dailyCap", "4O");
+    await click("topup-apply");
+    expect(backend.commands()).not.toContain("top_up_edit");
+    expect($("status").textContent).toContain("Enter amounts in DAI (at most 18 decimals).");
   });
 
   it("names each rule with its contract and keeps a counted rule at one per call", async () => {
@@ -726,11 +777,25 @@ describe("Biometrics instead of the typed word (phones)", () => {
 });
 
 describe("Checked accounts", () => {
+  it("tells each auto top-up the check read on chain once, until closed", async () => {
+    backend.answers.watch_check = () => ({ ...structuredClone(backend.watch), topUps: [{ address: OWNER, amount: "20000000000000000000" }] });
+    await checkWatch(true);
+    expect($("topup-notice").textContent).toContain("Auto top-up: 20 DAI moved from 0x814C…3bDF to its gas wallet.");
+    // The next check saw nothing new: the notice stays until closed.
+    backend.answers.watch_check = () => structuredClone(backend.watch);
+    await checkWatch(true);
+    expect(document.querySelectorAll('[data-testid="topup-notice"]')).toHaveLength(1);
+    await click("topup-notice-close");
+    expect(document.querySelectorAll('[data-testid="topup-notice"]')).toHaveLength(0);
+  });
+
   it("shows a notice for an account another platform took, opens the website, stops checking it", async () => {
     expect(backend.commands()).toEqual(expect.arrayContaining(["watch_texts", "watch_check"]));
     expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
       title: "Anubis Automation stopped",
       body: "Another platform changed the connection of account {address}. Tap here to reconnect it.",
+      topUpTitle: "Auto top-up sent",
+      topUpBody: "{amount} DAI moved from account {address} to its gas wallet.",
     });
     expect($("watch-notices").hidden).toBe(true);
     backend.watch.entries = [{ address: OWNER, state: "lost", target: FOREIGN, checked: 2 }];
@@ -752,6 +817,8 @@ describe("Checked accounts", () => {
     expect(backend.calls.filter(([command]) => command === "watch_texts").at(-1)![1]).toEqual({
       title: "Anubis Automation 已停止",
       body: "帳戶 {address} 的連結被其他平台改走了，點這裡重新連結",
+      topUpTitle: "自動儲值已轉帳",
+      topUpBody: "已從帳戶 {address} 轉 {amount} DAI 到它的 gas 錢包。",
     });
     setLanguage("en");
     const stopping = click("watch-stop");

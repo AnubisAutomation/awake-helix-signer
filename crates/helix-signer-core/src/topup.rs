@@ -57,6 +57,10 @@ pub const FACET_ADDRESS: &str = "facetAddress(bytes4)";
 pub const STORAGE_SLOT: &str = "0x09ceee37686bdbae6fdd07693bfd4ff3bee7d787f8fab3c3ef52998526c1da00";
 /// Top-ups the facet remembers: at most this many in any 7 days.
 pub const HISTORY: u64 = 8;
+/// Platform fees a gas wallet may hold before they are swept (50 DAI): the
+/// facet's balance threshold is the owner's threshold plus this, so the owner
+/// sees and types their own threshold (owner, 2026-12-04).
+pub const FEE_HOLD_CAP: u128 = 50 * 1_000_000_000_000_000_000;
 /// Largest single top-up (80 bits).
 pub const MAX_AMOUNT: u128 = (1 << 80) - 1;
 /// The gas wallet attestation's EIP-712 type (same domain as session keys).
@@ -477,18 +481,10 @@ pub fn parse_top_up_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         None
     } else {
         let values = map.get("config").and_then(Value::as_object).ok_or_else(|| Error::plan("The auto top-up plan has no limits (config)."))?;
-        // The owner sets the total: a website names it only when turning auto top-up on.
+        // The owner sets the total: a website names it only when turning auto
+        // top-up on (also on again after it was turned off: checked on chain).
         let total = match (action, values.contains_key("totalCap")) {
-            (TopUpAction::Enable, _) => Some(wei_field(values, "totalCap")?),
-            (_, true) => {
-                return Err(Error::coded(
-                    ErrorKind::Flow,
-                    crate::msg!(
-                        "topup.websiteTotal",
-                        "A website plan that changes auto top-up may not set its total; refusing to sign. Change the total in the app's Auto top-up section."
-                    ),
-                ))
-            }
+            (TopUpAction::Enable, _) | (_, true) => Some(wei_field(values, "totalCap")?),
             (_, false) => None,
         };
         let config = TopUpConfig {
@@ -516,13 +512,24 @@ pub fn bind_top_up_plan(parsed: WebsitePlan, chain: &TopUpChain, constants: &Con
     let config = match parsed.limits {
         None => None,
         Some((mut config, total)) => {
-            if total.is_none() {
-                config.total_cap = chain.total_cap;
-                if let Some(current) = chain.gas_wallet {
-                    if current != config.gas_wallet {
-                        return Err(Error::plan("A website plan that changes auto top-up may not change its recipient."));
-                    }
+            if parsed.action == TopUpAction::Update && chain.on {
+                // A change while it is on: the total and the recipient stay the chain's.
+                if total.is_some() {
+                    return Err(Error::coded(
+                        ErrorKind::Flow,
+                        crate::msg!(
+                            "topup.websiteTotal",
+                            "A website plan that changes auto top-up may not set its total; refusing to sign. Change the total in the app's Auto top-up section."
+                        ),
+                    ));
                 }
+                config.total_cap = chain.total_cap;
+                if chain.gas_wallet != Some(config.gas_wallet) {
+                    return Err(Error::plan("A website plan that changes auto top-up may not change its recipient."));
+                }
+            } else if total.is_none() {
+                // Turning it on (again) names the total the owner starts with.
+                return Err(Error::plan("A plan that turns auto top-up on must name its total."));
             }
             check_config(&config, &parsed.owner, now, chain.sent)?;
             Some(config)
@@ -661,6 +668,12 @@ pub fn read_chain(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<T
         }
     }
     Ok(chain)
+}
+
+/// DAI an account's auto top-up has sent in all (0 when it never ran): what
+/// the app's account check compares to tell the owner about each top-up.
+pub fn read_sent(rpc: &Rpc, owner: &Address) -> Result<u128> {
+    Ok(high(&storage_word(rpc, owner, 3)?))
 }
 
 /// Require the pinned facet's code (and its reviewed hash when pinned).

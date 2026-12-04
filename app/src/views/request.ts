@@ -384,7 +384,8 @@ export class RequestView {
     const originKey = link ? `${link.api} ${link.official} ${getLanguage()}` : "";
     if (this.origin.dataset.key !== originKey) {
       this.origin.dataset.key = originKey;
-      this.origin.replaceChildren(link ? originChip(link.api, link.official) : "");
+      // The app's own plan (Auto top-up section) comes from no website.
+      this.origin.replaceChildren(link && link.api ? originChip(link.api, link.official) : "");
     }
     this.closeButton.setAttribute("aria-label", t("request.close"));
     this.closeButton.title = t("request.close");

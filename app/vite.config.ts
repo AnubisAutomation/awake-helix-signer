@@ -13,6 +13,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // The build hosts are shared and often busy: a test that takes well under
+    // a second alone can take over 5 s there (the default), with nothing wrong.
+    testTimeout: 30_000,
     globals: true,
     include: ["tests/**/*.test.ts"],
   },

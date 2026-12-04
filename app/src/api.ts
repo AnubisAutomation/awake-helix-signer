@@ -129,6 +129,22 @@ export interface TopUpChainView {
   countWeek: number;
 }
 
+/** The app's Auto top-up section: an account's auto top-up on chain. */
+export interface TopUpStatusView extends TopUpChainView {
+  owner: string;
+  /** Platform fees the gas wallet may hold (DAI wei): the facet's threshold adds them. */
+  feeHoldCap: string;
+}
+
+/** What the owner typed in the Auto top-up section (DAI wei, decimal strings). */
+export interface TopUpEditView {
+  remaining: string;
+  dailyCap: string;
+  weeklyCap: string;
+  threshold: string;
+  amount: string;
+}
+
 /** An auto top-up plan: what it does, what the account holds, the worst case. */
 export interface TopUpSummary {
   action: "enable" | "update" | "off";
@@ -270,6 +286,8 @@ export interface WatchView {
   /** Checked in the background while the app is closed (phones). */
   background: boolean;
   entries: WatchEntry[];
+  /** Auto top-ups the last check saw (DAI wei), told once. */
+  topUps?: { address: string; amount: string }[];
 }
 
 export interface GrantRow {
@@ -428,6 +446,10 @@ export const api = {
   sign: (word: string, replaceForeign = false, biometric = false) => call<SignResult>("sign", { word, replaceForeign, biometric, language: getLanguage() }),
   /** Stop the signing in progress at its next step (false: nothing is being signed). */
   cancelSign: () => call<boolean>("cancel_sign"),
+  /** An account's auto top-up (null: never added). */
+  topUpStatus: (owner?: string) => call<TopUpStatusView | null>("top_up_status", { owner }),
+  /** The owner's own change of the auto top-up limits, ready to sign. */
+  topUpEdit: (edit: TopUpEditView) => call<SessionView>("top_up_edit", { edit }),
   /** Phones: the system biometric prompt that stands in for the typed word of the next signature. */
   confirmBiometric: (prompt: BiometricPrompt) => call<void>("confirm_biometric", { prompt }),
   /** The accounts checked for another platform's delegation. */
@@ -437,7 +459,8 @@ export const api = {
   watchSetEnabled: (enabled: boolean) => call<WatchView>("watch_set_enabled", { enabled }),
   watchRemove: (address: string) => call<WatchView>("watch_remove", { address }),
   /** The background notification's texts in the page's language ({address} is filled in). */
-  watchTexts: (title: string, body: string) => call<void>("watch_texts", { title, body }),
+  watchTexts: (title: string, body: string, topUpTitle: string, topUpBody: string) =>
+    call<void>("watch_texts", { title, body, topUpTitle, topUpBody }),
   /** Ask for permission to notify (phones); true when allowed. */
   watchPermission: () => call<boolean>("watch_permission"),
   /** Open the website's My bots page in the browser. */

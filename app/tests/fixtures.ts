@@ -130,6 +130,16 @@ export function restoreSession(from: "plain" | "v1" | "v2" | "other", previous =
   };
 }
 
+/** An account's auto top-up on chain, as the Auto top-up section reads it (DAI). */
+export function topUpStatus(sent = 150, usedDay = 20, usedWeek = 40): Record<string, unknown> {
+  const wei = (dai: number) => (BigInt(dai) * 10n ** 18n).toString();
+  return {
+    owner: OWNER, routed: 5, on: true, gasWallet: "0x9C7d5D3F42c1E5ba1A8f2e1c7c0D6e3B5A4f2E10",
+    amount: wei(20), belowBalance: wei(60), dailyCap: wei(40), weeklyCap: wei(60), totalCap: wei(200), validUntil: 1826352000,
+    sent: wei(sent), usedDay: wei(usedDay), usedWeek: wei(usedWeek), countWeek: 2, feeHoldCap: wei(50),
+  };
+}
+
 /** An auto top-up plan: turn on with limits, change them (`raises`: the website raises the weekly limit), or turn off. */
 export function topUpSession(action: "enable" | "update" | "off", sent = "0", raises = false): SessionView {
   const wei = (dai: number) => (BigInt(dai) * 10n ** 18n).toString();
@@ -374,6 +384,12 @@ export class FakeBackend implements Transport {
       return null;
     },
     cancel_sign: () => false,
+    top_up_status: () => null,
+    top_up_edit: () => {
+      const view = topUpSession("update", "150000000000000000000");
+      view.summaryData.topUp!.source = "app";
+      return view;
+    },
     vault_status: () => structuredClone(this.vault),
     remember_key: ({ password, prompt }) => {
       if (!this.key) throw { kind: "nokey", message: "Unlock your key first.", msg: m("app.noKey", "Unlock your key first.") } satisfies CommandError;

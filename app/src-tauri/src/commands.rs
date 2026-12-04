@@ -6,7 +6,7 @@ use helix_signer_core::{msg, Message};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
-use crate::backend::{Core, KeyInput, Secret};
+use crate::backend::{Core, KeyInput, Secret, TopUpEdit};
 use crate::controller::Controller;
 use crate::desktop;
 use crate::vault::{self, Prompt, RememberedView, VaultView};
@@ -179,6 +179,18 @@ pub async fn sign(state: State<'_, AppState>, word: String, replace_foreign: Opt
     .await
 }
 
+/// An account's auto top-up (the loaded key's when none is named).
+#[tauri::command]
+pub async fn top_up_status(state: State<'_, AppState>, owner: Option<String>) -> CommandResult<Option<Value>> {
+    work(Arc::clone(&state.controller), move |controller| controller.top_up_status(owner)).await
+}
+
+/// The owner's own change of the auto top-up limits, ready to sign.
+#[tauri::command]
+pub async fn top_up_edit(state: State<'_, AppState>, edit: TopUpEdit) -> CommandResult<SessionView> {
+    work(Arc::clone(&state.controller), move |controller| controller.top_up_edit(&edit)).await
+}
+
 /// Cancel the signing in progress: it stops at its next step (before the
 /// broadcast nothing is sent; after it the receipt is no longer awaited).
 #[tauri::command]
@@ -228,9 +240,18 @@ pub async fn watch_remove(state: State<'_, AppState>, address: String) -> Comman
 
 /// The notification's texts in the page's language (phones; `{address}` is filled in).
 #[tauri::command]
-pub async fn watch_texts(state: State<'_, AppState>, title: String, body: String) -> CommandResult<()> {
+pub async fn watch_texts(
+    state: State<'_, AppState>,
+    title: String,
+    body: String,
+    top_up_title: Option<String>,
+    top_up_body: Option<String>,
+) -> CommandResult<()> {
     let watch = Arc::clone(&state.watch);
-    tauri::async_runtime::spawn_blocking(move || watch.set_texts(&title, &body)).await.map_err(|error| CommandError::io(format!("worker failed: {error}")))
+    let (top_up_title, top_up_body) = (top_up_title.unwrap_or_default(), top_up_body.unwrap_or_default());
+    tauri::async_runtime::spawn_blocking(move || watch.set_texts(&title, &body, &top_up_title, &top_up_body))
+        .await
+        .map_err(|error| CommandError::io(format!("worker failed: {error}")))
 }
 
 /// Ask for permission to notify (Android 13+, iOS; true on desktop).

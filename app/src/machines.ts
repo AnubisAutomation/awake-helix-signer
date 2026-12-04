@@ -24,6 +24,8 @@ export type RequestEvent =
   | { type: "close" }
   | { type: "verify" }
   | { type: "verified"; session: SessionView }
+  /** The app's own plan (the Auto top-up section): no plan code, no website. */
+  | { type: "local"; session: SessionView }
   | { type: "apply" }
   | { type: "applied"; session: SessionView }
   | { type: "editRefused"; message: Msg }
@@ -75,6 +77,14 @@ export function requestReducer(state: RequestState, event: RequestEvent): Reques
         message: event.session.nothingToSign
           ? { key: "request.alreadyConnected", tone: "ok" }
           : { key: "request.verified", params: { word: event.session.confirmWord } },
+      };
+    case "local":
+      if (requestBusy(state)) return state;
+      return {
+        phase: "verified",
+        link: { action: "sign", api: "", official: true },
+        session: event.session,
+        message: { key: "request.verified", params: { word: event.session.confirmWord } },
       };
     case "apply":
       return state.phase === "verified" && state.session.editor ? { phase: "applying", link: state.link, session: state.session } : state;

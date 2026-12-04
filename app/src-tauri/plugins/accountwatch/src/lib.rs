@@ -49,6 +49,11 @@ pub struct Config {
 pub struct Texts {
     pub title: String,
     pub body: String,
+    /// An auto top-up sent DAI to the gas wallet; `{amount}` and `{address}` in the body.
+    #[serde(default)]
+    pub top_up_title: String,
+    #[serde(default)]
+    pub top_up_body: String,
 }
 
 /// This device's push token (the website sends the alerts too, through APNs
