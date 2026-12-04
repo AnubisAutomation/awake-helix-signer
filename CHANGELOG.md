@@ -11,6 +11,10 @@
   builds carry Firebase's settings only when built with
   HELIX_GOOGLE_SERVICES_JSON (never in the repository).
 - **A bundle's account is watched too** (it was not in 0.8.0 and 0.8.1).
+- **No "load the key" while signing.** The key is in use while a plan is
+  signed (and wiped afterwards), so the signing and grants panels no longer
+  ask for it then; Grants waits for the signing instead of refusing "wait
+  for the current request", and afterwards says the key was wiped.
 
 ## 0.8.1 (test build, 2026-12-04; not a GitHub release)
 

@@ -497,6 +497,8 @@ export const es: Dictionary = {
   "scan.hint": "Apunta la cámara al código QR del código del plan en el sitio web.",
   "scan.denied": "Esta app no tiene permiso para la cámara. Permítelo en los ajustes del sistema o pega el código del plan.",
   "scan.failed": "No se pudo escanear: {message}",
+  "grants.waitSigning": "Se está firmando una solicitud arriba; carga los permisos cuando termine.",
+  "grants.keyCleared": "La firma terminó y la clave se borró de la memoria; vuelve a cargarla arriba para gestionar los permisos.",
   "grants.needKey": "Carga tu clave en Clave (arriba) para gestionar sus permisos.",
 
   "request.headingRestore": "Restaurar la conexión con Anubis Automation",

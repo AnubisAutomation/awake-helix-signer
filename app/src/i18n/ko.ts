@@ -497,6 +497,8 @@ export const ko: Dictionary = {
   "scan.hint": "웹사이트에 표시된 플랜 코드의 QR 코드에 카메라를 맞추세요.",
   "scan.denied": "이 앱에 카메라 권한이 없습니다. 시스템 설정에서 허용하거나 플랜 코드를 붙여 넣으세요.",
   "scan.failed": "스캔 실패: {message}",
+  "grants.waitSigning": "위의 요청에 서명하는 중입니다. 끝난 뒤에 권한을 불러올 수 있습니다.",
+  "grants.keyCleared": "서명이 끝나 키가 메모리에서 지워졌습니다. 권한을 관리하려면 위에서 다시 불러오세요.",
   "grants.needKey": "권한을 관리하려면 위의 '키'에서 키를 불러오세요.",
 
   "request.headingRestore": "Anubis Automation 연결 복구",

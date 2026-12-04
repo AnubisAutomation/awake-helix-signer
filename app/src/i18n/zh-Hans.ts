@@ -497,6 +497,8 @@ export const zhHans: Dictionary = {
   "scan.hint": "请将相机对准网站上计划代码的二维码。",
   "scan.denied": "这个程序没有相机权限。请在系统设置中允许，或改为粘贴计划代码。",
   "scan.failed": "扫描失败：{message}",
+  "grants.waitSigning": "正在签名上面的请求，完成后才能载入授权。",
+  "grants.keyCleared": "刚才的签名已完成，私钥已从内存清除；要管理授权，请在上方再载入一次。",
   "grants.needKey": "请先在上方“私钥”载入私钥，才能管理它的授权。",
 
   "request.headingRestore": "恢复 Anubis Automation 的连接",

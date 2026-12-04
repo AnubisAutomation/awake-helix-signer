@@ -87,6 +87,33 @@ describe("New grant: plan code -> summary -> key -> edit -> authorize", () => {
     expect($("plan-empty").hidden).toBe(false);
   });
 
+  it("while signing, says to wait instead of 'load the key', and after it that the key was wiped", async () => {
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    await loadPrivateKey();
+    type("confirm-word", "AUTHORIZE");
+    let answer: (() => void) | null = null;
+    const quick = backend.answers.sign;
+    backend.answers.sign = (args) => new Promise((done) => { answer = () => done(quick(args)); });
+    $<HTMLButtonElement>("sign").click();
+    await settle(); await settle();
+    expect(store.request.phase).toBe("signing");
+    // The key is in use (and wiped afterwards): no "load the key" anywhere, the grants wait.
+    expect($("sign-needs-key").hidden).toBe(true);
+    expect($("grants-needs-key").hidden).toBe(true);
+    expect($("grants-wait-signing").hidden).toBe(false);
+    expect($("grants-wait-signing").textContent).toBe("A request above is being signed; load the grants once it is done.");
+    expect($<HTMLButtonElement>("grants-load").disabled).toBe(true);
+    backend.answers.sign = quick;
+    answer!();
+    await settle(); await settle();
+    expect(store.request.phase).toBe("done");
+    expect($("grants-wait-signing").hidden).toBe(true);
+    expect($("grants-needs-key").hidden).toBe(false);
+    expect($("grants-needs-key").textContent).toBe("The signing is done and the key was wiped from memory; load it again above to manage grants.");
+    await click("done-close");
+    expect($("grants-needs-key").textContent).toBe("Load your key in Key above to manage its grants.");
+  });
+
   it("names each rule with its contract and keeps a counted rule at one per call", async () => {
     await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
     const names = [...document.querySelectorAll(".rule-name")].map((item) => item.textContent);

@@ -9,6 +9,7 @@ import { formatDate, formatNumber, getLanguage, t } from "../i18n";
 import { short } from "../links";
 import { grantsButtons, isComposingEnter, wordMatches } from "../machines";
 import { show, syncLog } from "./common";
+import { requestBusy } from "../machines";
 
 // Statuses the website sends; a newer one renders with a neutral label.
 export const STATUS_KEYS = new Set(["active", "not_yet_valid", "inactive", "expired", "revoked", "exhausted", "unavailable", "missing"]);
@@ -61,6 +62,7 @@ export class GrantsView {
   private heading = h("h2", { class: "section-title", "data-testid": "grants-heading" });
   private help = h("p", { class: "hint" });
   private needKey = h("p", { class: "hint warning", "data-testid": "grants-needs-key" });
+  private waitSigning = h("p", { class: "hint", "data-testid": "grants-wait-signing" });
   private loadButton = h("button", { type: "button", class: "primary wide", onclick: () => void loadGrants(), "data-testid": "grants-load" });
   private listStep = h("div", { class: "step" });
   private listTitle = h("h4", { class: "step-title" });
@@ -116,6 +118,7 @@ export class GrantsView {
       h("div", { class: "section-head" }, h("span", { class: "section-number", "aria-hidden": "true" }), this.heading),
       this.help,
       this.needKey,
+      this.waitSigning,
       this.loadButton,
       this.statusSlot,
       this.listStep,
@@ -175,13 +178,17 @@ export class GrantsView {
     this.root.classList.toggle("disabled", !store.key);
     this.heading.textContent = t("section.grants");
     this.help.textContent = t("grants.help");
-    this.needKey.textContent = t("grants.needKey");
-    show(this.needKey, !store.key);
+    // One request at a time: while a plan is being signed, the list waits; after it the key was wiped.
+    const signing = requestBusy(store.request);
+    this.needKey.textContent = t(store.request.phase === "done" ? "grants.keyCleared" : "grants.needKey");
+    show(this.needKey, !store.key && !signing);
+    this.waitSigning.textContent = t("grants.waitSigning");
+    show(this.waitSigning, signing);
 
     // Enabled once the key is loaded; the list is read once, then refreshed.
     show(this.loadButton, !listing);
     this.loadButton.textContent = state.phase === "loading" ? t("status.working") : t("grants.load");
-    this.loadButton.disabled = !store.key || !buttons.load || store.keyBusy;
+    this.loadButton.disabled = signing || !store.key || !buttons.load || store.keyBusy;
 
     // 2. The list.
     show(this.listStep, !!listing);

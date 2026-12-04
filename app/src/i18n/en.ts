@@ -497,6 +497,8 @@ export const en = {
   "scan.hint": "Point the camera at the plan code's QR code on the website.",
   "scan.denied": "The camera is not allowed for this app. Allow it in the system settings, or paste the plan code.",
   "scan.failed": "Scanning failed: {message}",
+  "grants.waitSigning": "A request above is being signed; load the grants once it is done.",
+  "grants.keyCleared": "The signing is done and the key was wiped from memory; load it again above to manage grants.",
   "grants.needKey": "Load your key in Key above to manage its grants.",
 
   "request.headingRestore": "Restore Anubis Automation's connection",

@@ -451,7 +451,8 @@ export class RequestView {
     this.foreignCheck.checked = store.replaceForeign;
     this.foreignCheck.disabled = state.phase !== "verified";
     this.needKey.textContent = t("sign.needKey");
-    show(this.needKey, !!session && !store.key);
+    // While signing, the key is in use (it is wiped afterwards): not "load the key".
+    show(this.needKey, !!session && !store.key && state.phase !== "signing");
     const mismatch = !!session && !!store.key && !keyMatchesPlan();
     show(this.wrongKey, mismatch);
     this.wrongKey.textContent = mismatch ? t("core.flow.wrongKey", { key: store.key!.address, owner: session!.summaryData.owner }) : "";

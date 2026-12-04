@@ -497,6 +497,8 @@ export const ja: Dictionary = {
   "scan.hint": "ウェブサイトに表示されたプランコードの QR コードにカメラを向けてください。",
   "scan.denied": "このアプリにはカメラの許可がありません。システム設定で許可するか、プランコードを貼り付けてください。",
   "scan.failed": "読み取りに失敗しました：{message}",
+  "grants.waitSigning": "上の依頼に署名中です。完了してから権限を読み込めます。",
+  "grants.keyCleared": "署名が完了し、鍵はメモリから消去されました。権限を管理するには、上でもう一度読み込んでください。",
   "grants.needKey": "権限を管理するには、上の「鍵」で鍵を読み込んでください。",
 
   "request.headingRestore": "Anubis Automation への接続を元に戻す",

@@ -497,6 +497,8 @@ export const zhHant: Dictionary = {
   "scan.hint": "請將相機對準網站上計畫代碼的 QR code。",
   "scan.denied": "這個程式沒有相機權限。請在系統設定中允許，或改為貼上計畫代碼。",
   "scan.failed": "掃描失敗：{message}",
+  "grants.waitSigning": "正在簽署上面的請求，完成後才能載入授權。",
+  "grants.keyCleared": "剛才的簽署已完成，私鑰已從記憶體清除；要管理授權，請在上方再載入一次。",
   "grants.needKey": "請先在上方「私鑰」載入私鑰，才能管理它的授權。",
 
   "request.headingRestore": "恢復 Anubis Automation 的連結",
