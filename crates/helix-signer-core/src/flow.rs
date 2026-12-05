@@ -168,6 +168,7 @@ impl Session {
     pub fn foreign_delegation(&self) -> Option<&str> {
         match self.kind {
             PlanKind::Grant | PlanKind::Restore | PlanKind::Bundle => self.state.foreign(),
+            PlanKind::TopUp if self.connects() => self.state.foreign(),
             PlanKind::Revoke | PlanKind::TopUp => None,
         }
     }
@@ -187,6 +188,17 @@ impl Session {
                 Err(Error::coded(ErrorKind::Flow, chain::refuse_state(&self.state, true, false).unwrap_or_else(|| msg!("flow.confirmReplace", "Confirm replacing the other platform's connection first."))))
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Whether an auto top-up plan also connects the account (delegates it to
+    /// the version 2 Diamond in the same transaction): turning it on or
+    /// changing it on an account that is plain, on version 1 or (confirmed)
+    /// on another platform. Grants and restores show this in their summaries.
+    pub fn connects(&self) -> bool {
+        match &self.plan {
+            VerifiedPlan::TopUp(plan) => crate::topup::connects(plan, &self.state),
+            _ => false,
         }
     }
 
@@ -416,7 +428,10 @@ fn session(kind: PlanKind, plan: VerifiedPlan, rpc: Rpc, constants: &Constants, 
 /// Refused once the owner cancelled, before anything was broadcast.
 fn not_cancelled(current: &Session) -> Result<()> {
     if current.cancel.is_cancelled() {
-        return Err(Error::coded(ErrorKind::Cancelled, msg!("flow.cancelled", "Cancelled: no transaction was sent.")));
+        return Err(Error::coded(
+            ErrorKind::Cancelled,
+            msg!("flow.cancelled", "Cancelled: no transaction was sent. A plan code works once: get a new one on the website to sign again."),
+        ));
     }
     Ok(())
 }
@@ -746,6 +761,7 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
     let signed = (|| -> Result<(chain::SignedTransaction, AccountState)> {
         not_cancelled(current)?;
         require_owner(Some(&material), &owner)?;
+        wait_for_earlier(current, &owner, log)?;
         let state = chain::account_state(rpc, &owner, constants)?;
         // Another platform's delegation is replaced only when the owner
         // confirmed replacing this very one (the chain is read again here).
@@ -774,7 +790,9 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
                 chain::FALLBACK_GAS_BASE + chain::FALLBACK_GAS_PER_RULE * plan.rules.len() as u64
             }
             VerifiedPlan::Restore(_) => chain::RESTORE_FALLBACK_GAS + chain::AUTHORIZATION_GAS,
-            // The cut writes five routes and the configuration (about 420k on mainnet).
+            // The cut writes five routes and the configuration (about 420k on
+            // mainnet); turning it on may connect the account in the same transaction.
+            VerifiedPlan::TopUp(_) if authorization.is_some() => 700_000 + chain::AUTHORIZATION_GAS,
             VerifiedPlan::TopUp(_) => 700_000,
             _ if authorization.is_some() => chain::REVOKE_FALLBACK_GAS + chain::AUTHORIZATION_GAS,
             _ => chain::REVOKE_FALLBACK_GAS,
@@ -815,6 +833,33 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
     })()
     .map_err(|error| wrapped(error, with_transaction(&tx_hash)))?;
     Ok(Sent { tx_hash, tx_type, receipt, from_v1, replaced })
+}
+
+/// Polls while an earlier transaction of the account waits to be mined.
+const EARLIER_POLLS: u32 = 15;
+
+/// Wait (about 30 s) for an earlier transaction of the account still in the
+/// node's pool to be mined, then refuse: the node would refuse a second
+/// waiting transaction from a delegated account, and signing another plan
+/// over it helps nothing (the website picks the earlier one up).
+fn wait_for_earlier(current: &Session, owner: &Address, log: Log) -> Result<()> {
+    let mut told = false;
+    for attempt in 0..=EARLIER_POLLS {
+        let (latest, pending) = chain::nonces(&current.rpc, owner)?;
+        if pending <= latest {
+            return Ok(());
+        }
+        if attempt == EARLIER_POLLS {
+            return Err(Error::coded(ErrorKind::Flow, chain::earlier_waiting(latest)));
+        }
+        if !told {
+            log(&msg!("log.waitingEarlier", "An earlier transaction of this account is still waiting to be mined; waiting for it first ..."));
+            told = true;
+        }
+        not_cancelled(current)?;
+        std::thread::sleep(current.polling.interval);
+    }
+    Ok(())
 }
 
 /// Tell the website the transaction hash (it verifies it on chain itself).
@@ -1101,12 +1146,19 @@ fn execute_top_up(current: &Session, plan: &crate::topup::TopUpPlan, material: K
         material.wipe();
         return Err(as_flow(error));
     }
-    let sent = send(current, material, log, false)?;
-    let after = crate::topup::read_chain(&current.rpc, &plan.owner, &current.constants)
-        .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
+    // Turning it on or changing it connects an account not connected yet
+    // (the same type-4 delegation as a grant); turning it off never does.
+    let sent = send(current, material, log, plan.action != crate::topup::TopUpAction::Off)?;
+    let (after, kind) = (|| -> Result<(crate::topup::TopUpChain, AccountKind)> {
+        let after = crate::topup::read_chain(&current.rpc, &plan.owner, &current.constants)?;
+        let (kind, _) = chain::delegation_of(&current.rpc, &plan.owner, &current.constants)?;
+        Ok((after, kind))
+    })()
+    .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
     let applied = match &plan.config {
         Some(config) => {
-            after.routed == crate::topup::SELECTORS.len()
+            kind == AccountKind::V2
+                && after.routed == crate::topup::SELECTORS.len()
                 && after.gas_wallet == Some(config.gas_wallet)
                 && after.total_cap == config.total_cap
         }
@@ -1125,6 +1177,11 @@ fn execute_top_up(current: &Session, plan: &crate::topup::TopUpPlan, material: K
     let block = receipt_number(&sent.receipt, "blockNumber");
     log(&match plan.action {
         crate::topup::TopUpAction::Off => msg!("log.confirmedTopUpOff", "Confirmed in block {block}: auto top-up is off.", block = block),
+        _ if sent.tx_type == 4 => msg!(
+            "log.confirmedTopUpConnected",
+            "Confirmed in block {block}: the account is connected to Anubis Automation and auto top-up is on with the limits shown, verified on chain.",
+            block = block
+        ),
         _ => msg!("log.confirmedTopUp", "Confirmed in block {block}: auto top-up is on with the limits shown, verified on chain.", block = block),
     });
     let (reported, report_message) = report(current, &sent.tx_hash, log);

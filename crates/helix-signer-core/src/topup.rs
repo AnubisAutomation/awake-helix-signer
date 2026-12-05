@@ -55,6 +55,9 @@ pub const DIAMOND_CUT: &str = "diamondCut((address,uint8,bytes4[])[],address,byt
 pub const FACET_ADDRESS: &str = "facetAddress(bytes4)";
 /// ERC-7201 slot of the facet's configuration ("awake.helix.7702.autotopup.v2").
 pub const STORAGE_SLOT: &str = "0x09ceee37686bdbae6fdd07693bfd4ff3bee7d787f8fab3c3ef52998526c1da00";
+/// Namespace of the Helix Diamond's own storage (``Helix7702Diamond``): its
+/// first field maps each selector the account changed to its facet.
+pub const DIAMOND_STORAGE: &str = "awake.helix.7702.diamond.storage.v1";
 /// Top-ups the facet remembers: at most this many in any 7 days.
 pub const HISTORY: u64 = 8;
 /// Platform fees a gas wallet may hold before they are swept (50 DAI): the
@@ -612,6 +615,24 @@ fn call_owner(rpc: &Rpc, owner: &Address, data: &[u8]) -> Result<Vec<u8>> {
     hex::decode(answer.trim_start_matches("0x")).map_err(|_| Error::network("Malformed eth_call answer."))
 }
 
+/// Storage slot of the Diamond's ``overrideFacet[selector]`` in an account.
+pub fn route_slot(signature: &str) -> [u8; 32] {
+    let mut preimage = [0u8; 64];
+    preimage[..4].copy_from_slice(&selector_bytes(signature));
+    preimage[32..].copy_from_slice(&keccak(DIAMOND_STORAGE.as_bytes()));
+    keccak(&preimage)
+}
+
+/// The facet an account's storage routes a selector to, read straight from
+/// storage: for an account not delegated to the version 2 Diamond now (no
+/// code runs there), whose routes outlive the delegation and act again once
+/// it is connected again.
+fn stored_route(rpc: &Rpc, owner: &Address, signature: &str) -> Result<Address> {
+    let raw = py_str(&rpc.call("eth_getStorageAt", json!([owner.to_checksum(), hex0x(&route_slot(signature)), "latest"]))?);
+    let word = quantity(&json!(if raw == "0x" { "0x0".to_string() } else { raw }))?.to_be_bytes::<32>();
+    Ok(address_of(&word[12..32]))
+}
+
 fn routed_to(rpc: &Rpc, owner: &Address, signature: &str) -> Result<Address> {
     let mut call = selector_bytes(FACET_ADDRESS).to_vec();
     let mut padded = [0u8; 32];
@@ -632,9 +653,11 @@ fn routed_to(rpc: &Rpc, owner: &Address, signature: &str) -> Result<Address> {
 /// configuration in its storage (readable even before the facet is added) and,
 /// with the facet added, what each window has used.
 pub fn read_chain(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<TopUpChain> {
+    let (kind, _) = crate::chain::delegation_of(rpc, owner, constants)?;
     let mut routed = 0;
     for signature in SELECTORS {
-        if routed_to(rpc, owner, signature)? == constants.auto_top_up {
+        let facet = if kind == AccountKind::V2 { routed_to(rpc, owner, signature)? } else { stored_route(rpc, owner, signature)? };
+        if facet == constants.auto_top_up {
             routed += 1;
         }
     }
@@ -659,7 +682,7 @@ pub fn read_chain(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<T
         sent: high(&totals),
         ..TopUpChain::default()
     };
-    if routed == SELECTORS.len() {
+    if routed == SELECTORS.len() && kind == AccountKind::V2 {
         let used = call_owner(rpc, owner, &selector_bytes("autoTopUpUsed()"))?;
         if used.len() >= 96 {
             chain.used_day = u128::from_be_bytes(used[16..32].try_into().unwrap_or_default());
@@ -704,14 +727,24 @@ pub fn check_facet(rpc: &Rpc, constants: &Constants) -> Result<()> {
     Ok(())
 }
 
+/// Whether signing the plan also connects the account: delegates it to the
+/// version 2 Diamond in the same type-4 transaction (on or change only).
+pub fn connects(plan: &TopUpPlan, state: &AccountState) -> bool {
+    plan.action != TopUpAction::Off && state.needs_authorization(true)
+}
+
 /// Refuse what the account's current state would make revert or mislead.
+/// Turning auto top-up on (or changing it) on an account not connected yet
+/// connects it in the same transaction: a plain account, one on the version
+/// 1 Diamond, or one on another platform's contract once the owner confirmed
+/// replacing it (signing checks that). Turning it off needs the connection.
 pub fn check_against_chain(plan: &TopUpPlan, state: &AccountState, chain: &TopUpChain) -> Result<()> {
-    if state.kind != AccountKind::V2 {
+    if state.kind == AccountKind::Contract || (plan.action == TopUpAction::Off && state.kind != AccountKind::V2) {
         return Err(Error::coded(
             ErrorKind::Flow,
             crate::msg!(
                 "topup.notConnected",
-                "Auto top-up works on an account connected to Anubis Automation (version 2). Authorize a bot first, then turn auto top-up on."
+                "This account is not connected to Anubis Automation now, so its auto top-up does not run; it would act again once the account is connected again. Connect it first (authorize a bot or restore the connection on the website), then turn auto top-up off."
             ),
         ));
     }

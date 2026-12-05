@@ -392,9 +392,54 @@ pub fn sign_transaction(
     Ok(SignedTransaction { raw: hex0x(&raw), hash: hex0x(&hash), tx_type: transaction.tx_type() })
 }
 
-/// Send the signed transaction; the node must return the same hash.
+/// The account's mined and pending nonces (``latest``, ``pending``). A
+/// pending nonce above the mined one: a transaction from the account still
+/// waits in the node's pool.
+pub fn nonces(rpc: &Rpc, owner: &Address) -> Result<(u64, u64)> {
+    let owner_text = owner.to_checksum();
+    let latest = quantity_u64(&rpc.call("eth_getTransactionCount", json!([owner_text, "latest"]))?)?;
+    let pending = quantity_u64(&rpc.call("eth_getTransactionCount", json!([owner_text, "pending"]))?)?;
+    Ok((latest, pending))
+}
+
+/// Nothing is signed while an earlier transaction of the account waits to be
+/// mined: nodes accept one waiting transaction from an EIP-7702 account (and
+/// from one whose authorization waits), so a second one would be refused.
+pub fn earlier_waiting(nonce: u64) -> Message {
+    crate::msg!(
+        "chain.earlierWaiting",
+        "Nothing was signed: this account still has an earlier transaction waiting to be mined (nonce {nonce}), and the network takes only one waiting transaction at a time from an account connected to Anubis Automation. Wait until it is mined, usually a few minutes; if it was an earlier signing, the website picks it up by itself. Do not get a new plan code meanwhile; check the account on https://browser.anubispace.org.",
+        nonce = nonce
+    )
+}
+
+/// The node's refusal of a second waiting transaction from an EIP-7702
+/// account (go-ethereum ``ErrInflightTxLimitReached``).
+fn in_flight_refusal(error: &Error) -> bool {
+    error.kind() == ErrorKind::Network && error.message().to_lowercase().contains("in-flight transaction limit")
+}
+
+/// Send the signed transaction; the node must return the same hash. A node
+/// that already holds this very transaction is waited on; its refusal of a
+/// second waiting transaction from a delegated account says so (it is not a
+/// network failure, and nothing was sent).
 pub fn broadcast(rpc: &Rpc, raw: &str, expected_hash: &str) -> Result<String> {
-    let sent = py_str(&rpc.call("eth_sendRawTransaction", json!([raw]))?).to_lowercase();
+    let sent = match rpc.call("eth_sendRawTransaction", json!([raw])) {
+        Ok(sent) => py_str(&sent).to_lowercase(),
+        Err(error) if error.kind() == ErrorKind::Network && error.message().to_lowercase().contains("already known") => {
+            return Ok(expected_hash.to_lowercase())
+        }
+        Err(error) if in_flight_refusal(&error) => {
+            return Err(Error::coded(
+                ErrorKind::Flow,
+                crate::msg!(
+                    "chain.inFlight",
+                    "The network refused the transaction, so nothing was sent: this account already has a transaction waiting to be mined, and an account connected to Anubis Automation may have only one at a time. Wait until the earlier one is mined, usually a few minutes; if it was an earlier signing, the website picks it up by itself. Do not get a new plan code meanwhile."
+                ),
+            ))
+        }
+        Err(error) => return Err(error),
+    };
     if sent != expected_hash.to_lowercase() {
         return Err(Error::chain(format!("The RPC returned hash {sent}, expected {expected_hash}.")));
     }
@@ -469,7 +514,7 @@ pub fn wait_receipt_until(rpc: &Rpc, tx_hash: &str, polling: Polling, cancel: &C
                 ErrorKind::Chain,
                 crate::msg!(
                     "chain.notMined",
-                    "Transaction {tx} is not mined after {seconds} s. Check it on https://browser.anubispace.org before trying again.",
+                    "Transaction {tx} was sent but is not mined after {seconds} s. It may still be mined later, and the website then picks it up by itself: do not sign again with a new plan code meanwhile. Check it on https://browser.anubispace.org.",
                     tx = tx_hash,
                     seconds = polling.timeout.as_secs()
                 ),

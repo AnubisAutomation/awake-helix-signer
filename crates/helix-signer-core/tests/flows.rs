@@ -1381,9 +1381,164 @@ fn a_top_up_plan_that_hides_anything_or_names_another_recipient_is_refused() {
 }
 
 #[test]
-fn auto_top_up_needs_an_account_connected_to_anubis_automation() {
+fn a_plain_account_is_connected_and_gets_auto_top_up_in_one_type4_transaction() {
     let world = world();
+    let config = limits();
+    world.serve(top_up_plan(&world.owner, "enable", Some(&config), &attestor()));
+    let session = world.prepare().unwrap();
+    assert!(session.connects());
+    assert_eq!(session.foreign_delegation(), None);
+    let summary = session.summary.top_up.as_ref().unwrap();
+    assert!(summary.connects && summary.moves_from.is_none() && summary.replaces.is_none());
+    assert_eq!(summary.delegate, Address::constant(c::IMPLEMENTATION));
+    let text = session.summary_text();
+    assert!(text.contains("connect the account to Anubis Automation (delegate it to the version 2 Helix Diamond), then add the reviewed auto top-up facet"), "{text}");
+    assert!(text.contains("connects the account to Anubis Automation"), "{text}");
+    assert_eq!(serde_json::to_value(&session.summary).unwrap()["topUp"]["connects"], true);
+    let (lines, log) = lines();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &log).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    assert!(outcome.reported);
+    let sent = world.sent();
+    assert_eq!((sent.len(), sent[0].nonce, sent[0].to), (1, 3, world.owner));
+    // The owner's authorization for the version 2 Diamond at nonce + 1, then the cut itself.
+    assert_eq!(sent[0].authorities, vec![(world.owner, 4, Address::constant(c::IMPLEMENTATION))]);
+    assert_eq!(
+        hex::encode(&sent[0].data),
+        hex::encode(helix_signer_core::topup::enable_calldata(&Address::constant(helix_signer_core::topup::FACET), &config))
+    );
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+    assert!(state.top_up[&world.owner].routed && state.top_up[&world.owner].gas_wallet == config.gas_wallet);
+    drop(state);
+    assert!(lines.lock().unwrap().iter().any(|line| line.code == "log.confirmedTopUpConnected"));
+}
+
+#[test]
+fn a_version_1_account_moves_to_version_2_when_auto_top_up_is_turned_on() {
+    let world = world();
+    world.fake.delegate(&world.owner, c::IMPLEMENTATION_V1);
     world.serve(top_up_plan(&world.owner, "enable", Some(&limits()), &attestor()));
+    let session = world.prepare().unwrap();
+    assert!(session.connects());
+    assert_eq!(session.summary.top_up.as_ref().unwrap().moves_from, Some(Address::constant(c::IMPLEMENTATION_V1)));
+    assert!(session.summary_text().contains("Moves from:"), "{}", session.summary_text());
+    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+    assert!(state.top_up[&world.owner].routed);
+}
+
+#[test]
+fn auto_top_up_over_another_platform_s_delegation_needs_the_owner_s_confirmation() {
+    let world = world();
+    world.fake.delegate(&world.owner, FOREIGN);
+    world.serve(top_up_plan(&world.owner, "enable", Some(&limits()), &attestor()));
+    let mut session = world.prepare().unwrap();
+    assert_eq!(session.foreign_delegation(), Some(FOREIGN));
+    assert_eq!(session.summary.top_up.as_ref().unwrap().replaces.as_deref(), Some(FOREIGN));
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!((error.kind(), error.msg().code), (ErrorKind::Flow, "chain.otherDelegationReplace"), "{error}");
+    assert!(world.sent().is_empty());
+    session.confirm_replace_foreign();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    assert_eq!(world.fake.state.lock().unwrap().code[&world.owner], delegation(c::IMPLEMENTATION));
+}
+
+#[test]
+fn auto_top_up_kept_from_an_earlier_connection_is_changed_not_added_again() {
+    // Turned off, then the account lost its delegation: the routes stay in its storage.
+    let world = world();
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, FakeTopUp { routed: true, sent: 20 * WAD, ..FakeTopUp::default() });
+    let config = limits();
+    world.serve(top_up_plan(&world.owner, "enable", Some(&config), &attestor()));
     let error = world.prepare().unwrap_err();
-    assert!(error.message().contains("Authorize a bot first"), "{}", error.message());
+    assert!(error.message().contains("already added"), "{}", error.message());
+    // Turning it on again is a change naming a total (the routes are kept).
+    let mut plan = top_up_plan(&world.owner, "update", Some(&config), &attestor());
+    plan["config"]["totalCap"] = json!(config.total_cap.to_string());
+    again(&world, plan);
+    let session = world.prepare().unwrap();
+    assert!(session.connects());
+    assert!(session.summary_text().contains("connect the account to Anubis Automation again"), "{}", session.summary_text());
+    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    let state = world.fake.state.lock().unwrap();
+    assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+    assert_eq!((state.top_up[&world.owner].gas_wallet, state.top_up[&world.owner].sent), (config.gas_wallet, 20 * WAD));
+}
+
+#[test]
+fn turning_auto_top_up_off_needs_the_connection() {
+    let world = world();
+    world.fake.state.lock().unwrap().top_up.insert(world.owner, on_chain(&limits(), 0));
+    world.serve(top_up_plan(&world.owner, "off", None, &attestor()));
+    let error = world.prepare().unwrap_err();
+    assert_eq!(error.msg().code, "topup.notConnected", "{error}");
+    assert!(world.sent().is_empty());
+}
+
+// ------------------------------------------- an earlier transaction waiting
+
+#[test]
+fn an_earlier_transaction_still_waiting_is_awaited_before_signing() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    world.fake.state.lock().unwrap().waiting.insert(world.owner, 3);
+    let (lines, log) = lines();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &log).unwrap();
+    assert_eq!(outcome.tx_type, 4);
+    assert_eq!(world.sent()[0].nonce, 3);
+    assert!(lines.lock().unwrap().iter().any(|line| line.code == "log.waitingEarlier"));
+}
+
+#[test]
+fn an_earlier_transaction_that_keeps_waiting_signs_nothing_and_says_why() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    world.fake.state.lock().unwrap().waiting.insert(world.owner, 1000);
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!((error.kind(), error.msg().code), (ErrorKind::Flow, "chain.earlierWaiting"), "{error}");
+    assert_eq!(error.msg().param("nonce"), Some("3"));
+    assert!(error.message().contains("Do not get a new plan code"), "{}", error.message());
+    assert!(world.sent().is_empty());
+}
+
+#[test]
+fn the_node_s_one_waiting_transaction_rule_is_explained_not_called_a_network_failure() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    world.fake.state.lock().unwrap().send_error = Some("in-flight transaction limit reached for delegated accounts".into());
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!((error.kind(), error.msg().code), (ErrorKind::Flow, "chain.inFlight"), "{error}");
+    assert!(error.message().contains("nothing was sent"), "{}", error.message());
+    assert!(world.fake.state.lock().unwrap().reports.is_empty());
+}
+
+#[test]
+fn a_transaction_the_node_already_holds_is_waited_for() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let session = world.prepare().unwrap();
+    world.fake.state.lock().unwrap().send_error = Some("already known".into());
+    let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+    assert_eq!(outcome.tx_hash, helix_signer_core::address::hex0x(&helix_signer_core::address::keccak(&world.sent()[0].raw)));
+    assert!(outcome.reported);
+}
+
+#[test]
+fn a_receipt_that_never_comes_says_the_transaction_may_still_be_mined() {
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    let mut session = world.prepare().unwrap();
+    session.polling = Polling { timeout: Duration::from_millis(50), interval: Duration::from_millis(10) };
+    world.fake.state.lock().unwrap().hold_receipts = true;
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert!(error.message().contains("may still be mined later"), "{}", error.message());
+    assert!(error.message().contains("do not sign again with a new plan code"), "{}", error.message());
 }

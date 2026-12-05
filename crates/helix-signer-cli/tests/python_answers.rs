@@ -39,6 +39,10 @@
 //! purpose: the grant with 0 calls names the new maximum, the grant ending 90
 //! days and a second from now verifies, and the three constants hashes (they
 //! hash `maxValiditySeconds` and `maxCalls`).
+//!
+//! Signer 0.9.0 (auto top-up) changed the three constants hashes on purpose:
+//! they hash the pinned auto top-up facet and its code hash. The recording
+//! was rewritten for them in 0.9.1 (0.9.0 shipped without it).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

@@ -128,7 +128,13 @@ export function summaryLines(summary: Summary): SummaryLine[] {
   }
   const topUp = summary.topUp;
   if (topUp) {
-    line("summary.transaction", { transaction: t(`summary.tx.topUp.${topUp.action}`) });
+    const connect = topUp.connects && topUp.action !== "off" ? `summary.tx.topUp.${topUp.action}Connect` : `summary.tx.topUp.${topUp.action}`;
+    line("summary.transaction", { transaction: t(connect) });
+    if (topUp.connects && topUp.delegate) {
+      line("summary.topUp.delegate", { delegate: topUp.delegate });
+      if (topUp.movesFrom) line("summary.movesFrom", { delegate: topUp.movesFrom });
+      if (topUp.replaces) line("summary.replaces", { target: topUp.replaces }, true);
+    }
     line(topUp.codeHashVerified ? "summary.topUp.facetVerified" : "summary.topUp.facet", { facet: topUp.facet });
     const config = topUp.config;
     if (config) {
@@ -249,7 +255,11 @@ export function plainSummary(summary: Summary): PlainSummary {
       fact("plain.label.topUpTotal", t("plain.topUpTotal", { room: daiOf(topUp.room), sent: daiOf(topUp.current.sent) }), false),
       fact("plain.label.until", formatWhen(config.validUntil), false),
     ];
-    return { warnings, facts, rules: [], note: t("summary.topUp.worst", { daily: daiOf(config.dailyCap), weekly: daiOf(config.weeklyCap), room: daiOf(topUp.room) }) };
+    const worst = t("summary.topUp.worst", { daily: daiOf(config.dailyCap), weekly: daiOf(config.weeklyCap), room: daiOf(topUp.room) });
+    if (!topUp.connects || !topUp.delegate) return { warnings, facts, rules: [], note: worst };
+    // The same transaction connects the account first (like a restore).
+    facts.splice(1, 0, fact("plain.label.contract", `Anubis Automation · ${shortHex(topUp.delegate)}`));
+    return { warnings, facts, rules: [], note: `${t("plain.topUpConnects")} ${worst}` };
   }
   return { warnings, facts: [fact("plain.label.account", summary.owner)], rules: [], note: "" };
 }

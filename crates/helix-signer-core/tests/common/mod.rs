@@ -382,6 +382,12 @@ pub struct State {
     pub ignore_authorizations: bool,
     /// The install of this grant ID reverts (to test a bundle that stops half way).
     pub revert_grant: Option<String>,
+    /// An earlier transaction of the account waits in the pool for this many
+    /// more ``pending`` nonce reads (the pending nonce is one above the mined one).
+    pub waiting: HashMap<Address, u32>,
+    /// The next ``eth_sendRawTransaction`` answers this error ("already known":
+    /// the node holds the transaction, which is mined all the same).
+    pub send_error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -472,7 +478,18 @@ impl Fake {
             "eth_chainId" => Ok(json!(quantity(state.chain_id))),
             "eth_getCode" => Ok(json!(hex0x(state.code.get(&address(0)).map(Vec::as_slice).unwrap_or(&[])))),
             "eth_getBlockByNumber" => Ok(anubis_block(state.block, now())),
-            "eth_getTransactionCount" => Ok(json!(quantity(*state.nonces.get(&address(0)).unwrap_or(&0)))),
+            "eth_getTransactionCount" => {
+                let owner = address(0);
+                let nonce = *state.nonces.get(&owner).unwrap_or(&0);
+                let pending = params.get(1).and_then(Value::as_str) == Some("pending");
+                match state.waiting.get_mut(&owner) {
+                    Some(left) if pending && *left > 0 => {
+                        *left -= 1;
+                        Ok(json!(quantity(nonce + 1)))
+                    }
+                    _ => Ok(json!(quantity(nonce))),
+                }
+            }
             "eth_getBalance" => Ok(json!(format!("{:#x}", state.balances.get(&address(0)).copied().unwrap_or_default()))),
             "eth_gasPrice" => Ok(json!(quantity(12_000_000_000))),
             "eth_estimateGas" => {
@@ -492,6 +509,10 @@ impl Fake {
                 let slot = params[1].as_str().unwrap_or_default().to_lowercase();
                 let base = U256::from_str_radix(&helix_signer_core::topup::STORAGE_SLOT[2..], 16).unwrap();
                 if let Some(top_up) = state.top_up.get(&owner) {
+                    // The Diamond's own routes (overrideFacet), read for an account not delegated now.
+                    if top_up.routed && helix_signer_core::topup::SELECTORS.iter().any(|signature| hex0x(&helix_signer_core::topup::route_slot(signature)) == slot) {
+                        return Ok(json!(hex0x(&Address::constant(helix_signer_core::topup::FACET).word())));
+                    }
                     let pair = |high: u128, low: u128| {
                         let mut word = [0u8; 32];
                         word[..16].copy_from_slice(&high.to_be_bytes());
@@ -548,7 +569,14 @@ impl Fake {
             }
             "eth_sendRawTransaction" => {
                 let raw = hex::decode(params[0].as_str().unwrap_or_default().trim_start_matches("0x")).map_err(|e| e.to_string())?;
-                execute(&mut state, raw)
+                match state.send_error.take() {
+                    Some(error) if error == "already known" => {
+                        execute(&mut state, raw)?;
+                        Err(error)
+                    }
+                    Some(error) => Err(error),
+                    None => execute(&mut state, raw),
+                }
             }
             other => Err(format!("unsupported {other}")),
         }
@@ -638,10 +666,14 @@ fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
         logs.push(json!({"address": to.to_lower(), "topics": [c::policy_installed_topic(), grant, hex0x(&call.key.word())]}));
     } else if to == sender && delegated && data_hex.starts_with(&c::selector(helix_signer_core::topup::DIAMOND_CUT)) {
         // The canonical cut: the configuration is the last 7 words of the initializer.
+        // Adding routes the account already holds changes nothing (the Diamond
+        // reverts with InvalidCut; the signer never sends it).
         let configure = &data[data.len() - 256..data.len() - 28];
         let top_up = state.top_up.entry(to).or_default();
-        top_up.routed = true;
-        apply_configure(top_up, configure);
+        if !top_up.routed {
+            top_up.routed = true;
+            apply_configure(top_up, configure);
+        }
     } else if to == sender && delegated && data_hex.starts_with(&c::selector(helix_signer_core::topup::CONFIGURE)) {
         let top_up = state.top_up.entry(to).or_default();
         if top_up.routed {

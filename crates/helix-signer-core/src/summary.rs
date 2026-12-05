@@ -335,6 +335,16 @@ pub struct TopUpSummary {
     pub raises_weekly: bool,
     /// The weekly limit is more than 8 top-ups can send (8 per 7 days bind first).
     pub eight_bound: bool,
+    /// One type-4 transaction that also connects the account: delegates it
+    /// to the version 2 Diamond (``delegate``) first.
+    pub connects: bool,
+    /// The pinned version 2 Diamond the account uses afterwards.
+    pub delegate: Address,
+    /// The version 1 Diamond the account moves from (its grants are kept), or None.
+    pub moves_from: Option<Address>,
+    /// Another platform's contract (lowercase) whose delegation this replaces
+    /// after the owner confirmed it, or None.
+    pub replaces: Option<String>,
 }
 
 fn u256_decimal<S: serde::Serializer>(value: &U256, serializer: S) -> std::result::Result<S::Ok, S::Error> {
@@ -507,11 +517,21 @@ impl Summary {
 }
 
 fn top_up_lines(top_up: &TopUpSummary, balance: &str) -> Vec<String> {
-    let mut lines = vec![format!(
+    let mut lines = Vec::new();
+    if top_up.connects {
+        lines.push(format!("Delegate:    {} (Helix7702 Diamond version 2, pinned; connects the account to Anubis Automation)", top_up.delegate));
+        if let Some(from) = &top_up.moves_from {
+            lines.push(format!("Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"));
+        }
+        if let Some(foreign) = &top_up.replaces {
+            lines.push(format!("Replaces:    {foreign} (another platform's contract; its features on Anubis Chain stop for this wallet)"));
+        }
+    }
+    lines.push(format!(
         "Contract:    {} (auto top-up facet, pinned{}",
         top_up.facet,
         if top_up.code_hash_verified { ", code hash verified)" } else { ")" }
-    )];
+    ));
     let sent = dai(&U256::from(top_up.current.sent));
     match &top_up.config {
         Some(config) => {
@@ -552,7 +572,10 @@ pub fn top_up_summary(
 ) -> Summary {
     use crate::topup::{TopUpAction, TopUpSource};
     let mut summary = base(PlanKind::TopUp, plan.owner, state, api, rpc_url, constants);
+    let connects = crate::topup::connects(plan, state);
     summary.transaction = match plan.action {
+        TopUpAction::Enable if connects => "ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation (delegate it to the version 2 Helix Diamond), then add the reviewed auto top-up facet and set its limits (one diamondCut)".into(),
+        TopUpAction::Update if connects => "ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation again (delegate it to the version 2 Helix Diamond), then set the auto top-up limits".into(),
         TopUpAction::Enable => "ordinary self-call adding the reviewed auto top-up facet to this account and setting its limits (one diamondCut)".into(),
         TopUpAction::Update => "ordinary self-call changing the auto top-up limits".into(),
         TopUpAction::Off => "ordinary self-call turning the auto top-up off".into(),
@@ -574,6 +597,10 @@ pub fn top_up_summary(
             .as_ref()
             .map(|config| U256::from(config.weekly_cap) > U256::from(config.amount) * U256::from(crate::topup::HISTORY))
             .unwrap_or(false),
+        connects,
+        delegate: constants.implementation,
+        moves_from: (connects && state.kind == AccountKind::V1).then_some(constants.implementation_v1),
+        replaces: if connects { state.foreign().map(str::to_string) } else { None },
     });
     summary
 }

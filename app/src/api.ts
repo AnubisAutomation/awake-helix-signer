@@ -161,6 +161,14 @@ export interface TopUpSummary {
   raisesWeekly: boolean;
   /** The weekly limit is more than 8 top-ups can send. */
   eightBound: boolean;
+  /** One type-4 transaction that also connects the account (delegates it to `delegate`). */
+  connects?: boolean;
+  /** The pinned version 2 Diamond the account uses afterwards. */
+  delegate?: string;
+  /** The version 1 Diamond the account moves from (its grants are kept). */
+  movesFrom?: string | null;
+  /** Another platform's contract whose delegation this replaces (after the box is ticked). */
+  replaces?: string | null;
 }
 
 export interface Summary {

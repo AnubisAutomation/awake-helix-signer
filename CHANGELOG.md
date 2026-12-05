@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.1 (test build, 2026-12-05; not a GitHub release)
+
+- **Auto top-up can come first.** An account not connected to Anubis
+  Automation yet (no delegation, or the version 1 Diamond) is connected in
+  the same signature that turns auto top-up on: one type-4 transaction
+  delegates it to the version 2 Diamond, then adds the facet. An account on
+  another platform's contract is handled like a grant: the app shows the
+  replacement and signs only after the box is ticked. An account that kept
+  its auto top-up from an earlier connection is changed, not added again
+  (its routes are read from storage). Turning it off still needs the
+  connection.
+- **One waiting transaction at a time.** Before signing, the app checks
+  that the account has no earlier transaction still waiting in the pool
+  (pending nonce above the mined one): it waits about 30 seconds, then says
+  so instead of signing; nodes accept only one waiting transaction from a
+  delegated account. The node's own refusal ("in-flight transaction limit
+  reached for delegated accounts") is explained the same way instead of
+  being shown as a network failure, and a transaction the node already
+  holds ("already known") is waited for.
+- **Clearer texts.** A receipt that does not come within 5 minutes says the
+  transaction may still be mined and the website then picks it up, so not
+  to sign again with a new plan code; a cancelled signing says a plan code
+  works once.
+
 ## 0.9.0 (test build, 2026-12-05; not a GitHub release)
 
 - **Auto top-up of the gas wallet** (a new plan kind, `topup`). When the gas
