@@ -25,8 +25,14 @@ use crate::pyfmt::py_str;
 pub const CHAIN_ID: u64 = 6714;
 /// Default RPC.
 pub const DEFAULT_RPC: &str = "https://rpc.anubispace.org";
-/// Official website API.
+/// The official website: the domain of its sign-in message, the ``api`` of
+/// its links and what the app calls "official".
 pub const DEFAULT_API: &str = "https://anubis.sivilization.com";
+/// The official website's API host. Since 2026-12-08 the main domain serves
+/// static files and forwards ``/api`` here only for apps up to 0.9.1; the
+/// app calls this host directly (0.9.2) and still names the official site in
+/// its ``Origin`` header and sign-in check, as the website's own pages do.
+pub const OFFICIAL_API_HOST: &str = "https://anubis-api.sivilization.com";
 /// Native gas token symbol.
 pub const GAS_SYMBOL: &str = "DAI";
 

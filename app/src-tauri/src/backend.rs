@@ -364,13 +364,6 @@ fn listing_view(listing: &core::Listing) -> ListingView {
     }
 }
 
-fn origin(url: &str) -> String {
-    let rest = url.split("://").nth(1).unwrap_or(url);
-    let host = rest.split('/').next().unwrap_or(rest);
-    let scheme = url.split("://").next().unwrap_or("https");
-    format!("{}://{}", scheme.to_ascii_lowercase(), host.to_ascii_lowercase())
-}
-
 impl Core for RealCore {
     type Key = core::KeyMaterial;
     type Session = core::Session;
@@ -389,7 +382,7 @@ impl Core for RealCore {
         self.constants.chain_id
     }
     fn official(&self, api: &str) -> bool {
-        origin(api) == origin(core::DEFAULT_API)
+        core::is_official(api)
     }
 
     fn parse_link(&self, url: &str) -> Result<LinkInfo, CommandError> {

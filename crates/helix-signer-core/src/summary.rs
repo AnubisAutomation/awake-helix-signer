@@ -390,7 +390,7 @@ pub struct Summary {
 }
 
 fn is_official(api: &str) -> bool {
-    api.trim_end_matches('/') == c::DEFAULT_API
+    crate::links::is_official(api)
 }
 
 impl Summary {

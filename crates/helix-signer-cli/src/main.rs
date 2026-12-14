@@ -630,7 +630,7 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 fn run_grants(list: bool, grant: Option<&str>, all: bool, api: &str, key: &KeyOptions, console: &Console, transport: &Transport) -> Result<u8> {
     let constants = flow::load_constants(key.dev_constants.as_deref(), &key.rpc)?;
     let site = Website::new(api, transport.website.clone()).map_err(|error| error.into_kind(ErrorKind::Flow))?;
-    if api.trim_end_matches('/') != c::DEFAULT_API {
+    if !helix_signer_core::is_official(api) {
         console.out(&format!("Website: {api}   <-- NOT the official site; continue only if you trust it"));
     }
     let mut material = load(key, console)?;

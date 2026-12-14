@@ -40,7 +40,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use address::Address;
 pub use chain::{AccountKind, AccountState, Cancel};
-pub use constants::{production, Constants, GrantKind, CHAIN_ID, DEFAULT_API, DEFAULT_RPC};
+pub use constants::{production, Constants, GrantKind, CHAIN_ID, DEFAULT_API, DEFAULT_RPC, OFFICIAL_API_HOST};
 pub use custom::{CustomizeRequest, RuleChange};
 pub use error::{Error, ErrorKind, Result};
 pub use flow::{
@@ -48,7 +48,7 @@ pub use flow::{
     prepare_restore, prepare_revoke, prepare_sign, register_push, Confirmer, Outcome, RevokeSource, Session, VerifiedPlan,
 };
 pub use keys::{create_keystore, derivation_path, keystore_json, load_key, Kdf, KeyMaterial, KeySource, Prompter, MNEMONIC_WARNING};
-pub use links::{parse_link, Link, LinkAction};
+pub use links::{is_official, parse_link, Link, LinkAction};
 pub use message::{Message, Param, SiteText};
 pub use net::{HttpClient, HttpRequest, HttpResponse, Transport, TransportError};
 pub use ping::{send_ping, PingResult};

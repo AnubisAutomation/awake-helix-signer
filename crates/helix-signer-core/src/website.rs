@@ -27,6 +27,7 @@ use serde_json::{json, Map, Value};
 use crate::address::Address;
 use crate::error::{Error, ErrorKind, Result};
 use crate::keys::KeyMaterial;
+use crate::links::{request_base, website_of};
 use crate::message::Message;
 use crate::net::{
     error_body, is_loopback, json_object, origin, urlsplit, user_agent, validate_url, Failure, HttpClient, HttpRequest, TransportError, CONNECT_TIMEOUT,
@@ -381,7 +382,10 @@ struct State {
 
 /// A logged-in conversation with one website API.
 pub struct Website {
+    /// The website (sign-in domain, ``Origin``, what is shown).
     api: String,
+    /// Where requests go (``links::request_base``).
+    base: String,
     client: Arc<dyn HttpClient>,
     state: Mutex<State>,
     retry_pause: Duration,
@@ -414,11 +418,13 @@ fn parse_set_cookie(value: &str) -> Vec<(String, String)> {
 }
 
 impl Website {
-    /// Validate the API base.
+    /// Validate the API base. The official website is called on its API host
+    /// (``OFFICIAL_API_HOST``), still as the official website.
     pub fn new(api: &str, client: Arc<dyn HttpClient>) -> Result<Website> {
-        let api = validate_url(api, "Website API")?;
+        let api = website_of(&validate_url(api, "Website API")?);
+        let base = request_base(&api);
         let origin = origin(&api);
-        Ok(Website { api, client, state: Mutex::new(State { owner: None, cookies: Vec::new(), origin }), retry_pause: RETRY_PAUSE })
+        Ok(Website { api, base, client, state: Mutex::new(State { owner: None, cookies: Vec::new(), origin }), retry_pause: RETRY_PAUSE })
     }
 
     /// Another pause before a GET is sent again (tests use zero).
@@ -427,7 +433,7 @@ impl Website {
         self
     }
 
-    /// Validated API base.
+    /// The website (the official one even when called on its API host).
     pub fn api(&self) -> &str {
         &self.api
     }
@@ -504,7 +510,7 @@ impl Website {
         }
         let request = HttpRequest {
             method: method.to_string(),
-            url: format!("{}{path}", self.api),
+            url: format!("{}{path}", self.base),
             headers,
             body: data,
             connect_timeout: CONNECT_TIMEOUT,
@@ -779,7 +785,7 @@ mod tests {
         for (what, first) in cases {
             let script = Script::new(vec![first, listed.clone()]);
             assert!(site(&script).grants().is_ok(), "{what}");
-            assert_eq!(script.sent(), ["GET https://anubis.sivilization.com/api/grants"; 2], "{what}");
+            assert_eq!(script.sent(), ["GET https://anubis-api.sivilization.com/api/grants"; 2], "{what}");
         }
         // Busy twice: exactly one retry, then the busy message.
         let script = Script::new(vec![no_answer()]);
@@ -852,14 +858,14 @@ mod tests {
             }
             assert!(error.message().starts_with("Signing in to the website failed. "), "{error}");
             // The GET of the CSRF cookie is retried only when busy; nothing is posted.
-            assert_eq!(script.sent(), vec!["GET https://anubis.sivilization.com/api/csrf"; if cause == BUSY { 2 } else { 1 }]);
+            assert_eq!(script.sent(), vec!["GET https://anubis-api.sivilization.com/api/csrf"; if cause == BUSY { 2 } else { 1 }]);
         }
         // The challenge is posted once even when the website is busy.
         let script = Script::new(vec![answer(200, json!({})), no_answer()]);
         let site = Website::new("https://anubis.sivilization.com", script.clone()).unwrap().with_retry_pause(Duration::ZERO);
         let error = site.login(&material, &|_| {}).unwrap_err();
         assert_eq!(error.msg().code, "login.failed");
-        assert_eq!(script.sent(), ["GET https://anubis.sivilization.com/api/csrf", "POST https://anubis.sivilization.com/api/auth/challenge"]);
+        assert_eq!(script.sent(), ["GET https://anubis-api.sivilization.com/api/csrf", "POST https://anubis-api.sivilization.com/api/auth/challenge"]);
         // A refusal is still a refusal.
         let script = Script::new(vec![answer(403, json!({"error": "x"}))]);
         let site = Website::new("https://anubis.sivilization.com", script.clone()).unwrap();
@@ -884,6 +890,52 @@ mod tests {
         assert_eq!(verified(json!({"account": null, "pendingAccount": format!("0x{}", "22".repeat(20))})), Err("login.otherAccount"));
         assert_eq!(verified(json!({"account": format!("0x{}", "22".repeat(20))})), Err("login.otherAccount"));
         assert_eq!(verified(json!({"account": owner.clone()})), Ok(owner.clone()));
+    }
+
+    /// Since 0.9.2 the official website is called on its API host, without the
+    /// main domain's forward; it is still signed in to and named as the website.
+    #[test]
+    fn the_official_website_is_called_on_its_api_host() {
+        let material = KeyMaterial::from_private_key(&"11".repeat(32)).unwrap();
+        let owner = material.address().to_lower();
+        let message = format!(
+            "anubis.sivilization.com wants you to sign in with your Ethereum account:\n{owner}\n\nx\n\nURI: https://anubis.sivilization.com\nVersion: 1\nChain ID: 6714\nNonce: 1"
+        );
+        for api in ["https://anubis.sivilization.com", "https://anubis-api.sivilization.com/"] {
+            let script = Script::new(vec![
+                answer(200, json!({"csrfToken": "t", "origin": "https://anubis.sivilization.com"})),
+                answer(200, json!({"message": message.clone()})),
+                answer(200, json!({"account": owner.clone()})),
+            ]);
+            let site = Website::new(api, script.clone()).unwrap();
+            assert_eq!(site.api(), "https://anubis.sivilization.com", "{api}");
+            assert_eq!(site.login(&material, &|_| {}).unwrap().to_lower(), owner);
+            assert_eq!(
+                script.sent(),
+                [
+                    "GET https://anubis-api.sivilization.com/api/csrf",
+                    "POST https://anubis-api.sivilization.com/api/auth/challenge",
+                    "POST https://anubis-api.sivilization.com/api/auth/verify",
+                ]
+            );
+            // Posts name the website, as its own pages do: the API trusts that Origin.
+            let origins: Vec<String> = script
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| request.method == "POST")
+                .map(|request| request.headers.iter().find(|(name, _)| name == "Origin").map(|(_, value)| value.clone()).unwrap_or_default())
+                .collect();
+            assert_eq!(origins, ["https://anubis.sivilization.com"; 2]);
+        }
+        // Any other site (one the user allowed) is called on itself.
+        let script = Script::new(vec![answer(200, json!({"owner": OWNER, "grants": []}))]);
+        let other = Website::new("https://a.example", script.clone()).unwrap();
+        other.state.lock().unwrap().owner = Some(Address::parse(OWNER).unwrap());
+        other.grants().unwrap();
+        assert_eq!(script.sent(), ["GET https://a.example/api/grants"]);
+        assert_eq!(other.api(), "https://a.example");
     }
 
     /// A real connection: a server that accepts and never answers is busy,

@@ -49,7 +49,8 @@ shown. Runnable examples of every call are in `tests/flows.rs` and
 pub const VERSION: &str;                         // "0.7.0"
 pub const CHAIN_ID: u64;                         // 6714
 pub const DEFAULT_RPC: &str;                     // https://rpc.anubispace.org
-pub const DEFAULT_API: &str;                     // https://anubis.sivilization.com
+pub const DEFAULT_API: &str;                     // https://anubis.sivilization.com (the official website)
+pub const OFFICIAL_API_HOST: &str;               // https://anubis-api.sivilization.com (its API; 0.9.2)
 pub fn production() -> Constants;                // pinned values; attestation address from
                                                  // attestation_address.txt at build time
 pub struct Constants {                           // Clone, Debug, PartialEq, Serialize
@@ -90,16 +91,23 @@ any case (like `eth_utils.is_address`), `to_checksum()`/`Display` give EIP-55,
 pub enum LinkAction { Sign, Revoke, Restore, Ping, Grants }   // as_str(); serializes "sign" | ...
 pub struct Link { pub action: LinkAction, pub token: String, pub api: String }
 pub fn parse_link(url: &str, allowed_apis: &[String], development: bool) -> Result<Link>;
+pub fn is_official(api: &str) -> bool;               // the official website or its API host
 pub mod links { pub const SCHEME: &str;              // "anubisauto": every link made uses it
     pub const LEGACY_SCHEME: &str;                    // "awakehelix" (signers before 0.7.0): accepted, never made
     pub const SCHEMES: [&str; 2];                     // both, the primary one first
-    pub fn has_scheme(text: &str) -> bool; }          // starts with one of SCHEMES and ":" (any case)
+    pub fn has_scheme(text: &str) -> bool;            // starts with one of SCHEMES and ":" (any case)
+    pub fn website_of(api: &str) -> String;           // the official API host stands for the official website
+    pub fn request_base(api: &str) -> String; }       // where requests go: the official website's API host, else itself
 ```
 
 Both schemes parse alike (old links and QR codes still open the app); any
 other scheme is refused (`link.notOurs`). The API origin must be the official
-site, one in `allowed_apis` (`--allow-api`), or loopback when `development` is
-set (dev constants); tokens match `^[A-Za-z0-9_-]{22,128}$`.
+site or its API host, one in `allowed_apis` (`--allow-api`), or loopback when
+`development` is set (dev constants); tokens match `^[A-Za-z0-9_-]{22,128}$`.
+A link naming the API host returns the official site in `Link::api`.
+`Website` calls the official site on `OFFICIAL_API_HOST` (since 0.9.2, without
+the main domain's forward) and still signs in to and names the official site:
+the sign-in message's domain and the `Origin` header are the website's.
 
 ## HTTP transport
 

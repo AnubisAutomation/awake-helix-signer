@@ -16,7 +16,7 @@
 
 use serde::Serialize;
 
-use crate::constants::DEFAULT_API;
+use crate::constants::{DEFAULT_API, OFFICIAL_API_HOST};
 use crate::error::{Error, ErrorKind, Result};
 use crate::net::{is_loopback, origin, parse_qs, urlsplit, validate_url};
 use crate::plan::{check_token, is_token};
@@ -26,6 +26,32 @@ use crate::pyfmt::str_repr;
 pub const SCHEME: &str = "anubisauto";
 /// The scheme of the signers before 0.7.0: still accepted, never generated.
 pub const LEGACY_SCHEME: &str = "awakehelix";
+/// Whether ``api`` is the official website or its API host.
+pub fn is_official(api: &str) -> bool {
+    let site = origin(api);
+    site == origin(DEFAULT_API) || site == origin(OFFICIAL_API_HOST)
+}
+
+/// The website ``api`` stands for: the official API host is the official
+/// website (its sign-in message names the website); any other is itself.
+pub fn website_of(api: &str) -> String {
+    if origin(api) == origin(OFFICIAL_API_HOST) {
+        DEFAULT_API.to_string()
+    } else {
+        api.to_string()
+    }
+}
+
+/// Where requests for ``api`` go: the official website's API host, any other
+/// site itself.
+pub fn request_base(api: &str) -> String {
+    if is_official(api) {
+        OFFICIAL_API_HOST.to_string()
+    } else {
+        api.to_string()
+    }
+}
+
 /// Every scheme a link may use, the primary one first.
 pub const SCHEMES: [&str; 2] = [SCHEME, LEGACY_SCHEME];
 
@@ -110,10 +136,9 @@ pub fn parse_link(url: &str, allowed_apis: &[String], development: bool) -> Resu
         }
     };
     let api = validate_url(&first("api").unwrap_or_else(|| DEFAULT_API.to_string()), "Website API")?;
-    let mut trusted = vec![origin(DEFAULT_API)];
-    trusted.extend(allowed_apis.iter().map(|item| origin(item)));
+    let trusted: Vec<String> = allowed_apis.iter().map(|item| origin(item)).collect();
     let site = origin(&api);
-    if !trusted.contains(&site) && !(development && is_loopback(&api)) {
+    if !is_official(&api) && !trusted.contains(&site) && !(development && is_loopback(&api)) {
         return Err(Error::coded(
             ErrorKind::Plan,
             crate::msg!(
@@ -124,7 +149,7 @@ pub fn parse_link(url: &str, allowed_apis: &[String], development: bool) -> Resu
             ),
         ));
     }
-    Ok(Link { action, token, api })
+    Ok(Link { action, token, api: website_of(&api) })
 }
 
 #[cfg(test)]
@@ -223,4 +248,23 @@ mod tests {
             assert!(!has_scheme(no), "{no}");
         }
     }
+
+    #[test]
+    fn the_official_api_host_is_the_official_website() {
+        for scheme in SCHEMES {
+            let link = parse_link(&format!("{scheme}://sign?plan={TOKEN}&api=https%3A%2F%2Fanubis-api.sivilization.com"), &[], false).unwrap();
+            assert_eq!(link.api, DEFAULT_API);
+            for api in ["https%3A%2F%2Fanubis-api.sivilization.com.evil.example", "https%3A%2F%2Fevil-anubis-api.sivilization.com"] {
+                let error = parse_link(&format!("{scheme}://sign?plan={TOKEN}&api={api}"), &[], false).unwrap_err();
+                assert_eq!(error.msg().code, "link.foreignSite", "{api}");
+            }
+            // Plain HTTP is refused before (a remote API must use HTTPS).
+            assert!(parse_link(&format!("{scheme}://sign?plan={TOKEN}&api=http%3A%2F%2Fanubis-api.sivilization.com"), &[], false).is_err());
+        }
+        assert!(is_official("https://anubis.sivilization.com/") && is_official("https://anubis-api.sivilization.com"));
+        assert!(!is_official("https://anubis-api.sivilization.com.evil.example") && !is_official("https://a.example"));
+        assert_eq!(request_base(DEFAULT_API), OFFICIAL_API_HOST);
+        assert_eq!(request_base("http://127.0.0.1:8000"), "http://127.0.0.1:8000");
+    }
+
 }

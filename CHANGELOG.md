@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.2 (2026-12-14)
+
+- **The website's API on its own host.** The app calls the official
+  website's API at `https://anubis-api.sivilization.com` instead of through
+  the main domain, which since 2026-12-08 serves the static pages and
+  forwards `/api` only for apps up to 0.9.1: one hop (about 0.3 s) less per
+  request, and nothing breaks if that forward is ever removed. The app still
+  signs in to and names the official website `https://anubis.sivilization.com`
+  (the sign-in message's domain and the `Origin` header are the website's, as
+  its own pages send). Links naming either address are the official website;
+  any other site (`--allow-api`) is called on itself.
+
 ## 0.9.1 (test build, 2026-12-05; not a GitHub release)
 
 - **Auto top-up can come first.** An account not connected to Anubis
