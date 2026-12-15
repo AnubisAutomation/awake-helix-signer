@@ -1,5 +1,6 @@
 #!/bin/sh
 # Android build (inside build/docker/android.Dockerfile): one universal APK
+# (and with HELIX_ANDROID_AAB=1 the Google Play bundle)
 # for arm64-v8a (phones) and x86_64 (the emulator), signed with the release
 # keystore mounted at /signing (generated there on first use), then verified
 # with apksigner and aapt2 (package, version, ABIs, the intent filter of the
@@ -80,9 +81,14 @@ else
   printf '\norg.gradle.configuration-cache=false\n' >> "$props"
 fi
 grep -q '^org.gradle.parallel=true' "$props" && die "$props enables org.gradle.parallel; the per-ABI Rust tasks must run in turn"
-say "app: tauri android build --apk --target aarch64 --target x86_64 ($PROFILE)"
+# The Android App Bundle for Google Play (HELIX_ANDROID_AAB=1) is built with
+# the APK and signed with the same key; it goes to dist/android-play/, apart
+# from the GitHub release's files (dist/android/).
+formats="--apk"
+[ "${HELIX_ANDROID_AAB:-0}" = 1 ] && formats="--apk --aab"
+say "app: tauri android build $formats --target aarch64 --target x86_64 ($PROFILE)"
 # shellcheck disable=SC2086
-npx tauri android build $TAURI_PROFILE_FLAG --apk --target aarch64 --target x86_64 --ci
+npx tauri android build $TAURI_PROFILE_FLAG $formats --target aarch64 --target x86_64 --ci
 cd .. || exit 1
 apk=$(ls app/src-tauri/gen/android/app/build/outputs/apk/universal/"$PROFILE"/*.apk | head -n 1)
 [ -f "$apk" ] || die "no APK produced"
@@ -110,6 +116,18 @@ grep -q 'android.intent.category.BROWSABLE' /tmp/manifest.txt || die "the link i
 grep -q 'android.permission.POST_NOTIFICATIONS' /tmp/manifest.txt || die "the manifest does not ask for POST_NOTIFICATIONS"
 grep -q 'androidx.work.impl' /tmp/manifest.txt || die "the manifest has no WorkManager (background check)"
 cp "$apk" "$out/$(release_name android-universal.apk)"
+if [ "${HELIX_ANDROID_AAB:-0}" = 1 ]; then
+  aab=$(ls app/src-tauri/gen/android/app/build/outputs/bundle/universal"$(printf '%s' "$PROFILE" | sed 's/^./\U&/')"/*.aab 2> /dev/null | head -n 1)
+  [ -f "$aab" ] || die "no AAB produced"
+  say "verify: the AAB's signature"
+  jarsigner -verify -certs "$aab" > /tmp/aab-verify.txt 2>&1 || die "jarsigner did not verify the AAB"
+  grep -q "jar verified" /tmp/aab-verify.txt || die "jarsigner did not verify the AAB"
+  aab_cert=$(keytool -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')
+  [ "$aab_cert" = "$release_cert" ] || die "the AAB is not signed with the release keystore ($aab_cert, not $release_cert)"
+  play=$(out_dir android-play)
+  cp "$aab" "$play/$(release_name android.aab)"
+  say "Google Play bundle: $play/$(release_name android.aab)"
+fi
 
 if [ "${HELIX_EMULATOR:-0}" = 1 ]; then
   sh build/scripts/android-emulator.sh "$apk" "$IDENTIFIER"

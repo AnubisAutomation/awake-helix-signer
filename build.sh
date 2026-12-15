@@ -41,6 +41,8 @@
 #                                         for a new keystore)
 #   HELIX_GOOGLE_SERVICES_JSON            android: the Firebase google-services.json (outside the repository);
 #                                         without it the app gets no push alerts from the website
+#   HELIX_ANDROID_AAB                     android: 1 also builds the Google Play bundle (.aab, signed with
+#                                         the same key) into dist/android-play/
 #   HELIX_MIN_FREE_GB                     refuse to start below this much free disk (default 10)
 #   HELIX_WAIT_MAX                        seconds to wait for a busy machine (default 1800)
 #   HELIX_TEST_PARTS                      test: a subset of "frontend rust e2e"
@@ -351,6 +353,7 @@ container_android() {
     -e HELIX_ANDROID_KEYSTORE="/signing/$(basename "$keystore")" \
     -e HELIX_ANDROID_KEYSTORE_PASSWORD_FILE="/signing/$(basename "$password_file")" \
     -e HELIX_ANDROID_KEY_ALIAS="$alias" \
+    -e HELIX_ANDROID_AAB="${HELIX_ANDROID_AAB:-0}" \
     -e HELIX_ANDROID_GENERATE="$generate" \
     -v "$PREFIX-gradle:/cache/gradle"
   # The Firebase settings for the website's push alerts (optional; never in the repository).
