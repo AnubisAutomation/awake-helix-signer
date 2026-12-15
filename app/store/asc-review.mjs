@@ -69,6 +69,15 @@ if (mode === "submit") {
       appStoreVersion: { data: { type: "appStoreVersions", id: version.id } },
     } } });
   }
+  // After a rejection the submission's items stay REJECTED: marked resolved, it can be submitted again
+  // (until then Apple answers "Version is not ready to be submitted yet").
+  if (submission.attributes.state === "UNRESOLVED_ISSUES") {
+    for (const item of (await api("GET", `/v1/reviewSubmissions/${submission.id}/items`)).data) {
+      if (item.attributes.state === "REJECTED") {
+        await api("PATCH", `/v1/reviewSubmissionItems/${item.id}`, { data: { type: "reviewSubmissionItems", id: item.id, attributes: { resolved: true } } });
+      }
+    }
+  }
   await api("PATCH", `/v1/reviewSubmissions/${submission.id}`, { data: { type: "reviewSubmissions", id: submission.id, attributes: { submitted: true } } });
   console.log(`submitted ${version.attributes.versionString} for review (submission ${submission.id})`);
   await sleep(5000);
