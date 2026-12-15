@@ -1,0 +1,21 @@
+{
+  "appStore": {
+    "name": "AnubisAutomation Script Signer",
+    "subtitle": "审查并签署托管 Bot 的授权",
+    "promotionalText": "在手机上审查并签署 Anubis Automation 托管 Bot 的授权：逐条看清楚 Bot 能做什么、能做多久，用 Face ID、Touch ID 签署，随时撤销。",
+    "description": "AnubisAutomation Script Signer 是 Anubis Automation 托管 Bot 的签署工具。你在网站上设置好 Bot 后，用这个 App 确认并签署授权，Bot 就能在你允许的范围内自动运行。\n\n【签署前看清楚每一项】\n• 每个 Bot 能使用哪些合约、做哪些操作，每次与每天的上限、最低成交价都逐条列出\n• 授权多久、总共可以运行几次，一目了然；签署前可以缩短期限或降低上限\n• 只接受 Anubis Automation 官方网站的请求，内容在这台设备上重新验证后才能签署\n\n【签署更安心】\n• 私钥只存在这台设备，以 Face ID、Touch ID 或密码保护，不会传到任何地方\n• 用 Face ID、Touch ID 确认，或输入确认词才会签署\n• App 不保管任何资产；Bot 只能在授权范围内行动，期限一到就停止\n\n【一次授权多个 Bot】\n• 网站“懒人模式”的组合授权：确认一次，就能同时授权多个 Bot，使用同一个期限\n\n【随时掌握，随时撤销】\n• 授权管理：列出账户上的所有授权，撤销勾选的项目或全部撤销\n• 账户连接检查：在后台检查账户的连接，被其他平台改走时通知你，签一次名就能恢复\n• 网站通知：授权快到期、gas 不足而没有运行时，直接推送到这台设备\n\n【开放源代码】\n本 App 以 Apache-2.0 许可开放源代码，支持繁體中文、简体中文、English、日本語、한국어、Español。\n\n【使用前需要】\n• Anubis Automation 网站账户：https://anubis.sivilization.com\n• 一个 Anubis 链上的账户",
+    "keywords": "Anubis,自动化,Bot,机器人,签署,授权,撤销,区块链,DeFi,EIP-7702,LGNS,DAI,Burn,托管,通知",
+    "whatsNew": "首个上架版本：审查并签署托管 Bot 的授权、一次授权多个 Bot、授权管理与撤销、账户连接检查与通知。",
+    "supportUrl": "https://anubis.sivilization.com/contact",
+    "marketingUrl": "https://anubis.sivilization.com",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy"
+  },
+  "googlePlay": {
+    "title": "AnubisAutomation Script Signer",
+    "shortDescription": "审查并签署 Anubis Automation 托管 Bot 的授权，看清楚能做什么、做多久，随时撤销。",
+    "fullDescription": "AnubisAutomation Script Signer 是 Anubis Automation 托管 Bot 的签署工具。你在网站上设置好 Bot 后，用这个 App 确认并签署授权，Bot 就能在你允许的范围内自动运行。\n\n【签署前看清楚每一项】\n• 每个 Bot 能使用哪些合约、做哪些操作，每次与每天的上限、最低成交价都逐条列出\n• 授权多久、总共可以运行几次，一目了然；签署前可以缩短期限或降低上限\n• 只接受 Anubis Automation 官方网站的请求，内容在这台设备上重新验证后才能签署\n\n【签署更安心】\n• 私钥只存在这台设备，以指纹、面部识别或密码保护，不会传到任何地方\n• 用指纹、面部识别确认，或输入确认词才会签署\n• App 不保管任何资产；Bot 只能在授权范围内行动，期限一到就停止\n\n【一次授权多个 Bot】\n• 网站“懒人模式”的组合授权：确认一次，就能同时授权多个 Bot，使用同一个期限\n\n【随时掌握，随时撤销】\n• 授权管理：列出账户上的所有授权，撤销勾选的项目或全部撤销\n• 账户连接检查：在后台检查账户的连接，被其他平台改走时通知你，签一次名就能恢复\n• 网站通知：授权快到期、gas 不足而没有运行时，直接推送到这台设备\n\n【开放源代码】\n本 App 以 Apache-2.0 许可开放源代码，支持繁體中文、简体中文、English、日本語、한국어、Español。\n\n【使用前需要】\n• Anubis Automation 网站账户：https://anubis.sivilization.com\n• 一个 Anubis 链上的账户",
+    "releaseNotes": "首个上架版本：审查并签署托管 Bot 的授权、一次授权多个 Bot、授权管理与撤销、账户连接检查与通知。",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy",
+    "website": "https://anubis.sivilization.com"
+  }
+}

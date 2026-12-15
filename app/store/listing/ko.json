@@ -1,0 +1,21 @@
+{
+  "appStore": {
+    "name": "AnubisAutomation Script Signer",
+    "subtitle": "호스팅 봇 권한 확인 및 서명",
+    "promotionalText": "Anubis Automation 호스팅 봇의 권한을 휴대폰에서 확인하고 서명하세요. 봇이 할 수 있는 일과 기간을 하나씩 확인하고 Face ID·Touch ID로 서명하며 언제든 철회할 수 있습니다.",
+    "description": "AnubisAutomation Script Signer는 Anubis Automation 호스팅 봇을 위한 서명 도구입니다. 웹사이트에서 봇을 설정한 뒤 이 앱에서 권한을 확인하고 서명하면, 봇은 허용한 범위 안에서 스스로 실행됩니다.\n\n【서명 전에 모두 확인】\n• 봇이 사용할 수 있는 컨트랙트와 작업, 1회·1일 한도와 최저 체결 가격을 하나씩 보여 줍니다\n• 권한 기간과 실행 가능 횟수를 한눈에 보고, 서명 전에 기간을 줄이거나 한도를 낮출 수 있습니다\n• Anubis Automation 공식 웹사이트의 요청만 받으며, 이 기기에서 내용을 다시 검증한 뒤에 서명할 수 있습니다\n\n【안심하고 서명】\n• 개인 키는 이 기기에만 저장되고 Face ID·Touch ID 또는 비밀번호로 보호되며 어디로도 전송되지 않습니다\n• Face ID·Touch ID로 확인하거나 확인 단어를 입력해야만 서명됩니다\n• 앱은 자산을 보관하지 않습니다. 봇은 권한 범위 안에서만 움직이고 기간이 끝나면 멈춥니다\n\n【여러 봇을 한 번에 승인】\n• 웹사이트 봇 보드의 묶음 승인: 한 번 확인으로 여러 봇을 같은 기간으로 승인합니다\n\n【언제든 확인하고 철회】\n• 권한 관리: 계정의 모든 권한을 보고, 선택한 항목이나 전체를 철회합니다\n• 계정 연결 확인: 백그라운드에서 연결을 확인하고 다른 플랫폼이 가져가면 알려 주며, 서명 한 번으로 복구합니다\n• 웹사이트 알림: 권한 만료가 가까울 때나 gas 부족으로 실행되지 않았을 때 이 기기로 알림이 옵니다\n\n【오픈 소스】\n이 앱은 Apache-2.0 라이선스의 오픈 소스이며 繁體中文, 简体中文, English, 日本語, 한국어, Español을 지원합니다.\n\n【사용 전 필요한 것】\n• Anubis Automation 웹사이트 계정: https://anubis.sivilization.com\n• Anubis 체인의 계정",
+    "keywords": "Anubis,자동화,봇,Bot,서명,권한,승인,철회,블록체인,DeFi,EIP-7702,LGNS,DAI,알림",
+    "whatsNew": "첫 스토어 출시: 호스팅 봇 권한 확인 및 서명, 여러 봇 한 번에 승인, 권한 관리와 철회, 계정 연결 확인과 알림.",
+    "supportUrl": "https://anubis.sivilization.com/contact",
+    "marketingUrl": "https://anubis.sivilization.com",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy"
+  },
+  "googlePlay": {
+    "title": "AnubisAutomation Script Signer",
+    "shortDescription": "Anubis Automation 봇의 권한을 확인하고 서명합니다. 할 수 있는 일과 기간을 확인하고 언제든 철회.",
+    "fullDescription": "AnubisAutomation Script Signer는 Anubis Automation 호스팅 봇을 위한 서명 도구입니다. 웹사이트에서 봇을 설정한 뒤 이 앱에서 권한을 확인하고 서명하면, 봇은 허용한 범위 안에서 스스로 실행됩니다.\n\n【서명 전에 모두 확인】\n• 봇이 사용할 수 있는 컨트랙트와 작업, 1회·1일 한도와 최저 체결 가격을 하나씩 보여 줍니다\n• 권한 기간과 실행 가능 횟수를 한눈에 보고, 서명 전에 기간을 줄이거나 한도를 낮출 수 있습니다\n• Anubis Automation 공식 웹사이트의 요청만 받으며, 이 기기에서 내용을 다시 검증한 뒤에 서명할 수 있습니다\n\n【안심하고 서명】\n• 개인 키는 이 기기에만 저장되고 지문·얼굴 인식 또는 비밀번호로 보호되며 어디로도 전송되지 않습니다\n• 지문·얼굴 인식로 확인하거나 확인 단어를 입력해야만 서명됩니다\n• 앱은 자산을 보관하지 않습니다. 봇은 권한 범위 안에서만 움직이고 기간이 끝나면 멈춥니다\n\n【여러 봇을 한 번에 승인】\n• 웹사이트 봇 보드의 묶음 승인: 한 번 확인으로 여러 봇을 같은 기간으로 승인합니다\n\n【언제든 확인하고 철회】\n• 권한 관리: 계정의 모든 권한을 보고, 선택한 항목이나 전체를 철회합니다\n• 계정 연결 확인: 백그라운드에서 연결을 확인하고 다른 플랫폼이 가져가면 알려 주며, 서명 한 번으로 복구합니다\n• 웹사이트 알림: 권한 만료가 가까울 때나 gas 부족으로 실행되지 않았을 때 이 기기로 알림이 옵니다\n\n【오픈 소스】\n이 앱은 Apache-2.0 라이선스의 오픈 소스이며 繁體中文, 简体中文, English, 日本語, 한국어, Español을 지원합니다.\n\n【사용 전 필요한 것】\n• Anubis Automation 웹사이트 계정: https://anubis.sivilization.com\n• Anubis 체인의 계정",
+    "releaseNotes": "첫 스토어 출시: 호스팅 봇 권한 확인 및 서명, 여러 봇 한 번에 승인, 권한 관리와 철회, 계정 연결 확인과 알림.",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy",
+    "website": "https://anubis.sivilization.com"
+  }
+}

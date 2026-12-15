@@ -1,0 +1,21 @@
+{
+  "appStore": {
+    "name": "AnubisAutomation Script Signer",
+    "subtitle": "ホスト型 Bot の権限を確認して署名",
+    "promotionalText": "Anubis Automation のホスト型 Bot の権限をスマートフォンで確認して署名。Bot にできることと期間を一つずつ確かめ、Face ID・Touch ID で署名し、いつでも取り消せます。",
+    "description": "AnubisAutomation Script Signer は、Anubis Automation のホスト型 Bot のための署名ツールです。ウェブサイトで Bot を設定したら、このアプリで権限を確認して署名するだけで、Bot は許可した範囲で自動的に動きます。\n\n【署名の前にすべて確認】\n• Bot が使えるコントラクトと操作、1 回ごと・1 日ごとの上限、最低約定価格を一つずつ表示\n• 権限の期間と実行できる回数がひと目でわかり、署名前に期間を短くしたり上限を下げたりできます\n• Anubis Automation 公式サイトからの依頼だけを受け付け、この端末で内容を再検証してから署名します\n\n【安心して署名】\n• 秘密鍵はこの端末だけに保存され、Face ID・Touch ID またはパスワードで保護され、どこにも送信されません\n• Face ID・Touch ID で確認するか、確認用の単語を入力するまで署名されません\n• アプリは資産を預かりません。Bot は権限の範囲内でしか動けず、期限が来ると停止します\n\n【複数の Bot を一度に承認】\n• ウェブサイトの Bot ボードのまとめて承認：一度の確認で複数の Bot を同じ期間で承認できます\n\n【いつでも把握、いつでも取消】\n• 権限の管理：アカウントのすべての権限を一覧し、選んだものやすべてを取り消せます\n• アカウント接続の確認：バックグラウンドで接続を確認し、他のプラットフォームに変更されたら通知、1 回の署名で元に戻せます\n• ウェブサイトからの通知：権限の期限が近いときや、gas 不足で実行されなかったときに、この端末へ届きます\n\n【オープンソース】\nこのアプリは Apache-2.0 ライセンスのオープンソースです。繁體中文・简体中文・English・日本語・한국어・Español に対応しています。\n\n【ご利用に必要なもの】\n• Anubis Automation ウェブサイトのアカウント：https://anubis.sivilization.com\n• Anubis チェーン上のアカウント",
+    "keywords": "Anubis,自動化,Bot,ボット,署名,権限,承認,取消,ブロックチェーン,DeFi,EIP-7702,LGNS,DAI,通知",
+    "whatsNew": "ストア初公開版：ホスト型 Bot の権限の確認と署名、複数 Bot の一括承認、権限の管理と取消、アカウント接続の確認と通知。",
+    "supportUrl": "https://anubis.sivilization.com/contact",
+    "marketingUrl": "https://anubis.sivilization.com",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy"
+  },
+  "googlePlay": {
+    "title": "AnubisAutomation Script Signer",
+    "shortDescription": "Anubis Automation の Bot の権限を確認して署名。できることと期間が一目でわかり、いつでも取消可能。",
+    "fullDescription": "AnubisAutomation Script Signer は、Anubis Automation のホスト型 Bot のための署名ツールです。ウェブサイトで Bot を設定したら、このアプリで権限を確認して署名するだけで、Bot は許可した範囲で自動的に動きます。\n\n【署名の前にすべて確認】\n• Bot が使えるコントラクトと操作、1 回ごと・1 日ごとの上限、最低約定価格を一つずつ表示\n• 権限の期間と実行できる回数がひと目でわかり、署名前に期間を短くしたり上限を下げたりできます\n• Anubis Automation 公式サイトからの依頼だけを受け付け、この端末で内容を再検証してから署名します\n\n【安心して署名】\n• 秘密鍵はこの端末だけに保存され、指紋・顔認証またはパスワードで保護され、どこにも送信されません\n• 指紋・顔認証で確認するか、確認用の単語を入力するまで署名されません\n• アプリは資産を預かりません。Bot は権限の範囲内でしか動けず、期限が来ると停止します\n\n【複数の Bot を一度に承認】\n• ウェブサイトの Bot ボードのまとめて承認：一度の確認で複数の Bot を同じ期間で承認できます\n\n【いつでも把握、いつでも取消】\n• 権限の管理：アカウントのすべての権限を一覧し、選んだものやすべてを取り消せます\n• アカウント接続の確認：バックグラウンドで接続を確認し、他のプラットフォームに変更されたら通知、1 回の署名で元に戻せます\n• ウェブサイトからの通知：権限の期限が近いときや、gas 不足で実行されなかったときに、この端末へ届きます\n\n【オープンソース】\nこのアプリは Apache-2.0 ライセンスのオープンソースです。繁體中文・简体中文・English・日本語・한국어・Español に対応しています。\n\n【ご利用に必要なもの】\n• Anubis Automation ウェブサイトのアカウント：https://anubis.sivilization.com\n• Anubis チェーン上のアカウント",
+    "releaseNotes": "ストア初公開版：ホスト型 Bot の権限の確認と署名、複数 Bot の一括承認、権限の管理と取消、アカウント接続の確認と通知。",
+    "privacyPolicyUrl": "https://anubis.sivilization.com/privacy",
+    "website": "https://anubis.sivilization.com"
+  }
+}
