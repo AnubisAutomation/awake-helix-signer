@@ -1,6 +1,6 @@
 // Fill the App Store listing through the App Store Connect API: names, subtitles,
 // texts, categories, screenshots, the build, review notes and the age rating.
-// It never submits for review; the owner checks the page and submits.
+// It never submits for review (asc-review.mjs does, when asked).
 //
 //   APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<AuthKey_….p8> \
 //     node store/asc-fill.mjs inspect|fill|screenshots <listing dir> <screenshots dir> [build number]
@@ -9,13 +9,11 @@
 // <screenshots dir>: <folder>/<language>/<n>-<scene>.png, folders as in SETS (store/shots.mjs
 // ios and duo-inner, saved as RGB). "screenshots" replaces only the screenshot sets
 // (ASC_DISPLAYS=APP_IPHONE_DUO,… limits it to some).
-// The key is only read to sign the API tokens; nothing prints it.
-import { createHash, createPrivateKey, sign } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { ApiError, api, findApp, iosVersions, versionState } from "./asc-api.mjs";
 
-const BUNDLE_ID = "com.sivilization.anubisauto.signer";
-const API = "https://api.appstoreconnect.apple.com";
 // The site's languages and App Store Connect's locales.
 const LOCALES = { "zh-Hant": "zh-Hant", "zh-Hans": "zh-Hans", en: "en-US", ja: "ja", ko: "ko", es: "es-ES" };
 // Screenshot sets and their folders: iPhone 6.9" (1320 x 2868) goes into the 6.7"/6.9" set;
@@ -32,43 +30,6 @@ if (!["inspect", "fill", "screenshots"].includes(mode) || !listingDir || !shotsD
   throw new Error("usage: node store/asc-fill.mjs inspect|fill|screenshots <listing dir> <screenshots dir> [build number]");
 }
 const displays = process.env.ASC_DISPLAYS ? process.env.ASC_DISPLAYS.split(",") : SETS.map(([display]) => display);
-const { APPLE_API_KEY: keyId, APPLE_API_ISSUER: issuer, APPLE_API_KEY_PATH: keyPath } = process.env;
-if (!keyId || !issuer || !keyPath) throw new Error("set APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH");
-const privateKey = createPrivateKey(readFileSync(keyPath));
-
-const b64 = (value) => Buffer.from(value).toString("base64url");
-let token = { value: "", until: 0 };
-/** A token for the next 15 minutes (Apple allows 20). */
-function bearer() {
-  const now = Math.floor(Date.now() / 1000);
-  if (token.until > now + 60) return token.value;
-  const head = b64(JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" }));
-  const body = b64(JSON.stringify({ iss: issuer, iat: now, exp: now + 900, aud: "appstoreconnect-v1" }));
-  const signature = sign("sha256", Buffer.from(`${head}.${body}`), { key: privateKey, dsaEncoding: "ieee-p1363" });
-  token = { value: `${head}.${body}.${b64(signature)}`, until: now + 900 };
-  return token.value;
-}
-
-class ApiError extends Error {
-  constructor(method, path, status, errors) {
-    super(`${method} ${path}: ${status} ${errors.map((e) => `${e.code}: ${e.detail ?? e.title}`).join("; ")}`);
-    this.status = status;
-    this.errors = errors;
-  }
-}
-
-async function api(method, path, body) {
-  const response = await fetch(`${API}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${bearer()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (response.status === 204) return null;
-  const json = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(method, path, response.status, json.errors ?? []);
-  return json;
-}
-
 const say = (text) => console.log(text);
 const results = [];
 /** Run one step; a failure is reported and the rest goes on. */
@@ -87,15 +48,14 @@ async function step(name, run) {
 const listings = Object.fromEntries(Object.keys(LOCALES).map((language) =>
   [language, JSON.parse(readFileSync(join(listingDir, `${language}.json`), "utf8")).appStore]));
 
-const app = (await api("GET", `/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data[0];
-if (!app) throw new Error(`no app with bundle ID ${BUNDLE_ID} in App Store Connect`);
+const app = await findApp();
 say(`app ${app.id}: ${app.attributes.name} (primary locale ${app.attributes.primaryLocale})`);
 const infos = (await api("GET", `/v1/apps/${app.id}/appInfos`)).data;
 const info = infos.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "WAITING_FOR_REVIEW"].includes(item.attributes.state ?? item.attributes.appStoreState)) ?? infos[0];
 say(`app info ${info.id}: ${info.attributes.state ?? info.attributes.appStoreState}`);
-const versions = (await api("GET", `/v1/apps/${app.id}/appStoreVersions?filter[platform]=IOS`)).data;
-const version = versions.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED"].includes(item.attributes.appStoreState ?? item.attributes.appVersionState));
-if (!version) throw new Error(`no editable iOS version (${versions.map((v) => `${v.attributes.versionString} ${v.attributes.appStoreState}`).join(", ")})`);
+const versions = await iosVersions(app);
+const version = versions.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(versionState(item)));
+if (!version) throw new Error(`no editable iOS version (${versions.map((v) => `${v.attributes.versionString} ${versionState(v)}`).join(", ")}); a version in review is withdrawn with asc-review.mjs withdraw`);
 say(`version ${version.id}: ${version.attributes.versionString} ${version.attributes.appStoreState}`);
 const builds = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[version]=${buildNumber}`)).data;
 say(`build ${buildNumber}: ${builds.map((b) => `${b.id} ${b.attributes.processingState}`).join(", ") || "not found"}`);
