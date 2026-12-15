@@ -465,7 +465,7 @@ impl Core for RealCore {
         let items = outcome
             .items
             .iter()
-            .map(|item| SignedItem { tx_hash: item.tx_hash.clone(), block: item.block, reported: item.reported })
+            .map(|item| SignedItem { tx_hash: item.tx_hash.clone(), block: item.block, reported: item.reported, revoked: item.revoked.clone() })
             .collect();
         Ok(SignResult {
             tx_hash: outcome.tx_hash,

@@ -33,8 +33,8 @@ use crate::message::Message;
 use crate::msg;
 use crate::net::{http_json, is_loopback, validate_url, Rpc, Transport};
 use crate::plan::{
-    bind_revoke_delegate, check_token, offline_revoke, unix_now, verify_bundle_plan, verify_grant_plan, verify_restore_plan, verify_revoke_plan,
-    BundlePlan, GrantPlan, RestorePlan, RevokePlan,
+    bind_bundle_revoke_delegate, bind_revoke_delegate, check_token, offline_revoke, unix_now, verify_bundle_plan, verify_grant_plan,
+    verify_restore_plan, verify_revoke_plan, BundlePlan, GrantPlan, RestorePlan, RevokePlan,
 };
 use crate::pyfmt::py_str;
 use crate::summary::{bundle_summary, dai, grant_summary, restore_summary, revoke_summary, PlanKind, Summary};
@@ -260,10 +260,13 @@ pub struct Outcome {
     pub gas_used: u64,
     /// Bots the website stopped after a grants-view revocation.
     pub stopped_bots: Vec<Value>,
-    /// A bundle: each grant's outcome, in order (the fields above are the
-    /// last one's).
+    /// A bundle: each grant's outcome, in order, then each revocation's (the
+    /// fields above are the last one's).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Outcome>,
+    /// A bundle's revocation: the old grant it revoked (None for a grant).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked: Option<String>,
 }
 
 /// Asks the owner to confirm a prepared session: the CLI reads the typed
@@ -500,10 +503,39 @@ fn verified_bundle(raw: &Value, rpc: &Rpc, constants: &Constants, material: Opti
     verify_bundle_plan(raw, constants, None)?;
     log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));
     let chain_time = chain::check_chain(rpc, constants)?;
-    let plan = verify_bundle_plan(raw, constants, Some(chain_time.max(unix_now())))?;
+    let mut plan = verify_bundle_plan(raw, constants, Some(chain_time.max(unix_now())))?;
     require_owner(material, &plan.owner)?;
     let state = previewed_state(rpc, &plan.owner, constants)?;
+    check_bundle_revokes(rpc, constants, &state, &mut plan.revokes)?;
     Ok((plan, state))
+}
+
+/// Before a bundle is signed, each of its revocations: it names the account's
+/// own Diamond if it names one (now, or the version 2 Diamond the grants put
+/// it on), and a grant it revokes that is still stored is of the kind it
+/// names. Each is bound again when it is sent ([`revoke_old_grant`]).
+fn check_bundle_revokes(rpc: &Rpc, constants: &Constants, state: &AccountState, revokes: &mut [RevokePlan]) -> Result<()> {
+    for revoke in revokes {
+        bind_bundle_revoke_delegate(revoke, state.delegate(constants, false), constants.implementation)?;
+        if let Some(live) = chain::detect_stored_grant_kind(rpc, state, &revoke.owner, &revoke.grant_id)? {
+            if live != revoke.grant_kind {
+                return Err(kind_mismatch(live, revoke.grant_kind));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn kind_mismatch(live: GrantKind, planned: GrantKind) -> Error {
+    Error::coded(
+        ErrorKind::Flow,
+        msg!(
+            "flow.kindMismatch",
+            "On chain this is a {live} grant, but the plan revokes a {planned} grant.",
+            live = live.as_str(),
+            planned = planned.as_str()
+        ),
+    )
 }
 
 /// Ask the website to re-plan a prepared grant, then verify the new plan.
@@ -539,7 +571,8 @@ pub fn customize(current: &Session, request: &CustomizeRequest, log: Log) -> Res
 
 /// A bundle's only edit: every grant's expiry (``request.valid_until``); the
 /// website sets each grant's recommended call count for it. Everything else
-/// in every grant must stay as it was.
+/// in every grant must stay as it was, and so must the grants it revokes
+/// (the same ones, in the same order).
 fn customize_bundle(current: &Session, bundle: &BundlePlan, request: &CustomizeRequest, log: Log) -> Result<Session> {
     let (Some(api), Some(token)) = (current.api.as_deref(), current.token.as_deref()) else {
         return Err(Error::flow("Only a website plan can be edited."));
@@ -555,14 +588,20 @@ fn customize_bundle(current: &Session, bundle: &BundlePlan, request: &CustomizeR
     let only_expiry = CustomizeRequest { valid_until: Some(until), remaining_calls: None, rules: Vec::new() };
     let (verified, state) = (|| -> Result<(BundlePlan, AccountState)> {
         let chain_time = chain::check_chain(&current.rpc, &current.constants)?;
-        let verified = verify_bundle_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
+        let mut verified = verify_bundle_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
         if verified.owner != bundle.owner || verified.items.len() != bundle.items.len() {
             return Err(Error::plan("The website's new plan changes the bundle's grants."));
         }
         for (before, after) in bundle.items.iter().zip(&verified.items) {
             check_answer(before, after, &only_expiry)?;
         }
+        let same_revokes = verified.revokes.len() == bundle.revokes.len()
+            && verified.revokes.iter().zip(&bundle.revokes).all(|(after, before)| after.grant_id == before.grant_id && after.grant_kind == before.grant_kind);
+        if !same_revokes {
+            return Err(Error::plan("The website's new plan changes the grants the bundle revokes."));
+        }
         let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
+        check_bundle_revokes(&current.rpc, &current.constants, &state, &mut verified.revokes)?;
         Ok((verified, state))
     })()
     .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
@@ -681,15 +720,7 @@ pub fn prepare_revoke(rpc_url: &str, constants: &Constants, source: RevokeSource
             plan = offline_revoke(&plan.owner.to_checksum(), &plan.grant_id, live.as_str(), constants)?;
             plan.implementation = state.delegate(constants, false);
         } else if live != plan.grant_kind {
-            return Err(Error::coded(
-                ErrorKind::Flow,
-                msg!(
-                    "flow.kindMismatch",
-                    "On chain this is a {live} grant, but the plan revokes a {planned} grant.",
-                    live = live.as_str(),
-                    planned = plan.grant_kind.as_str()
-                ),
-            ));
+            return Err(kind_mismatch(live, plan.grant_kind));
         }
         Ok((plan, state))
     })()
@@ -946,24 +977,34 @@ pub fn execute_sign(current: &Session, material: KeyMaterial, log: Log) -> Resul
     install(current, plan, material, log, false)
 }
 
+/// The bot's script name in a plan (``bot.script``), as the website names it.
+fn website_bot(plan: &Value) -> Option<String> {
+    plan.get("bot").and_then(|bot| bot.get("script")).and_then(Value::as_str).map(str::to_string)
+}
+
 /// The bot a grant is for, as the website names it.
 fn bot_name(plan: &GrantPlan) -> String {
-    plan.plan
-        .get("bot")
-        .and_then(|bot| bot.get("script"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| plan.bot_id.clone())
+    website_bot(&plan.plan).unwrap_or_else(|| plan.bot_id.clone())
+}
+
+/// The bot whose old grant a bundle revokes, as the website names it.
+fn revoked_bot_name(plan: &RevokePlan) -> String {
+    website_bot(&plan.plan).unwrap_or_else(|| plan.grant_id.clone())
 }
 
 /// Install a bundle's grants one transaction at a time, each reported with
 /// the grant it installs. The first failure stops the rest: the grants
 /// installed before it stay (their bots start), and the message says how
 /// many; the website lets the owner sign the others again.
+///
+/// Once every grant is installed, the old grants the bundle revokes follow,
+/// one transaction each, reported with the grant each revokes: the new
+/// settings act first, so the bots keep running. A failure there stops the
+/// rest and says the new grants are installed (``flow.bundleRevokePartial``).
 fn execute_bundle(current: &Session, bundle: &BundlePlan, material: KeyMaterial, log: Log) -> Result<Outcome> {
     let total = bundle.items.len();
     let mut material = material;
-    let mut outcomes: Vec<Outcome> = Vec::with_capacity(total);
+    let mut outcomes: Vec<Outcome> = Vec::with_capacity(total + bundle.revokes.len());
     let mut failure = None;
     for (index, item) in bundle.items.iter().enumerate() {
         let bot = bot_name(item);
@@ -979,8 +1020,40 @@ fn execute_bundle(current: &Session, bundle: &BundlePlan, material: KeyMaterial,
             }
         }
     }
+    let mut revoke_failure = None;
+    if failure.is_none() {
+        let count = bundle.revokes.len();
+        for (index, revoke) in bundle.revokes.iter().enumerate() {
+            let bot = revoked_bot_name(revoke);
+            log(&msg!(
+                "log.bundleRevoke",
+                "Revoking old grant {index} of {total} ({bot}) ...",
+                index = index + 1,
+                total = count,
+                bot = bot.as_str()
+            ));
+            match revoke_old_grant(current, revoke, material.clone(), log) {
+                Ok(Some(outcome)) => outcomes.push(outcome),
+                Ok(None) => {}
+                Err(error) => {
+                    revoke_failure = Some(error);
+                    break;
+                }
+            }
+        }
+    }
     material.wipe();
     drop(material);
+    if let Some(error) = revoke_failure {
+        return Err(Error::coded(
+            ErrorKind::Flow,
+            msg!(
+                "flow.bundleRevokePartial",
+                "{cause} (the new grants are installed and the bot keeps running; the old grant was not revoked: the website shows it, and it can be revoked there)",
+                cause = &error
+            ),
+        ));
+    }
     if let Some(error) = failure {
         if outcomes.is_empty() {
             return Err(error);
@@ -1038,12 +1111,56 @@ fn install(current: &Session, plan: &GrantPlan, material: KeyMaterial, log: Log,
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
         items: Vec::new(),
+        revoked: None,
     })
 }
 
 /// Sign, broadcast and verify a revocation, then report it. The key is consumed and wiped.
 pub fn execute_revoke(current: &Session, material: KeyMaterial, log: Log) -> Result<Outcome> {
     let VerifiedPlan::Revoke(plan) = &current.plan else { return Err(Error::flow("This session is not a revocation.")) };
+    revoke(current, plan, material, log, false)
+}
+
+/// One old grant a bundle revokes, after its grants: bound to the account's
+/// delegation as it is now ([`bind_bundle_revoke_delegate`]), checked on
+/// chain, then sent like a single revocation and reported with the grant ID.
+/// None (nothing sent) when the grant is no longer stored. The key is
+/// consumed and wiped.
+fn revoke_old_grant(current: &Session, plan: &RevokePlan, material: KeyMaterial, log: Log) -> Result<Option<Outcome>> {
+    let (rpc, constants) = (&current.rpc, &current.constants);
+    let bound = (|| -> Result<Option<RevokePlan>> {
+        let state = checked_state(rpc, &plan.owner, constants, false)?;
+        chain::check_account_delegate(rpc, constants, &state, false)?;
+        let mut bound = plan.clone();
+        bind_bundle_revoke_delegate(&mut bound, current.state.delegate(constants, false), state.delegate(constants, false))?;
+        match chain::detect_stored_grant_kind(rpc, &state, &bound.owner, &bound.grant_id)? {
+            None => Ok(None),
+            Some(live) if live != bound.grant_kind => Err(kind_mismatch(live, bound.grant_kind)),
+            Some(_) => Ok(Some(bound)),
+        }
+    })();
+    let mut material = material;
+    let bound = match bound {
+        Ok(Some(bound)) => bound,
+        Ok(None) => {
+            material.wipe();
+            log(&msg!("log.alreadyRevoked", "Grant {grant} is already revoked or not on chain.", grant = plan.grant_id.as_str()));
+            return Ok(None);
+        }
+        Err(error) => {
+            material.wipe();
+            return Err(as_flow(error));
+        }
+    };
+    let mut single = current.clone();
+    single.kind = PlanKind::Revoke;
+    single.plan = VerifiedPlan::Revoke(bound.clone());
+    revoke(&single, &bound, material, log, true).map(Some)
+}
+
+/// One revocation's transaction: send, verify on chain, report (a bundle's
+/// with the grant ID it revokes).
+fn revoke(current: &Session, plan: &RevokePlan, material: KeyMaterial, log: Log, bundle_item: bool) -> Result<Outcome> {
     let sent = send(current, material, log, false)?;
     chain::verify_revoke(&current.rpc, &plan.owner, &plan.grant_id, plan.grant_kind, &current.constants)
         .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
@@ -1057,7 +1174,11 @@ pub fn execute_revoke(current: &Session, material: KeyMaterial, log: Log) -> Res
     } else {
         log(&msg!("log.confirmedRevoke", "Confirmed in block {block}: the grant is revoked on chain.", block = block));
     }
-    let (reported, report_message) = report(current, &sent.tx_hash, log);
+    let (reported, report_message) = if bundle_item {
+        report_body(current, &json!({"txHash": &sent.tx_hash, "grantId": &plan.grant_id}), log)
+    } else {
+        report(current, &sent.tx_hash, log)
+    };
     Ok(Outcome {
         tx_hash: sent.tx_hash,
         tx_type: sent.tx_type,
@@ -1067,6 +1188,7 @@ pub fn execute_revoke(current: &Session, material: KeyMaterial, log: Log) -> Res
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
         items: Vec::new(),
+        revoked: bundle_item.then(|| plan.grant_id.clone()),
     })
 }
 
@@ -1092,6 +1214,7 @@ pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Re
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
         items: Vec::new(),
+        revoked: None,
     })
 }
 
@@ -1194,6 +1317,7 @@ fn execute_top_up(current: &Session, plan: &crate::topup::TopUpPlan, material: K
         gas_used: receipt_number(&sent.receipt, "gasUsed"),
         stopped_bots: Vec::new(),
         items: Vec::new(),
+        revoked: None,
     })
 }
 

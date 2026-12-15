@@ -60,6 +60,10 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   for several bots at once (a bundle of at most 8 grants): each grant is
   verified like a single one, all for the same account with one shared expiry,
   shown one block per bot, confirmed once, and sent as one transaction each.
+  Since 0.9.3 such a bundle may also change a running bot's settings: its new
+  grant is installed first, then the old grant it lists is revoked (each
+  revocation verified like a single one and shown before signing), all with
+  the same one confirmation.
 - **Wrong chain or RPC is refused** (`eth_chainId`, delegate code hash), remote
   RPC and API must use HTTPS, and `anubisauto://` links (or legacy
   `awakehelix://` ones) naming another website are rejected. Use a dedicated

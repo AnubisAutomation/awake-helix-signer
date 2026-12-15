@@ -98,6 +98,17 @@ export interface GrantSummary {
   customized: string[];
 }
 
+/** An old grant a bundle revokes right after its grants (a running bot's
+ * settings changed: its new grant takes over first). */
+export interface BundleRevokeSummary {
+  /** `revokePolicyGrant(bytes32)` or `revokeGrant(bytes32)`. */
+  method: string;
+  grantId: string;
+  grantKind: "policy" | "session";
+  /** The bot's script name from the website (display only). */
+  botScript: string | null;
+}
+
 /** The limits an auto top-up signs (amounts in DAI wei, as decimal strings). */
 export interface TopUpConfigView {
   gasWallet: string;
@@ -184,6 +195,8 @@ export interface Summary {
   balance: string;
   /** A bundle: every grant, in the order they are sent (each like `grant`). */
   bundle?: GrantSummary[];
+  /** A bundle: the old grants revoked right after its grants, in order. */
+  bundleRevokes?: BundleRevokeSummary[];
   grant: GrantSummary | null;
   revoke: {
     method: string;
@@ -275,8 +288,9 @@ export interface SignResult {
   reportMessage: string;
   kind?: "grant" | "revoke" | "restore" | "bundle" | "topup";
   owner?: string;
-  /** A bundle: each grant's transaction, in order. */
-  items?: { txHash: string; block: number; reported: boolean }[];
+  /** A bundle: each grant's transaction, in order, then each old grant's
+   * revocation (`revoked`: the grant it revoked). */
+  items?: { txHash: string; block: number; reported: boolean; revoked?: string }[];
 }
 
 /** One account checked for another platform's delegation. */

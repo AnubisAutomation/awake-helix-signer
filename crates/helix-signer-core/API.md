@@ -191,14 +191,20 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         // names the version 2 Diamond; rules checked like Helix7702AccountV2 (floors, deadlines, the
         // activation DAI cap, counted kinds); the website's preview matched by kind, method and target
 pub struct BundlePlan { pub owner: Address, pub implementation: Address, pub items: Vec<GrantPlan>,
+                        pub revokes: Vec<RevokePlan> /* schema 2: old grants revoked after the items */,
                         pub valid_until: u64 /* shared by every item */, pub plan: Value }
 pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<BundlePlan>;
         // schema "anubisauto-signer-plan/bundle-1" (constants::BUNDLE_PLAN_SCHEMA), kind "bundle", 1 to
-        // constants::MAX_BUNDLE_ITEMS (8) items, each verify_grant_plan'd ("Grant i of n: …" on failure)
+        // constants::MAX_BUNDLE_ITEMS (8) items, each verify_grant_plan'd ("Grant i of n: …" on failure);
+        // "anubisauto-signer-plan/bundle-2" (constants::BUNDLE_PLAN_SCHEMA_2, 0.9.3) also "revokes": 0 to 8
+        // revoke plans, each verify_revoke_plan'd ("Revocation i of n: …"), the bundle's owner, no grant
+        // the bundle installs, none twice; a bundle-1 with "revokes" is refused
 pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokePlan>;   // v1 or v2 named
         // schema "anubisauto-signer-plan/1" or "/2", or the legacy "awake-helix-signer-plan/1" or "/2"
         // (constants::REVOKE_PLAN_SCHEMAS), so grants made with the old app can still be revoked
 pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<()>;   // the account's own
+pub fn bind_bundle_revoke_delegate(plan: &mut RevokePlan, before: Address, delegate: Address) -> Result<()>;
+        // a bundle's revocation: names the account's Diamond when checked (before) or the one it uses after the grants
 pub fn verify_attestation(attestation: Option<&Value>, owner: &Address, bot: &[u8; 16],
                           session_key: &Address, constants: &Constants) -> Result<()>;
 pub fn attestation_digest(chain_id: u64, owner: &Address, bot: &[u8; 16], session_key: &Address) -> [u8; 32];
@@ -218,7 +224,11 @@ pub struct Summary {
     pub chain_id: u64, pub rpc_url: String, pub development: bool,
     pub owner: Address, pub transaction: String, pub balance: String,   // "1 DAI"
     pub grant: Option<GrantSummary>, pub revoke: Option<RevokeSummary>,
+    pub bundle: Option<Vec<GrantSummary>> /* a bundle's grants, in order */,
+    pub bundle_revokes: Option<Vec<BundleRevokeSummary>> /* bundle-2: the old grants revoked right after */,
 }
+pub struct BundleRevokeSummary { pub method: String, pub grant_id: String, pub grant_kind: GrantKind,
+                                 pub bot_script: Option<String> /* the website's, display only */ }
 pub struct GrantSummary { pub delegates: bool /* type-4 */, pub delegate: Address /* v2 */,
     pub moves_from: Option<Address> /* the v1 Diamond the same tx moves the account from */,
     pub origin_rules: bool, pub code_hash_verified: bool,
@@ -285,16 +295,21 @@ impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "R
                pub fn summary_text(&self) -> String; }
 pub struct Outcome { pub tx_hash: String, pub tx_type: u8, pub block: u64, pub reported: bool,
                      pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value>,
-                     pub items: Vec<Outcome> /* a bundle: each grant's, in order; the fields above are the last one's */ }
+                     pub items: Vec<Outcome> /* a bundle: each grant's, then each revocation's; the fields above are the last one's */,
+                     pub revoked: Option<String> /* a bundle's revocation: the old grant ID */ }
 
 pub fn prepare_sign(token: &str, api: &str, rpc_url: &str, constants: &Constants,
                     material: Option<&KeyMaterial>, transport: &Transport, log: Log) -> Result<Session>;
 pub fn prepare_sign(...)  // also takes a bundle (kind "bundle", anubisauto-signer-plan/bundle-1, 1-8 items):
         // each item verified exactly like a grant plan; one owner and the pinned delegate; no grant or bot
         // twice; every item's validUntil equal. Session.kind == PlanKind::Bundle, confirm word AUTHORIZE.
+        // bundle-2: each revocation names the account's own Diamond (or the v2 one the grants put it on)
+        // and, if the grant is still stored, its kind (flow.kindMismatch). Plan requests send
+        // X-Anubisauto-Bundle: 2 (net::BUNDLE_VERSION): the website serves bundle-2 only to such a signer.
 pub fn customize(session: &Session, request: &CustomizeRequest, log: Log) -> Result<Session>;
         // a bundle: only request.valid_until, POSTed as {"bundle": {"validUntil"}}; every item of the
-        // answer must differ from its old self only in the expiry and the call count (check_answer)
+        // answer must differ from its old self only in the expiry and the call count (check_answer),
+        // and it must revoke the same grants in the same order
         // ErrorKind::CustomizeRefused: out of bounds / rate limited, the old session can still be signed;
         // ErrorKind::Flow: plan gone, or the answer failed verification ("The website's new plan was refused: …")
 pub enum RevokeSource { Plan { token: String, api: String },
@@ -308,7 +323,10 @@ pub fn prepare_restore(token: &str, api: &str, rpc_url: &str, constants: &Consta
 pub fn execute_sign(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
         // a bundle: the items in order, one transaction each (only the first delegates when needed), each
         // reported as {"txHash", "grantId"}; the first failure stops the rest (flow.bundlePartial says how
-        // many were authorized before it)
+        // many were authorized before it). bundle-2: then each revocation, bound to the account's delegation
+        // as it is after the grants, sent and verified like execute_revoke and reported as {"txHash",
+        // "grantId": the revoked grant}; one no longer stored is skipped (log.alreadyRevoked); a failure
+        // stops the rest (flow.bundleRevokePartial: the new grants are installed, the old one was not revoked)
 pub fn execute_revoke(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
 pub fn execute_restore(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
         // restore: one type-4 self-call with no data authorizing the v2 Diamond (plain, v1, or another

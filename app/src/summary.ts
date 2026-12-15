@@ -126,6 +126,19 @@ export function summaryLines(summary: Summary): SummaryLine[] {
     line("summary.gas", { balance: summary.balance });
     line("summary.restoreNote");
   }
+  // A bundle that changes a running bot's settings: the old grants revoked right after its grants.
+  const revokes = summary.bundleRevokes ?? [];
+  if (revokes.length) {
+    line("summary.bundleRevokes");
+    revokes.forEach((revoke, index) => {
+      const params = { index: index + 1, total: revokes.length, grant: revoke.grantId, kind: t(`summary.kind.${revoke.grantKind}`) };
+      lines.push(
+        revoke.botScript
+          ? { indent: 1, parts: tParts("summary.bundleRevoke", { ...params, bot: revoke.botScript }) }
+          : { indent: 1, parts: tParts("summary.bundleRevokeGrant", params) },
+      );
+    });
+  }
   const topUp = summary.topUp;
   if (topUp) {
     const connect = topUp.connects && topUp.action !== "off" ? `summary.tx.topUp.${topUp.action}Connect` : `summary.tx.topUp.${topUp.action}`;

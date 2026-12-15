@@ -488,8 +488,13 @@ fn run_sign(args: SignArgs, console: &Console, transport: &Transport) -> Result<
         console.out("Cancelled; nothing was signed.");
         return Ok(1);
     };
+    // A bundle: each grant's transaction, then each old grant's revocation.
+    let grants = outcome.items.iter().filter(|item| item.revoked.is_none()).count();
     for (index, item) in outcome.items.iter().enumerate() {
-        console.out(&format!("Grant {} of {}: transaction {} (type {}, block {}).", index + 1, outcome.items.len(), item.tx_hash, item.tx_type, item.block));
+        match &item.revoked {
+            None => console.out(&format!("Grant {} of {grants}: transaction {} (type {}, block {}).", index + 1, item.tx_hash, item.tx_type, item.block)),
+            Some(grant) => console.out(&format!("Old grant {grant} revoked: transaction {} (type {}, block {}).", item.tx_hash, item.tx_type, item.block)),
+        }
     }
     console.out(&format!("Done. Transaction {} (type {}, block {}).", outcome.tx_hash, outcome.tx_type, outcome.block));
     console.out(if outcome.reported {

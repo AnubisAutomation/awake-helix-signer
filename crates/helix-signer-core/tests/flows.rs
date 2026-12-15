@@ -1071,7 +1071,7 @@ fn bundles_that_are_refused() {
     empty["items"] = json!([]);
     refused(empty, "1 to 8 grants");
     let mut schema = good.clone();
-    schema["schema"] = json!("anubisauto-signer-plan/bundle-2");
+    schema["schema"] = json!("anubisauto-signer-plan/bundle-3");
     refused(schema, "Unsupported plan schema");
     let mut delegate = good.clone();
     delegate["implementation"] = json!("0x6666666666666666666666666666666666666666");
@@ -1125,6 +1125,294 @@ fn a_bundle_edit_changes_every_grant_s_expiry_and_nothing_else() {
     assert!(error.message().contains("may never change"), "{}", error.message());
     let error = flow::customize(&updated, &CustomizeRequest::default(), &quiet).unwrap_err();
     assert!(error.message().contains("only the expiry"), "{}", error.message());
+}
+
+// --------------------------------------- bundles that revoke old grants (0.9.3)
+
+/// A world whose account runs a bot on an old policy grant (on ``diamond``).
+fn running(diamond: &str) -> (World, String) {
+    let world = world();
+    world.fake.delegate(&world.owner, diamond);
+    let old = format!("0x{}", "0d".repeat(32));
+    world.fake.state.lock().unwrap().policy.entry(world.owner).or_default().insert(old.clone(), session_key());
+    (world, old)
+}
+
+#[test]
+fn verify_accepts_a_bundle_2_with_revocations_and_refuses_anything_else() {
+    let owner = key("bundle owner").address();
+    let old = format!("0x{}", "0d".repeat(32));
+    let verify = |plan: &Value| helix_signer_core::verify_bundle_plan(plan, &constants(), None);
+    let good = bundle_plan_revoking(&owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&owner, &old, Some(c::IMPLEMENTATION))]);
+    let verified = verify(&good).unwrap();
+    assert_eq!(verified.items.len(), 1);
+    assert_eq!(verified.revokes.len(), 1);
+    assert_eq!((verified.revokes[0].grant_id.as_str(), verified.revokes[0].grant_kind), (old.as_str(), GrantKind::Policy));
+    assert_eq!(verified.revokes[0].data, format!("{}{}", c::revoke_selector(GrantKind::Policy), &old[2..]));
+    // Serializable like the other plans, the revocations included.
+    assert_eq!(serde_json::to_value(&verified).unwrap()["revokes"][0]["grantId"], json!(old));
+    // A bundle-2 may revoke nothing, a session grant, or name no Diamond (a revocation names the wallet's own, or none).
+    let mut none = good.clone();
+    none["revokes"] = json!([]);
+    assert!(verify(&none).unwrap().revokes.is_empty());
+    let mut session_grant = good.clone();
+    session_grant["revokes"][0] = revoke_plan(&owner, &old, GrantKind::Session);
+    assert_eq!(verify(&session_grant).unwrap().revokes[0].grant_kind, GrantKind::Session);
+    let unnamed = bundle_plan_revoking(&owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&owner, &old, None)]);
+    assert_eq!(verify(&unnamed).unwrap().revokes[0].named_implementation, None);
+    // A bundle-1 is unchanged and revokes nothing.
+    assert!(verify(&bundle_plan(&owner, vec![dai_power()], 30 * 86400)).unwrap().revokes.is_empty());
+
+    let refused = |plan: Value, fragment: &str| {
+        let error = verify(&plan).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Plan);
+        assert!(error.message().contains(fragment), "{fragment}: {}", error.message());
+    };
+    // A bundle-1 that carries revocations (even none).
+    let mut first = good.clone();
+    first["schema"] = json!(c::BUNDLE_PLAN_SCHEMA);
+    refused(first.clone(), "cannot revoke grants");
+    first["revokes"] = json!([]);
+    refused(first, "cannot revoke grants");
+    // An unknown schema.
+    let mut unknown = good.clone();
+    unknown["schema"] = json!("anubisauto-signer-plan/bundle-3");
+    refused(unknown, "Unsupported plan schema");
+    // revokes missing, not a list, or too long.
+    let mut missing = good.clone();
+    missing.as_object_mut().unwrap().remove("revokes");
+    refused(missing, "revokes 0 to 8 grants");
+    let mut object = good.clone();
+    object["revokes"] = good["revokes"][0].clone();
+    refused(object, "revokes 0 to 8 grants");
+    let mut many = good.clone();
+    many["revokes"] = json!((0..9).map(|index| bundle_revoke(&owner, &format!("0x{:064x}", index + 1), None)).collect::<Vec<_>>());
+    refused(many, "revokes 0 to 8 grants");
+    // A revocation for another owner (its own plan is consistent, the bundle's owner is not its).
+    let stranger = key("stranger").address();
+    let mut other = good.clone();
+    other["revokes"][0] = bundle_revoke(&stranger, &old, None);
+    refused(other, "Revocation 1 of 1 is for another owner.");
+    // A revocation of a grant the bundle installs.
+    let mut own = good.clone();
+    let installed = good["items"][0]["grantId"].as_str().unwrap().to_string();
+    own["revokes"][0] = bundle_revoke(&owner, &installed, None);
+    refused(own.clone(), "revokes a grant this bundle installs");
+    own["revokes"][0] = bundle_revoke(&owner, &installed.to_uppercase().replace("0X", "0x"), None);
+    refused(own, "revokes a grant this bundle installs");
+    // The same grant twice.
+    let mut twice = good.clone();
+    twice["revokes"] = json!([bundle_revoke(&owner, &old, None), bundle_revoke(&owner, &old, None)]);
+    refused(twice, "revokes a grant twice");
+    // Calldata, selector, kind, target, value and Diamond: exactly the rules of a single revoke plan.
+    let changed = |field: &str, value: Value| {
+        let mut plan = good.clone();
+        plan["revokes"][0][field] = value;
+        plan
+    };
+    refused(changed("data", json!(format!("{}{}", c::revoke_selector(GrantKind::Policy), "ee".repeat(32)))), "Revocation 1 of 1: Revoke calldata does not name the plan's grant ID exactly.");
+    refused(changed("data", json!(format!("{}{}", c::install_selector(), &old[2..]))), "Revocation 1 of 1: Wrong method selector");
+    refused(changed("data", json!(format!("{}{}", c::revoke_selector(GrantKind::Session), &old[2..]))), "Wrong method selector");
+    refused(changed("data", json!("0xzz")), "Plan calldata is not hex.");
+    refused(changed("grantKind", json!("bundle")), "Unknown grant kind");
+    refused(changed("grantId", json!("0x1234")), "Grant ID must be a 0x-prefixed 32-byte hex value.");
+    refused(changed("kind", json!("grant")), "Revocation 1 of 1: This is a 'grant' plan, not a 'revoke' plan.");
+    refused(changed("schema", json!("anubisauto-signer-plan/bundle-2")), "Revocation 1 of 1: Unsupported plan schema");
+    refused(changed("to", json!(stranger.to_checksum())), "not the owner's own address");
+    refused(changed("value", json!("0x1")), "moves native value");
+    refused(changed("chainId", json!(1)), "Wrong chain");
+    refused(changed("implementation", json!("0x6666666666666666666666666666666666666666")), "Wrong delegate");
+}
+
+#[test]
+fn a_bundle_2_installs_the_new_grant_first_then_revokes_the_old_one_with_one_confirmation() {
+    let (world, old) = running(c::IMPLEMENTATION);
+    let plan = bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, Some(c::IMPLEMENTATION))]);
+    world.serve(plan.clone());
+    let session = world.prepare().unwrap();
+    assert_eq!(session.kind, helix_signer_core::PlanKind::Bundle);
+    assert_eq!(session.confirm_word(), "AUTHORIZE");
+    let revokes = session.summary.bundle_revokes.as_ref().unwrap();
+    assert_eq!(revokes.len(), 1);
+    assert_eq!((revokes[0].grant_id.as_str(), revokes[0].bot_script.as_deref()), (old.as_str(), Some("dai-power")));
+    assert_eq!(revokes[0].method, "revokePolicyGrant(bytes32)");
+    let text = session.summary_text();
+    for fragment in [
+        "Transaction: 2 ordinary self-calls, one per grant, then one per old grant revoked (already delegated to Helix)",
+        "--- Grant 1 of 1 ---",
+        "Revokes:     1 old grant right after the grants above, in the same confirmation: the new settings take over first, then the old grant is revoked",
+        "--- Revoke 1 of 1 ---",
+        "Bot:         dai-power (its old grant)",
+        &format!("Grant ID:    {old} (policy grant)"),
+        "Call:        ordinary self-call revokePolicyGrant(bytes32)",
+    ] {
+        assert!(text.contains(fragment), "{fragment}\n{text}");
+    }
+    let summary = serde_json::to_value(&session.summary).unwrap();
+    assert_eq!(summary["bundleRevokes"][0]["botScript"], "dai-power");
+    let (lines, log) = lines();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &log).unwrap();
+    // The grant, then the revocation: two ordinary self-calls on the next nonces.
+    let sent = world.sent();
+    assert_eq!(sent.iter().map(|tx| (tx.tx_type, tx.nonce)).collect::<Vec<_>>(), vec![(2, 3), (2, 4)]);
+    assert_eq!(hex::encode(&sent[0].data), plan["items"][0]["data"].as_str().unwrap()[2..]);
+    assert_eq!(format!("0x{}", hex::encode(&sent[1].data)), format!("{}{}", c::revoke_selector(GrantKind::Policy), &old[2..]));
+    assert_eq!(outcome.items.len(), 2);
+    assert_eq!((outcome.items[0].revoked.as_deref(), outcome.items[1].revoked.as_deref()), (None, Some(old.as_str())));
+    assert_eq!(outcome.tx_hash, outcome.items[1].tx_hash);
+    let state = world.fake.state.lock().unwrap();
+    let new = plan["items"][0]["grantId"].as_str().unwrap();
+    assert_eq!(state.policy[&world.owner][new], session_key());
+    assert!(!state.policy[&world.owner].contains_key(&old), "the old grant is revoked");
+    // Each reported to the bundle's report URL with the grant it installs or revokes.
+    assert_eq!(state.report_bodies, vec![
+        json!({"txHash": outcome.items[0].tx_hash, "grantId": new}),
+        json!({"txHash": outcome.items[1].tx_hash, "grantId": old}),
+    ]);
+    drop(state);
+    let lines = lines.lock().unwrap();
+    let codes: Vec<&str> = lines.iter().map(|line| line.code).collect();
+    let item = codes.iter().position(|code| *code == "log.bundleItem").unwrap();
+    let revoke = codes.iter().position(|code| *code == "log.bundleRevoke").unwrap();
+    assert!(item < revoke && codes[revoke..].contains(&"log.confirmedRevoke"), "{codes:?}");
+    assert_eq!(lines[revoke].text, "Revoking old grant 1 of 1 (dai-power) ...");
+}
+
+#[test]
+fn a_version_1_account_moves_with_the_grant_and_revokes_the_old_grant_on_version_2() {
+    // The website names the account's Diamond as it is (version 1), or the
+    // version 2 one the grant moves it to; both are bound to version 2 when sent.
+    for named in [Some(c::IMPLEMENTATION_V1), Some(c::IMPLEMENTATION), None] {
+        let (world, old) = running(c::IMPLEMENTATION_V1);
+        world.serve(bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, named)]));
+        let session = world.prepare().unwrap();
+        assert!(session.summary_text().contains("the first is an EIP-7702 type-4 transaction that moves the account from the version 1 to the version 2 Helix Diamond"));
+        assert_eq!(session.bundle().unwrap().revokes[0].implementation, Address::constant(c::IMPLEMENTATION));
+        let outcome = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap();
+        assert_eq!(outcome.items.iter().map(|item| item.tx_type).collect::<Vec<_>>(), vec![4, 2], "{named:?}");
+        let state = world.fake.state.lock().unwrap();
+        assert_eq!(state.code[&world.owner], delegation(c::IMPLEMENTATION));
+        assert!(!state.policy[&world.owner].contains_key(&old));
+    }
+    // A plan naming version 1 for an account on version 2 is refused before anything is signed.
+    let (world, old) = running(c::IMPLEMENTATION);
+    world.serve(bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, Some(c::IMPLEMENTATION_V1))]));
+    let error = world.prepare().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Flow);
+    assert!(error.message().starts_with(&format!("Wrong delegate {}: this account's grants run on", c::IMPLEMENTATION_V1)), "{error}");
+    assert!(world.sent().is_empty());
+}
+
+#[test]
+fn a_bundle_whose_revocation_fails_keeps_the_new_grants_and_says_the_old_one_is_left() {
+    let (world, old) = running(c::IMPLEMENTATION);
+    let plan = bundle_plan_revoking(&world.owner, vec![dai_power(), dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, None)]);
+    world.serve(plan.clone());
+    world.fake.state.lock().unwrap().revert_revoke = Some(old.clone());
+    let session = world.prepare().unwrap();
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Flow);
+    assert_eq!(error.msg().code, "flow.bundleRevokePartial");
+    assert!(error.message().contains("reverted on chain"), "{error}");
+    assert!(
+        error.message().ends_with("(the new grants are installed and the bot keeps running; the old grant was not revoked: the website shows it, and it can be revoked there)"),
+        "{error}"
+    );
+    assert_eq!(world.sent().len(), 3);
+    let state = world.fake.state.lock().unwrap();
+    for item in plan["items"].as_array().unwrap() {
+        assert_eq!(state.policy[&world.owner][item["grantId"].as_str().unwrap()], session_key());
+    }
+    assert!(state.policy[&world.owner].contains_key(&old));
+    // Only the grants were reported.
+    assert_eq!(state.report_bodies.len(), 2);
+    drop(state);
+    // A grant that fails stops the bundle before any revocation: the old grant keeps the bot running.
+    let (world, old) = running(c::IMPLEMENTATION);
+    let plan = bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, None)]);
+    world.serve(plan.clone());
+    world.fake.state.lock().unwrap().revert_grant = Some(plan["items"][0]["grantId"].as_str().unwrap().to_string());
+    let session = world.prepare().unwrap();
+    let error = flow::execute_sign(&session, world.key.clone(), &quiet).unwrap_err();
+    assert!(error.message().contains("reverted on chain"), "{error}");
+    assert_eq!(world.sent().len(), 1);
+    assert!(world.fake.state.lock().unwrap().policy[&world.owner].contains_key(&old));
+}
+
+#[test]
+fn an_old_grant_already_gone_is_skipped_and_one_of_another_kind_is_refused() {
+    // Revoked elsewhere since the plan was made: nothing to send for it.
+    let (world, old) = running(c::IMPLEMENTATION);
+    world.serve(bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, None)]));
+    let session = world.prepare().unwrap();
+    world.fake.state.lock().unwrap().policy.get_mut(&world.owner).unwrap().remove(&old);
+    let (lines, log) = lines();
+    let outcome = flow::execute_sign(&session, world.key.clone(), &log).unwrap();
+    assert_eq!(outcome.items.len(), 1);
+    assert_eq!(outcome.items[0].revoked, None);
+    assert_eq!(world.sent().len(), 1);
+    assert!(lines.lock().unwrap().iter().any(|line| line.code == "log.alreadyRevoked"));
+    // A plan revoking a policy grant that is a session grant on chain is refused before signing.
+    let (world, old) = running(c::IMPLEMENTATION);
+    {
+        let mut state = world.fake.state.lock().unwrap();
+        state.policy.get_mut(&world.owner).unwrap().remove(&old);
+        state.session.entry(world.owner).or_default().insert(old.clone(), session_key());
+    }
+    world.serve(bundle_plan_revoking(&world.owner, vec![dai_power()], 30 * 86400, vec![bundle_revoke(&world.owner, &old, None)]));
+    let error = world.prepare().unwrap_err();
+    assert_eq!(error.msg().code, "flow.kindMismatch");
+    assert!(world.sent().is_empty());
+}
+
+#[test]
+fn a_bundle_2_edit_must_revoke_the_same_grants() {
+    let (world, old) = running(c::IMPLEMENTATION);
+    let other = format!("0x{}", "0e".repeat(32));
+    world.fake.state.lock().unwrap().policy.get_mut(&world.owner).unwrap().insert(other.clone(), session_key());
+    let owner = world.owner;
+    let revokes = vec![bundle_revoke(&owner, &old, None), bundle_revoke(&owner, &other, None)];
+    world.serve(bundle_plan_revoking(&owner, vec![dai_power()], 30 * 86400, revokes));
+    let answer = |change: fn(&mut Value)| -> CustomizeAnswer {
+        Box::new(move |plan, request| {
+            let mut answer = plan.clone();
+            for item in answer["items"].as_array_mut().unwrap() {
+                *item = rebuild(item, request);
+            }
+            change(&mut answer);
+            (200, answer)
+        })
+    };
+    let session = world.prepare().unwrap();
+    let until = (now() + 90 * 86400) as i64;
+    let request = CustomizeRequest { valid_until: Some(until), remaining_calls: None, rules: Vec::new() };
+    // The same revocations: the edit is accepted and they stay.
+    world.fake.state.lock().unwrap().customize = Some(answer(|_| {}));
+    let updated = flow::customize(&session, &request, &quiet).unwrap();
+    let revoked: Vec<&str> = updated.bundle().unwrap().revokes.iter().map(|revoke| revoke.grant_id.as_str()).collect();
+    assert_eq!(revoked, vec![old.as_str(), other.as_str()]);
+    assert_eq!(updated.summary.bundle_revokes.as_ref().unwrap().len(), 2);
+    // Dropped, swapped, replaced or added revocations are refused.
+    let changes: [fn(&mut Value); 4] = [
+        |plan| {
+            plan["revokes"].as_array_mut().unwrap().pop();
+        },
+        |plan| plan["revokes"].as_array_mut().unwrap().swap(0, 1),
+        |plan| {
+            let owner = Address::parse(plan["owner"].as_str().unwrap()).unwrap();
+            plan["revokes"][1] = bundle_revoke(&owner, &format!("0x{}", "0f".repeat(32)), None);
+        },
+        |plan| {
+            plan["schema"] = json!(c::BUNDLE_PLAN_SCHEMA);
+            plan.as_object_mut().unwrap().remove("revokes");
+        },
+    ];
+    for change in changes {
+        world.fake.state.lock().unwrap().customize = Some(answer(change));
+        let error = flow::customize(&updated, &request, &quiet).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Flow);
+        assert!(error.message().contains("The website's new plan changes the grants the bundle revokes."), "{error}");
+    }
 }
 
 #[test]

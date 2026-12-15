@@ -1051,6 +1051,62 @@ describe("How long to authorize", () => {
     ]);
   });
 
+  it("shows a bundle that changes a running bot's settings: its new grant, then the old grant revoked in the same confirmation", async () => {
+    backend.answers.prepare_request = () => bundleSession(serverNow, serverNow + 30 * DAY, ["dai-power"], ["dai-power"]);
+    await open();
+    const old = "0x" + "0d".repeat(31) + "00";
+    expect($("request-heading").textContent).toBe("Change hosted bot settings");
+    expect($("bundle-items").querySelectorAll('[data-testid="bundle-item"]').length).toBe(1);
+    // One bot: no "one transaction per bot" note; the revocation's note says what signing does.
+    expect($("bundle-note").hidden).toBe(true);
+    expect($("bundle-revokes").hidden).toBe(false);
+    expect($("bundle-revokes").textContent).toContain("Old grants that will be revoked");
+    expect($("bundle-revoke-note").textContent).toBe(
+      "The new settings take over first; right after, in this same confirmation, each old grant below is revoked (one more transaction each). The bot keeps running.",
+    );
+    const revoke = document.querySelector('[data-testid="bundle-revoke"]')!;
+    expect([...revoke.querySelectorAll("dt")].map((label) => label.textContent)).toEqual(["Bot", "Grant"]);
+    expect([...revoke.querySelectorAll("dd")].map((value) => value.textContent)).toEqual(["dai-power", old]);
+    // The full summary lists it too.
+    ($("technical") as HTMLDetailsElement).open = true;
+    expect($("summary").textContent).toContain(`Revoke 1 of 1: dai-power, grant ${old} (policy grant)`);
+    // Every language names it; the confirmation word stays AUTHORIZE (one confirmation for everything).
+    setLanguage("zh-Hant");
+    expect($("request-heading").textContent).toBe("修改託管 Bot 的設定");
+    expect($("bundle-revokes").textContent).toContain("將撤銷的舊授權");
+    expect($("bundle-revoke-note").textContent).toContain("新的設定會先生效");
+    setLanguage("en");
+    expect($("confirm-word").getAttribute("disabled")).toBeNull();
+    backend.answers.sign = () => ({
+      txHash: "0x" + "bb".repeat(32), block: 102, reported: true, reportMessage: "", kind: "bundle", owner: OWNER,
+      items: [{ txHash: "0x" + "aa".repeat(32), block: 101, reported: true }, { txHash: "0x" + "bb".repeat(32), block: 102, reported: true, revoked: old }],
+    });
+    type("confirm-word", "AUTHORIZE");
+    $<HTMLButtonElement>("sign").click();
+    await tick(10);
+    expect($("result").textContent).toContain("Done: the new grants are in effect and the old ones are revoked.");
+    expect([...document.querySelectorAll('[data-testid="result-item"]')].map((line) => line.textContent)).toEqual([`Bot 1: transaction 0x${"aa".repeat(32)} (block 101).`]);
+    expect([...document.querySelectorAll('[data-testid="result-revoke"]')].map((line) => line.textContent)).toEqual([
+      `Old grant ${old} revoked: transaction 0x${"bb".repeat(32)} (block 102).`,
+    ]);
+  });
+
+  it("shows no revocations for a bundle that only authorizes bots", async () => {
+    backend.answers.prepare_request = () => bundleSession(serverNow, serverNow + 30 * DAY, ["dai-power", "origin-burn-claim"]);
+    await open();
+    expect($("bundle-revokes").hidden).toBe(true);
+    expect($("request-heading").textContent).toBe("Authorize 2 hosted bots");
+  });
+
+  it("shows the one-transaction-per-bot note and the revocations for several bots with one changed", async () => {
+    backend.answers.prepare_request = () => bundleSession(serverNow, serverNow + 30 * DAY, ["dai-power", "origin-burn-claim"], ["dai-power"]);
+    await open();
+    expect($("request-heading").textContent).toBe("Change hosted bot settings");
+    expect($("bundle-note").hidden).toBe(false);
+    expect($("bundle-revokes").hidden).toBe(false);
+    expect(document.querySelectorAll('[data-testid="bundle-revoke"]')).toHaveLength(1);
+  });
+
   it("keeps a call count set by hand when the days change, until the recommended value is chosen again", async () => {
     await open();
     ($("editor-section") as HTMLDetailsElement).open = true;

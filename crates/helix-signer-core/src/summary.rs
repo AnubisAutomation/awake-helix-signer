@@ -291,6 +291,21 @@ pub struct RevokeSummary {
     pub delegate_name: String,
 }
 
+/// An old grant a bundle revokes once its grants are installed (a running
+/// bot's settings changed: its new grant takes over first).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleRevokeSummary {
+    /// ``revokePolicyGrant(bytes32)`` or ``revokeGrant(bytes32)``.
+    pub method: String,
+    /// The old grant's ID.
+    pub grant_id: String,
+    /// ``policy`` or ``session``.
+    pub grant_kind: GrantKind,
+    /// The bot's script name from the website (display only), if any.
+    pub bot_script: Option<String>,
+}
+
 /// What a restore does: delegate the account to the version 2 Diamond again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -384,6 +399,10 @@ pub struct Summary {
     /// A bundle's grants, in the order they are sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle: Option<Vec<GrantSummary>>,
+    /// The old grants a bundle revokes right after its grants, in the order
+    /// they are sent (a bundle of schema 2 that has any).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_revokes: Option<Vec<BundleRevokeSummary>>,
     /// Auto top-up details.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_up: Option<TopUpSummary>,
@@ -474,6 +493,22 @@ impl Summary {
                 lines.push(format!("--- Grant {} of {total} ---", index + 1));
                 lines.extend(self.grant_lines(grant));
             }
+        }
+        if let Some(revokes) = &self.bundle_revokes {
+            let total = revokes.len();
+            let count = if total == 1 { "1 old grant".to_string() } else { format!("{total} old grants") };
+            lines.push(format!(
+                "Revokes:     {count} right after the grants above, in the same confirmation: the new settings take over first, then the old grant is revoked"
+            ));
+            for (index, revoke) in revokes.iter().enumerate() {
+                lines.push(format!("--- Revoke {} of {total} ---", index + 1));
+                if let Some(script) = &revoke.bot_script {
+                    lines.push(format!("Bot:         {script} (its old grant)"));
+                }
+                lines.push(format!("Grant ID:    {} ({} grant)", revoke.grant_id, revoke.grant_kind.as_str()));
+                lines.push(format!("Call:        ordinary self-call {}", revoke.method));
+            }
+            lines.push("After this the session key can no longer act for the old grants; the new grants above keep the bots running.".into());
         }
         if let Some(revoke) = &self.revoke {
             lines.push(format!("Grant ID:    {} ({} grant)", revoke.grant_id, revoke.grant_kind.as_str()));
@@ -622,6 +657,7 @@ fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>,
         revoke: None,
         restore: None,
         bundle: None,
+        bundle_revokes: None,
         top_up: None,
     }
 }
@@ -645,22 +681,45 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
 
 /// Summarize a verified bundle: the first transaction also delegates (or
 /// moves, or replaces) the account when it needs it; the others are ordinary
-/// self-calls on the version 2 Diamond.
+/// self-calls on the version 2 Diamond. The old grants it revokes follow the
+/// grants, one ordinary self-call each.
 pub fn bundle_summary(plan: &BundlePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Bundle, plan.owner, state, api, rpc_url, constants);
     let total = plan.items.len();
+    let (count, each) = match plan.revokes.len() {
+        0 => (total, "one per grant"),
+        revokes => (total + revokes, "one per grant, then one per old grant revoked"),
+    };
     summary.transaction = if state.foreign().is_some() {
-        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that replaces another platform's delegation with the version 2 Helix Diamond")
+        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that replaces another platform's delegation with the version 2 Helix Diamond")
     } else if state.kind == AccountKind::V1 {
-        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that moves the account from the version 1 to the version 2 Helix Diamond")
+        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that moves the account from the version 1 to the version 2 Helix Diamond")
     } else if state.needs_authorization(true) {
-        format!("{total} transactions from the owner to itself, one per grant; the first is an EIP-7702 type-4 transaction that also delegates the account")
+        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that also delegates the account")
     } else {
-        format!("{total} ordinary self-calls, one per grant (already delegated to Helix)")
+        format!("{count} ordinary self-calls, {each} (already delegated to Helix)")
     };
     summary.bundle =
         Some(plan.items.iter().enumerate().map(|(index, item)| grant_details(item, state, constants, index == 0)).collect());
+    if !plan.revokes.is_empty() {
+        summary.bundle_revokes = Some(
+            plan.revokes
+                .iter()
+                .map(|revoke| BundleRevokeSummary {
+                    method: revoke.grant_kind.revoke_signature().to_string(),
+                    grant_id: revoke.grant_id.clone(),
+                    grant_kind: revoke.grant_kind,
+                    bot_script: website_script(&revoke.plan),
+                })
+                .collect(),
+        );
+    }
     summary
+}
+
+/// The bot's script name the website gives in a plan (display only).
+fn website_script(plan: &Value) -> Option<String> {
+    plan.get("bot").and_then(Value::as_object).and_then(|bot| bot.get("script")).filter(|script| truthy(script)).map(py_str)
 }
 
 /// What one grant installs; ``first``: its transaction is the one that
@@ -669,13 +728,7 @@ fn grant_details(plan: &GrantPlan, state: &AccountState, constants: &Constants, 
     let delegates = first && state.needs_authorization(true);
     let moves_from = (first && state.kind == AccountKind::V1).then_some(constants.implementation_v1);
     let replaces = if first { state.foreign().map(str::to_string) } else { None };
-    let bot_script = plan
-        .plan
-        .get("bot")
-        .and_then(Value::as_object)
-        .and_then(|bot| bot.get("script"))
-        .filter(|script| truthy(script))
-        .map(py_str);
+    let bot_script = website_script(&plan.plan);
     let customized = plan
         .plan
         .get("customization")

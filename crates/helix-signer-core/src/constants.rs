@@ -320,7 +320,13 @@ pub const RESTORE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/restore-1";
 /// ([`PLAN_SCHEMA`]) verified on its own; the owner confirms once and each is
 /// sent as its own transaction.
 pub const BUNDLE_PLAN_SCHEMA: &str = "anubisauto-signer-plan/bundle-1";
-/// Most grants one bundle may hold.
+/// Bundle plan schema 2 (app 0.9.3): a bundle that also revokes old grants
+/// (``revokes``) once its grants are installed. A running bot's settings
+/// changed on the website: a new grant for the same bot first, then its old
+/// grant revoked, all confirmed once. Every revocation is a complete revoke
+/// plan ([`REVOKE_PLAN_SCHEMA`]) verified on its own.
+pub const BUNDLE_PLAN_SCHEMA_2: &str = "anubisauto-signer-plan/bundle-2";
+/// Most grants one bundle may hold (and most grants it may revoke).
 pub const MAX_BUNDLE_ITEMS: usize = 8;
 
 /// Session key attestation document version.

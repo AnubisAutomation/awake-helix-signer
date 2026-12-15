@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.3 (2026-12-16)
+
+- **Change a running bot's settings with one confirmation.** The website can
+  hand over a bundle that also revokes old grants
+  (`anubisauto-signer-plan/bundle-2`): a bot's new settings are a new grant
+  for the same bot (the same session key and bot ID, a new grant ID), and its
+  old grant is revoked right after. The signer installs every new grant
+  first, then sends each revocation as its own transaction, reported with the
+  grant ID it revokes, so the bot keeps running throughout; one AUTHORIZE (or
+  Face ID) covers everything. Each revocation is verified exactly like a
+  single revoke plan, for the bundle's owner, never one of the bundle's own
+  grants and never twice, and is bound to the account's delegation as it is
+  after the grants (a grant moves an account on the version 1 Diamond to
+  version 2). An old grant already gone is skipped; a revocation that fails
+  says the new grants are installed and the bot keeps running, and that the
+  old grant can be revoked on the website.
+- **The request shows what is revoked.** Under the bots' blocks a section
+  lists each old grant to revoke (its bot and grant ID) and says the new
+  settings take over first and the old grant is revoked right after, in the
+  same confirmation; the result lists each revocation, and the command line's
+  summary shows the same. Changing the length must keep exactly the same
+  revocations.
+- **The signer says it can.** Plan requests carry `X-Anubisauto-Bundle: 2`;
+  the website serves a bundle that revokes only to such a signer (one that
+  sends `1` still gets bundles of grants only). A bundle-1 that lists
+  revocations is refused.
+
 ## 0.9.2 (2026-12-14)
 
 - **The website's API on its own host.** The app calls the official

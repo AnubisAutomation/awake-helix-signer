@@ -233,16 +233,20 @@ export function sliderSession(serverNow: number, validUntil: number, calls: numb
 }
 
 /** A bundle from the website's bot board: the given bots' grants, one length for all
- * (the editor carries only the shared expiry range; no calls or caps are edited). */
-export function bundleSession(serverNow: number, validUntil: number, scripts: string[]): SessionView {
+ * (the editor carries only the shared expiry range; no calls or caps are edited).
+ * `revoked`: the bots whose old grants it revokes right after (a bot's settings changed). */
+export function bundleSession(serverNow: number, validUntil: number, scripts: string[], revoked: string[] = []): SessionView {
   const one = sliderSession(serverNow, validUntil, 120, [], 3653);
   const grant = one.summaryData.grant!;
   const items = scripts.map((script, index) => ({ ...grant, botScript: script, botId: `0000000${index}-0000-4000-8000-000000000000`, grantId: "0x" + String(index + 1).repeat(64), delegates: index === 0 }));
+  const bundleRevokes = revoked.map((script, index) => ({
+    method: "revokePolicyGrant(bytes32)", grantId: "0x" + "0d".repeat(31) + String(index).padStart(2, "0"), grantKind: "policy" as const, botScript: script,
+  }));
   return {
     ...one,
     kind: "bundle",
     summary: `Owner: ${OWNER}\nTransaction: ${scripts.length} transactions from the owner to itself, one per grant`,
-    summaryData: { ...one.summaryData, kind: "bundle", grant: null, bundle: items },
+    summaryData: { ...one.summaryData, kind: "bundle", grant: null, bundle: items, ...(revoked.length ? { bundleRevokes } : {}) },
     editor: {
       ...one.editor!,
       rules: [],

@@ -148,7 +148,8 @@ pub struct GrantPlan {
 }
 
 /// A verified bundle: several bots' grants the owner confirms once; each is
-/// installed by its own transaction, in order.
+/// installed by its own transaction, in order; then (schema 2) each old grant
+/// it revokes, one transaction each.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BundlePlan {
@@ -158,6 +159,10 @@ pub struct BundlePlan {
     pub implementation: Address,
     /// The grants, each verified like a single grant plan.
     pub items: Vec<GrantPlan>,
+    /// The old grants revoked once every grant is installed (a bot's settings
+    /// changed: its new grant first, then its old one), each verified like a
+    /// single revoke plan; empty for a schema 1 bundle.
+    pub revokes: Vec<RevokePlan>,
     /// The expiry every grant shares (Unix seconds).
     pub valid_until: u64,
     /// Raw plan.
@@ -648,6 +653,12 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
 /// delegate; then every item exactly as a single grant plan
 /// ([`verify_grant_plan`]), all for that owner, with distinct grant IDs and
 /// bots, and one shared expiry (the owner chooses one length for all).
+///
+/// Schema 2 ([`c::BUNDLE_PLAN_SCHEMA_2`]) also lists the old grants to revoke
+/// after the grants (``revokes``, 0 to [`c::MAX_BUNDLE_ITEMS`]): each exactly
+/// as a single revoke plan ([`verify_revoke_plan`]), for the same owner, none
+/// of them a grant the bundle installs, none twice. A schema 1 bundle revokes
+/// nothing.
 pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<BundlePlan> {
     let map = plan.as_object().ok_or_else(|| Error::plan("Plan is not a JSON object."))?;
     let shown = get(map, "kind");
@@ -655,12 +666,16 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
         return Err(Error::plan(format!("This is a {} plan, not a 'bundle' plan.", py_repr(shown))));
     }
     let schema = get(map, "schema");
-    if schema.as_str() != Some(c::BUNDLE_PLAN_SCHEMA) {
-        return Err(Error::plan(format!(
-            "Unsupported plan schema {}; update the signer from the website and create a new plan on the dashboard.",
-            py_repr(schema)
-        )));
-    }
+    let revokes_grants = match schema.as_str() {
+        Some(c::BUNDLE_PLAN_SCHEMA) => false,
+        Some(c::BUNDLE_PLAN_SCHEMA_2) => true,
+        _ => {
+            return Err(Error::plan(format!(
+                "Unsupported plan schema {}; update the signer from the website and create a new plan on the dashboard.",
+                py_repr(schema)
+            )))
+        }
+    };
     let chain = get(map, "chainId");
     if !py_int_eq(chain, constants.chain_id) || chain.is_boolean() {
         return Err(Error::plan(format!("Wrong chain {}: only Anubis Chain {} is supported.", py_repr(chain), constants.chain_id)));
@@ -700,7 +715,46 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
     if items.iter().any(|item| item.valid_until != valid_until) {
         return Err(Error::plan("The bundle's grants do not all end at the same time."));
     }
-    Ok(BundlePlan { owner, implementation, items, valid_until, plan: plan.clone() })
+    let revokes = if revokes_grants {
+        verify_bundle_revokes(map.get("revokes"), &owner, &grants, constants)?
+    } else if map.contains_key("revokes") {
+        return Err(Error::plan(format!(
+            "A {} bundle cannot revoke grants (revokes); only a {} bundle can.",
+            c::BUNDLE_PLAN_SCHEMA,
+            c::BUNDLE_PLAN_SCHEMA_2
+        )));
+    } else {
+        Vec::new()
+    };
+    Ok(BundlePlan { owner, implementation, items, revokes, valid_until, plan: plan.clone() })
+}
+
+/// A schema 2 bundle's revocations: each verified like a single revoke plan,
+/// for the bundle's owner, never a grant the bundle installs (``grants``),
+/// never one grant twice.
+fn verify_bundle_revokes(raw: Option<&Value>, owner: &Address, grants: &HashSet<String>, constants: &Constants) -> Result<Vec<RevokePlan>> {
+    let raw_revokes = match raw {
+        Some(Value::Array(items)) if items.len() <= c::MAX_BUNDLE_ITEMS => items,
+        _ => return Err(Error::plan(format!("A bundle revokes 0 to {} grants (revokes).", c::MAX_BUNDLE_ITEMS))),
+    };
+    let total = raw_revokes.len();
+    let mut revoked = HashSet::new();
+    let mut revokes = Vec::with_capacity(total);
+    for (index, raw) in raw_revokes.iter().enumerate() {
+        let revoke = verify_revoke_plan(raw, constants)
+            .map_err(|error| Error::plan(format!("Revocation {} of {total}: {}", index + 1, error.message())))?;
+        if revoke.owner != *owner {
+            return Err(Error::plan(format!("Revocation {} of {total} is for another owner.", index + 1)));
+        }
+        if grants.contains(&revoke.grant_id) {
+            return Err(Error::plan(format!("Revocation {} of {total} revokes a grant this bundle installs.", index + 1)));
+        }
+        if !revoked.insert(revoke.grant_id.clone()) {
+            return Err(Error::plan("The bundle revokes a grant twice."));
+        }
+        revokes.push(revoke);
+    }
+    Ok(revokes)
 }
 
 /// Unix seconds of an ISO 8601 / RFC 3339 time (``2026-12-02T08:15:00.123456+00:00``,
@@ -836,6 +890,21 @@ pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<
     Ok(())
 }
 
+/// Bind a bundle's revocation to ``delegate``, the Diamond the account uses
+/// for it once the bundle's grants are installed (they may move it from
+/// version 1 to version 2). A plan that names a Diamond must name the
+/// account's own: the one it used when the bundle was checked (``before``)
+/// or ``delegate``.
+pub fn bind_bundle_revoke_delegate(plan: &mut RevokePlan, before: Address, delegate: Address) -> Result<()> {
+    let mut checked = plan.clone();
+    if checked.named_implementation == Some(before) {
+        checked.named_implementation = None;
+    }
+    bind_revoke_delegate(&mut checked, delegate)?;
+    plan.implementation = delegate;
+    Ok(())
+}
+
 /// Build a revocation without the website.
 pub fn offline_revoke(owner: &str, grant_id: &str, grant_kind: &str, constants: &Constants) -> Result<RevokePlan> {
     let checked = field_address(Some(&Value::String(owner.to_string())), "owner")?;
@@ -955,5 +1024,46 @@ mod restore_tests {
         // A grant or revoke verifier refuses a restore plan.
         assert!(verify_grant_plan(&plan(), &constants, Some(NOW)).unwrap_err().message().contains("not a 'grant' plan"));
         assert!(verify_revoke_plan(&plan(), &constants).unwrap_err().message().contains("not a 'revoke' plan"));
+    }
+}
+
+#[cfg(test)]
+mod bundle_revoke_tests {
+    use super::*;
+    use serde_json::json;
+
+    const OWNER: &str = "0x814CEceE4ab7a2c37ED2F2C67bef5B325Ac53bDF";
+    const GRANT: &str = "0x0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
+
+    fn revoke(implementation: Value) -> RevokePlan {
+        let plan = json!({
+            "schema": c::REVOKE_PLAN_SCHEMA, "kind": "revoke", "chainId": 6714, "owner": OWNER, "implementation": implementation,
+            "to": OWNER, "value": "0x0", "grantId": GRANT, "grantKind": "policy",
+            "data": format!("{}{}", c::revoke_selector(GrantKind::Policy), &GRANT[2..]), "bot": {"id": 7, "script": "dai-power"},
+        });
+        verify_revoke_plan(&plan, &c::production()).unwrap()
+    }
+
+    #[test]
+    fn a_bundle_revocation_names_the_account_s_diamond_before_or_after_the_grants() {
+        let constants = c::production();
+        let (v1, v2) = (constants.implementation_v1, constants.implementation);
+        // A version 1 account the grants move to version 2: the plan may name either, or none.
+        for named in [json!(c::IMPLEMENTATION_V1), json!(c::IMPLEMENTATION), Value::Null] {
+            let mut plan = revoke(named.clone());
+            bind_bundle_revoke_delegate(&mut plan, v1, v2).unwrap();
+            assert_eq!(plan.implementation, v2, "{named}");
+            // The plan keeps what it named: bound again when it is sent.
+            assert_eq!(plan.named_implementation, named.as_str().map(Address::constant));
+        }
+        // An account on version 2 throughout: version 1 is not its Diamond.
+        let mut plan = revoke(json!(c::IMPLEMENTATION_V1));
+        let error = bind_bundle_revoke_delegate(&mut plan, v2, v2).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Plan);
+        assert!(error.message().starts_with(&format!("Wrong delegate {v1}: this account's grants run on")), "{error}");
+        assert_eq!(plan.implementation, v1, "a refused plan is left as it was");
+        // A single revocation still binds strictly to the account's own Diamond.
+        let mut single = revoke(json!(c::IMPLEMENTATION_V1));
+        assert!(bind_revoke_delegate(&mut single, v2).is_err());
     }
 }

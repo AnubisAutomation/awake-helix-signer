@@ -18,10 +18,12 @@
 // A bundle (the website's bot board, 0.8.0) is several bots' grants signed
 // at once: one length for all of them on top, then one block per bot (its
 // facts and calls, folded like a single grant's), one confirmation, and one
-// transaction per bot in that order.
+// transaction per bot in that order. A bundle that changes a running bot's
+// settings (0.9.3) also lists the old grants revoked right after, in the
+// same confirmation (one more transaction each).
 // A restore plan code (another platform took the account) opens here too.
 // Then: done.
-import type { GrantSummary, Summary } from "../api";
+import type { BundleRevokeSummary, GrantSummary, Summary } from "../api";
 import {
   applyEdit,
   closeRequest,
@@ -122,6 +124,37 @@ export function renderBundle(list: HTMLElement, summary: Summary): void {
   );
 }
 
+/** The old grants a bundle revokes right after its grants: that the new
+ * settings take over first, then each grant (its bot and grant ID). */
+export function renderBundleRevokes(box: HTMLElement, summary: Summary): void {
+  const revokes: BundleRevokeSummary[] = summary.bundleRevokes ?? [];
+  const fact = (label: string, value: string) => h("div", { class: "fact" }, h("dt", {}, label), h("dd", { class: "mono", "data-raw": "" }, value));
+  box.replaceChildren(
+    ...(revokes.length
+      ? [
+          h(
+            "section",
+            { class: "bundle-item" },
+            h("h4", { class: "bundle-item-title" }, h("span", {}, t("bundle.revokeTitle"))),
+            h("p", { class: "hint", "data-testid": "bundle-revoke-note" }, t("bundle.revokeNote")),
+            h(
+              "div",
+              { class: "bundle-items" },
+              ...revokes.map((revoke) =>
+                h(
+                  "dl",
+                  { class: "facts", "data-testid": "bundle-revoke" },
+                  ...(revoke.botScript ? [fact(t("plain.label.bot"), revoke.botScript)] : []),
+                  fact(t("plain.label.grant"), revoke.grantId),
+                ),
+              ),
+            ),
+          ),
+        ]
+      : []),
+  );
+}
+
 /** "Authorize for N days", or half a year / N years for the long stops. */
 function durationText(days: number): string {
   const stop = longStop(days);
@@ -170,6 +203,8 @@ export class RequestView {
   /** A bundle: what signing does, and one block per bot. */
   private bundleNote = h("p", { class: "hint", "data-testid": "bundle-note" });
   private bundleItems = h("div", { class: "bundle-items", "data-testid": "bundle-items" });
+  /** A bundle that changes a running bot's settings: the old grants revoked right after. */
+  private bundleRevokes = h("div", { class: "bundle-items", "data-testid": "bundle-revokes" });
   // How long to authorize (websites that send their clock).
   private duration = h("div", { class: "duration", "data-testid": "duration" });
   private durationTitle = h("h4", { class: "duration-title" });
@@ -291,6 +326,7 @@ export class RequestView {
       this.duration,
       this.bundleNote,
       this.bundleItems,
+      this.bundleRevokes,
       this.allowedFold,
       this.rulesFold,
       this.detailsFold,
@@ -394,12 +430,15 @@ export class RequestView {
     const session = "session" in state ? state.session : null;
     const bundle = session?.kind === "bundle";
     const bots = bundle ? (session.summaryData.bundle?.length ?? 0) : 0;
+    const revokes = bundle ? (session.summaryData.bundleRevokes?.length ?? 0) : 0;
     this.heading.textContent = restore
       ? t("request.headingRestore")
       : link?.action === "revoke"
         ? t("request.headingRevoke")
         : bundle
-          ? t("request.headingBundle", { n: bots })
+          ? revokes
+            ? t("request.headingModify")
+            : t("request.headingBundle", { n: bots })
           : session?.kind === "topup"
             ? t("request.headingTopUp")
             : t("request.headingSign");
@@ -428,6 +467,7 @@ export class RequestView {
       this.plain.replaceChildren();
       this.rules.replaceChildren();
       this.bundleItems.replaceChildren();
+      this.bundleRevokes.replaceChildren();
       this.hasRules = false;
     } else if (!Array.isArray(this.summaryFor) || this.summaryFor[0] !== summaryKey![0] || this.summaryFor[1] !== summaryKey![1]) {
       this.summaryFor = summaryKey;
@@ -440,8 +480,10 @@ export class RequestView {
         this.rules.replaceChildren();
         this.hasRules = false;
         renderBundle(this.bundleItems, session.summaryData);
+        renderBundleRevokes(this.bundleRevokes, session.summaryData);
       } else {
         this.bundleItems.replaceChildren();
+        this.bundleRevokes.replaceChildren();
         this.hasRules = renderPlain({ warnings: this.warnings, facts: this.plain, rules: this.rules }, session.summaryData);
       }
     }
@@ -449,8 +491,10 @@ export class RequestView {
     show(this.rulesFold, this.hasRules);
     show(this.allowedFold, !bundle);
     this.bundleNote.textContent = bundle ? t("bundle.note", { n: bots }) : "";
-    show(this.bundleNote, bundle);
+    // One bot's settings changed: the revocation's note says it all (one confirmation, the new grant first).
+    show(this.bundleNote, bundle && !(revokes > 0 && bots === 1));
     show(this.bundleItems, bundle);
+    show(this.bundleRevokes, bundle && revokes > 0);
     this.technicalSummary.textContent = t("request.technical");
 
     show(this.confirmStep, !!session && !nothing);
@@ -543,10 +587,15 @@ export class RequestView {
     if (state.phase === "done") {
       const items = state.result.items ?? [];
       if (items.length) {
-        // A bundle: how many bots, then each transaction.
+        // A bundle: how many bots, then each transaction (each old grant revoked last).
+        const grants = items.filter((item) => !item.revoked);
+        const revoked = items.filter((item) => !!item.revoked);
         this.result.replaceChildren(
-          h("span", {}, t("result.bundleDone", { n: items.length })),
-          ...items.map((item, index) => h("span", { class: "result-line", "data-testid": "result-item" }, t("result.bundleItem", { index: index + 1, tx: item.txHash, block: item.block }))),
+          h("span", {}, revoked.length ? t("result.bundleModified") : t("result.bundleDone", { n: items.length })),
+          ...grants.map((item, index) => h("span", { class: "result-line", "data-testid": "result-item" }, t("result.bundleItem", { index: index + 1, tx: item.txHash, block: item.block }))),
+          ...revoked.map((item) =>
+            h("span", { class: "result-line", "data-testid": "result-revoke" }, t("result.bundleRevokeItem", { grant: item.revoked ?? "", tx: item.txHash, block: item.block })),
+          ),
           h("span", {}, t(items.every((item) => item.reported) ? "result.reported" : "result.onChain")),
         );
       } else {

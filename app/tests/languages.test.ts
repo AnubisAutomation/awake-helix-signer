@@ -11,7 +11,7 @@ import { audit, deniedWords, type Leak } from "../src/i18n/audit";
 import { DICTIONARIES, LANGUAGES, msgText, placeholders, setLanguage, type Language } from "../src/i18n";
 import { initialGrants, initialRequest } from "../src/machines";
 import { Shell } from "../src/views/shell";
-import { $, API, click, FakeBackend, FOREIGN, grantRow, listing, m, OWNER, restoreSession, revokeSummary, settle, site, sliderSession, type } from "./fixtures";
+import { $, API, bundleSession, click, FakeBackend, FOREIGN, grantRow, listing, m, OWNER, refused, restoreSession, revokeSummary, settle, site, sliderSession, type } from "./fixtures";
 
 let backend: FakeBackend;
 
@@ -139,6 +139,37 @@ describe("every screen follows the selected language", () => {
     await click("sign");
     expect(store.request.phase).toBe("done");
     expectEveryLanguage("signed result");
+  });
+
+  it("request: a bundle that changes a bot's settings, its progress, a revocation that failed, and the result", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    backend.answers.prepare_request = () => bundleSession(now, now + 30 * 86400, ["dai-power"], ["dai-power"]);
+    await verifiedRequest();
+    expect($("bundle-revokes").hidden).toBe(false);
+    ($("technical") as HTMLDetailsElement).open = true;
+    const old = "0x" + "0d".repeat(32);
+    backend.emit("signer://log", { scope: "request", line: "", msg: m("log.bundleRevoke", "Revoking old grant 1 of 1 (dai-power) ...", { index: "1", total: "1", bot: "dai-power" }) });
+    expectEveryLanguage("bundle that revokes an old grant");
+    backend.answers.sign = () => {
+      const cause = m("chain.reverted", `Transaction ${old} reverted on chain.`, { tx: old });
+      throw refused(m("flow.bundleRevokePartial", "x", { cause }));
+    };
+    type("confirm-word", "AUTHORIZE");
+    await click("sign");
+    expect($("status").textContent).toContain("the new grants are installed and the bot keeps running");
+    expectEveryLanguage("a revocation that failed after the grants");
+    backend.answers.prepare_request = () => bundleSession(now, now + 30 * 86400, ["dai-power"], ["dai-power"]);
+    await closeRequest();
+    await handleUrl(`anubisauto://sign?plan=${"A".repeat(32)}`);
+    backend.answers.sign = () => ({
+      txHash: old, block: 102, reported: true, reportMessage: "", kind: "bundle", owner: OWNER,
+      items: [{ txHash: "0x" + "aa".repeat(32), block: 101, reported: true }, { txHash: old, block: 102, reported: true, revoked: "0x" + "0d".repeat(31) + "00" }],
+    });
+    type("confirm-word", "AUTHORIZE");
+    await click("sign");
+    expect(store.request.phase).toBe("done");
+    expect(document.querySelectorAll('[data-testid="result-revoke"]')).toHaveLength(1);
+    expectEveryLanguage("bundle result with a revoked grant");
   });
 
   it("refused links and the discard dialog", async () => {

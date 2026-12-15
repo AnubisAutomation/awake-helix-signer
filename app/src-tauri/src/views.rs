@@ -188,18 +188,22 @@ pub struct SignResult {
     pub kind: String,
     /// The plan's account (checksummed).
     pub owner: String,
-    /// A bundle: each grant's transaction, in order (the fields above are the last one's).
+    /// A bundle: each grant's transaction, in order, then each old grant's
+    /// revocation (the fields above are the last one's).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<SignedItem>,
 }
 
-/// One grant of a signed bundle.
+/// One transaction of a signed bundle: a grant, or an old grant's revocation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedItem {
     pub tx_hash: String,
     pub block: u64,
     pub reported: bool,
+    /// The old grant this transaction revoked (None for a grant).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

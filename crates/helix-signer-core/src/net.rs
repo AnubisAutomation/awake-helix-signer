@@ -26,10 +26,14 @@ pub fn user_agent() -> String {
 /// `constants::MAX_GRANT_DAYS`) on the website's plan requests: the website
 /// offers a signer without it (before 0.7.6) at most 90 days.
 pub const GRANT_DAYS_HEADER: &str = "X-Anubisauto-Grant-Days";
-/// The header saying the signer can sign a bundle (several bots' grants in
-/// one request, `constants::BUNDLE_PLAN_SCHEMA`, since 0.8.0): the website
-/// serves a bundle only to such a signer.
+/// The header saying which bundles the signer can sign: `1` several bots'
+/// grants in one request (`constants::BUNDLE_PLAN_SCHEMA`, since 0.8.0), `2`
+/// also a bundle that revokes old grants after its grants
+/// (`constants::BUNDLE_PLAN_SCHEMA_2`, since 0.9.3). The website serves a
+/// bundle only to a signer that says so, and one that revokes only to `2`.
 pub const BUNDLE_HEADER: &str = "X-Anubisauto-Bundle";
+/// The highest bundle schema this signer signs (sent in [`BUNDLE_HEADER`]).
+pub const BUNDLE_VERSION: &str = "2";
 
 /// The headers of a JSON request to `url`: plan requests (`/api/signer/plans/…`)
 /// also declare the longest grant this signer accepts and that it signs bundles.
@@ -37,7 +41,7 @@ fn json_headers(url: &str) -> Vec<(String, String)> {
     let mut headers = vec![("Accept".to_string(), "application/json".to_string()), ("User-Agent".to_string(), user_agent())];
     if urlsplit(url).map(|parts| parts.path.starts_with("/api/signer/plans/")).unwrap_or(false) {
         headers.push((GRANT_DAYS_HEADER.to_string(), crate::constants::MAX_GRANT_DAYS.to_string()));
-        headers.push((BUNDLE_HEADER.to_string(), "1".to_string()));
+        headers.push((BUNDLE_HEADER.to_string(), BUNDLE_VERSION.to_string()));
     }
     headers
 }
@@ -644,11 +648,14 @@ mod tests {
         assert_eq!(declared("https://rpc.example/"), None);
         assert_eq!(declared("https://anubis.sivilization.com/api/signer/install-checks/x/ping"), None);
         assert!(json_headers("https://rpc.example/").iter().any(|(name, value)| name == "User-Agent" && value.starts_with("anubisauto-signer/")));
-        // 0.8.0: and only a signer that says so is served a bundle.
+        // 0.8.0: and only a signer that says so is served a bundle; 0.9.3: "2",
+        // a bundle that also revokes old grants (a bot's settings changed).
         let bundles = |url: &str| json_headers(url).into_iter().find(|(name, _)| name == BUNDLE_HEADER).map(|(_, value)| value);
-        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/plans/tok_x").as_deref(), Some("1"));
-        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/plans/tok_x/report").as_deref(), Some("1"));
+        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/plans/tok_x").as_deref(), Some("2"));
+        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/plans/tok_x/report").as_deref(), Some("2"));
+        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/plans/tok_x/customize").as_deref(), Some("2"));
         assert_eq!(bundles("https://rpc.example/"), None);
+        assert_eq!(bundles("https://anubis.sivilization.com/api/signer/install-checks/x/ping"), None);
     }
 
     fn get(url: String, connect: Duration, read: Duration) -> HttpRequest {

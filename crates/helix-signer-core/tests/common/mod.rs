@@ -170,6 +170,24 @@ pub fn bundle_plan(owner: &Address, items: Vec<Vec<RawRule>>, valid_seconds: u64
     })
 }
 
+/// A bundle of schema 2: the grants, then the old grants it revokes
+/// (``revokes``: revoke plans, see [`bundle_revoke`]).
+pub fn bundle_plan_revoking(owner: &Address, items: Vec<Vec<RawRule>>, valid_seconds: u64, revokes: Vec<Value>) -> Value {
+    let mut plan = bundle_plan(owner, items, valid_seconds);
+    plan["schema"] = json!(c::BUNDLE_PLAN_SCHEMA_2);
+    plan["revokes"] = json!(revokes);
+    plan
+}
+
+/// A bundle's revocation of a bot's old policy grant, as the website writes
+/// it: a revoke plan naming the account's Diamond, with the bot it is for.
+pub fn bundle_revoke(owner: &Address, grant_id: &str, implementation: Option<&str>) -> Value {
+    let mut plan = revoke_plan_naming(owner, grant_id, GrantKind::Policy, implementation.unwrap_or_default());
+    plan["implementation"] = implementation.map(|item| json!(item)).unwrap_or(Value::Null);
+    plan["bot"] = json!({"id": 7, "script": "dai-power"});
+    plan
+}
+
 /// A grant plan whose clock is ``current``.
 pub fn grant_plan_at(owner: &Address, rules: Vec<RawRule>, current: u64, valid_seconds: u64, calls: u64) -> Value {
     let mut grant_id = [0u8; 32];
@@ -382,6 +400,8 @@ pub struct State {
     pub ignore_authorizations: bool,
     /// The install of this grant ID reverts (to test a bundle that stops half way).
     pub revert_grant: Option<String>,
+    /// The revocation of this grant ID reverts (to test a bundle whose revocation fails).
+    pub revert_revoke: Option<String>,
     /// An earlier transaction of the account waits in the pool for this many
     /// more ``pending`` nonce reads (the pending nonce is one above the mined one).
     pub waiting: HashMap<Address, u32>,
@@ -655,7 +675,9 @@ fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
         && helix_signer_core::abi::decode_install(&data[4..]).map(|call| call.rules.iter().any(|rule| rule.kind >= c::FIRST_VERSION_2_KIND)).unwrap_or(false);
     let reverts = reverts
         || (data_hex.starts_with(&c::install_selector())
-            && state.revert_grant.as_deref().map(|grant| data_hex[10..].starts_with(&grant[2..])).unwrap_or(false));
+            && state.revert_grant.as_deref().map(|grant| data_hex[10..].starts_with(&grant[2..])).unwrap_or(false))
+        || ((data_hex.starts_with(&c::revoke_selector(GrantKind::Policy)) || data_hex.starts_with(&c::revoke_selector(GrantKind::Session)))
+            && state.revert_revoke.as_deref().map(|grant| data_hex[10..] == grant[2..]).unwrap_or(false));
     let status = if reverts { "0x0" } else { "0x1" };
     if reverts {
         // Nothing changes.
