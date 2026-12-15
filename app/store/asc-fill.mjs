@@ -5,6 +5,8 @@
 //   APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<AuthKey_….p8> \
 //     node store/asc-fill.mjs inspect|fill|screenshots <listing dir> <screenshots dir> [build number]
 //
+// The App Store version is the app's (package.json); the build number defaults to its
+// first build, <version code>.1 (as build/scripts/apple.sh numbers it, e.g. 0.9.3 -> 9003.1).
 // <listing dir>: store/listing (<language>.json, its "appStore" part).
 // <screenshots dir>: <folder>/<language>/<n>-<scene>.png, folders as in SETS (store/shots.mjs
 // ios and duo-inner, saved as RGB). "screenshots" replaces only the screenshot sets
@@ -25,7 +27,10 @@ const REVIEW_NOTES = `AnubisAutomation Script Signer is the signing tool of http
 The app has no login: Key, New grant, Grant management and Settings open without any account. Signing needs a plan code that the website creates after you connect a Web3 wallet and set up a bot; paste it into New grant > Plan code, or scan its QR code.
 Export compliance: only exempt encryption (HTTPS and signatures).`;
 
-const [mode, listingDir, shotsDir, buildNumber = "9002.1"] = process.argv.slice(2);
+// The app's version (package.json) and its version code (major * 1000000 + minor * 1000 + patch).
+const APP_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+const VERSION_CODE = APP_VERSION.split(".").map(Number).reduce((code, part, index) => code + part * [1_000_000, 1_000, 1][index], 0);
+const [mode, listingDir, shotsDir, buildNumber = `${VERSION_CODE}.1`] = process.argv.slice(2);
 if (!["inspect", "fill", "screenshots"].includes(mode) || !listingDir || !shotsDir) {
   throw new Error("usage: node store/asc-fill.mjs inspect|fill|screenshots <listing dir> <screenshots dir> [build number]");
 }
@@ -90,8 +95,8 @@ if (mode === "fill") {
   }
 
   // 3. The version: number, copyright, manual release, the build.
-  await step(`version ${version.attributes.versionString} -> 0.9.2, copyright, manual release`, () => api("PATCH", `/v1/appStoreVersions/${version.id}`, {
-    data: { type: "appStoreVersions", id: version.id, attributes: { versionString: "0.9.2", copyright: COPYRIGHT, releaseType: "MANUAL" } },
+  await step(`version ${version.attributes.versionString} -> ${APP_VERSION}, copyright, manual release`, () => api("PATCH", `/v1/appStoreVersions/${version.id}`, {
+    data: { type: "appStoreVersions", id: version.id, attributes: { versionString: APP_VERSION, copyright: COPYRIGHT, releaseType: "MANUAL" } },
   }));
   if (builds[0]) {
     await step(`build ${buildNumber}`, () => api("PATCH", `/v1/appStoreVersions/${version.id}/relationships/build`, { data: { type: "builds", id: builds[0].id } }));
