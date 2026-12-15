@@ -5,7 +5,8 @@
 #          x86_64) when both Rust targets are installed; ad-hoc signed
 #          (codesign -s -) and verified; the CLI as a tarball; smoke tests.
 #   ios    `tauri ios build`: an Xcode project and an IPA signed for your own
-#          device with your Apple ID's development team (APPLE_DEVELOPMENT_TEAM).
+#          device with your Apple ID's development team (APPLE_DEVELOPMENT_TEAM),
+#          unsigned without it, or with HELIX_IOS_APPSTORE=1 an App Store build.
 # Usage (via build.sh): HELIX_RELEASE=0|1 build/scripts/apple.sh macos|ios
 cd "$(dirname "$0")/../.." || exit 1
 . build/scripts/common.sh
@@ -107,7 +108,19 @@ command -v pod > /dev/null 2>&1 || die "CocoaPods is missing (tauri ios init run
 # login keychain unlocked, i.e. run it in Terminal on the Mac, not over SSH).
 # Without it: an unsigned IPA for SideStore/AltStore, which sign it with your
 # Apple ID when installing (no Apple account in Xcode needed).
-if [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ]; then
+# With HELIX_IOS_APPSTORE=1 (and the team): an App Store build for iPhone only,
+# signed automatically through an App Store Connect API key (APPLE_API_KEY,
+# APPLE_API_ISSUER, APPLE_API_KEY_PATH; the Tauri CLI passes them to Xcode, which
+# signs the export in Apple's cloud); HELIX_IOS_UPLOAD=1 also uploads it.
+# HELIX_IOS_BUILD_NUMBER: the upload's number within this version (default 1; each
+# upload of a version needs a higher one).
+if [ "${HELIX_IOS_APPSTORE:-0}" = 1 ]; then
+  [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ] || die "an App Store build needs APPLE_DEVELOPMENT_TEAM (the team ID)"
+  { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -r "${APPLE_API_KEY_PATH:-}" ]; } ||
+    die "an App Store build needs APPLE_API_KEY, APPLE_API_ISSUER and a readable APPLE_API_KEY_PATH"
+  signing=appstore
+  ipa_name=ios-appstore.ipa
+elif [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ]; then
   signing=signed
   ipa_name=ios.ipa
 else
@@ -126,7 +139,14 @@ if ! ls -d src-tauri/gen/apple/*.xcodeproj > /dev/null 2>&1 ||
   say "tauri ios init"
   npx tauri ios init --ci
 fi
-if [ "$signing" = signed ]; then
+if [ "$signing" = appstore ]; then
+  # iPhone only: the store then asks for no iPad screenshots (owner, 2026-12-15).
+  for project in src-tauri/gen/apple/*.xcodeproj/project.pbxproj; do
+    sed -i '' 's/TARGETED_DEVICE_FAMILY = "1,2";/TARGETED_DEVICE_FAMILY = 1;/' "$project"
+    grep -q 'TARGETED_DEVICE_FAMILY = "1,2"' "$project" && die "$project still targets iPad"
+  done
+fi
+if [ "$signing" = signed ] || [ "$signing" = appstore ]; then
   # The website's alerts arrive through APNs (bots.app_push): a signed build
   # carries the aps-environment entitlement (development for this debugging
   # export; App Store builds get production). The App ID needs Push
@@ -138,9 +158,21 @@ if [ "$signing" = signed ]; then
   else
     say "no entitlements file in src-tauri/gen/apple: this build gets no push alerts"
   fi
-  say "app: tauri ios build --export-method debugging ($PROFILE)"
-  # shellcheck disable=SC2086
-  npx tauri ios build $TAURI_PROFILE_FLAG --export-method debugging --ci
+  if [ "$signing" = appstore ]; then
+    # Xcode turns the development value into production when it exports for the store.
+    # CFBundleVersion: at most three integers, new for each upload of a version:
+    # <version as one number, like Android's versionCode>.<HELIX_IOS_BUILD_NUMBER, default 1>
+    # (the Tauri CLI's --build-number would append a fourth component).
+    bundle_version=$(printf '%s' "$APP_VERSION" | awk -F. '{ printf "%d", $1 * 1000000 + $2 * 1000 + $3 }').${HELIX_IOS_BUILD_NUMBER:-1}
+    say "app: tauri ios build --export-method app-store-connect, CFBundleVersion $bundle_version ($PROFILE)"
+    # shellcheck disable=SC2086
+    npx tauri ios build $TAURI_PROFILE_FLAG --export-method app-store-connect \
+      --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$bundle_version\"}}}" --ci
+  else
+    say "app: tauri ios build --export-method debugging ($PROFILE)"
+    # shellcheck disable=SC2086
+    npx tauri ios build $TAURI_PROFILE_FLAG --export-method debugging --ci
+  fi
 else
   say "app: tauri ios build --no-sign ($PROFILE)"
   # shellcheck disable=SC2086
@@ -174,7 +206,16 @@ check_plist "$info"
   || die "Info.plist does not permit the accountwatch background task"
 /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$info" | grep -q 'fetch' || die "Info.plist has no fetch background mode"
 cp "$ipa" "$out/$(release_name "$ipa_name")"
-if [ "$signing" = signed ]; then
+if [ "$signing" = appstore ]; then
+  /usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$info" | grep -qx '[[:space:]]*1' || die "the App Store build does not target iPhone"
+  /usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$info" | grep -qx '[[:space:]]*2' && die "the App Store build still targets iPad"
+  if [ "${HELIX_IOS_UPLOAD:-0}" = 1 ]; then
+    say "upload: App Store Connect (xcrun altool, API key $APPLE_API_KEY)"
+    API_PRIVATE_KEYS_DIR=$(dirname "$APPLE_API_KEY_PATH") xcrun altool --upload-app -f "$ipa" -t ios \
+      --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" || die "the upload to App Store Connect failed"
+    say "uploaded: the build appears in App Store Connect (TestFlight) after Apple processes it"
+  fi
+elif [ "$signing" = signed ]; then
   say "Xcode project: app/src-tauri/gen/apple ; install the IPA with Xcode (Window > Devices and Simulators) or Apple Configurator"
 else
   say "install $(release_name "$ipa_name") with SideStore or AltStore on the iPhone (they sign it with your Apple ID)"
