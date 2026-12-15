@@ -14,6 +14,10 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<!-- App Store export compliance: only exempt encryption (HTTPS, and signatures, which
+	     authenticate rather than conceal), so App Store Connect asks nothing per build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.sivilization.anubisauto.signer.accountwatch</string>
