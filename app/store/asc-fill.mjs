@@ -10,7 +10,8 @@
 // <listing dir>: store/listing (<language>.json, its "appStore" part).
 // <screenshots dir>: <folder>/<language>/<n>-<scene>.png, folders as in SETS (store/shots.mjs
 // ios and duo-inner, saved as RGB). "screenshots" replaces only the screenshot sets
-// (ASC_DISPLAYS=APP_IPHONE_DUO,… limits it to some).
+// (ASC_DISPLAYS=APP_IPHONE_DUO,… limits it to some; a name that is no set skips them).
+// ASC_DEMO_ACCOUNT_FILE: the App Review demo account (see the review notes), never in the repository.
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,13 @@ const LOCALES = { "zh-Hant": "zh-Hant", "zh-Hans": "zh-Hans", en: "en-US", ja: "
 const SETS = [["APP_IPHONE_67", "ios-iphone-6.9"], ["APP_IPHONE_DUO", "iphone-duo-inner"]];
 const COPYRIGHT = "2026 SapculusLab";
 const REVIEW_NOTES = `AnubisAutomation Script Signer is the signing tool of https://anubis.sivilization.com. It holds no funds and does not custody assets: it shows exactly what a hosted bot may do (contracts, limits, duration) and signs that limited permission with the user's own key, which never leaves the device. Grants can be revoked at any time in Grant management.
-The app has no login: Key, New grant, Grant management and Settings open without any account. Signing needs a plan code that the website creates after you connect a Web3 wallet and set up a bot; paste it into New grant > Plan code, or scan its QR code.
+
+There are no user accounts and no login. The password and private key fields on the Key tab load the user's own signing key on this device; they are not account credentials, and nothing is sent anywhere.
+
+To review with a key, use the demo account: its user name is the address of an empty test account made for App Review, and its password is that account's private key (it holds no funds and is used for nothing else). Open Key, choose Private key, paste the password into "Private key (0x...)" and tap Load. Grant management then shows the account's grants with "Load my grants" (it signs in to the website with a signature only, no password; this test account has none). Settings works without any key.
+
+New grant signs a plan code that the website creates after a user connects a Web3 wallet and sets up a bot; a plan code is single-use and expires after 15 minutes, so the tab shows where to paste or scan one.
+
 Export compliance: only exempt encryption (HTTPS and signatures).`;
 
 // The app's version (package.json) and its version code (major * 1000000 + minor * 1000 + patch).
@@ -189,7 +196,12 @@ if (uploaded.length) {
 if (mode === "fill") {
   // 6. Review notes (the contact person is left to the owner).
   await step("review notes", async () => {
-    const attributes = { demoAccountRequired: false, notes: REVIEW_NOTES };
+    // The demo account (ASC_DEMO_ACCOUNT_FILE, JSON {"name", "password"}, kept outside the repository):
+    // an empty test account's address and private key, for the reviewer to load on the Key tab.
+    const demo = process.env.ASC_DEMO_ACCOUNT_FILE ? JSON.parse(readFileSync(process.env.ASC_DEMO_ACCOUNT_FILE, "utf8")) : null;
+    const attributes = demo
+      ? { demoAccountRequired: true, demoAccountName: demo.name, demoAccountPassword: demo.password, notes: REVIEW_NOTES }
+      : { demoAccountRequired: false, notes: REVIEW_NOTES };
     const existing = await api("GET", `/v1/appStoreVersions/${version.id}/appStoreReviewDetail`).catch((error) => {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
