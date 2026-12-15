@@ -1,7 +1,7 @@
 // The app's real page for the store screenshots (store/shots.mjs drives it):
 // the phone's backend is the page tests' scripted fake (tests/fixtures.ts),
 // so every screen shows sample data and nothing is fetched, signed or sent.
-// Query: ?lang=<language>&os=ios|android&theme=dark|light
+// Query: ?lang=<language>&os=ios|android&theme=dark|light[&bio=face|fingerprint]
 import "../src/style.css";
 import { setTransport } from "../src/api";
 import { closeRequest, handleUrl, openSettings, start, store } from "../src/app";
@@ -17,7 +17,9 @@ const backend = new FakeBackend();
 const info = backend.answers.app_info;
 backend.answers.app_info = () => ({ ...(info({}) as object), version: "0.9.2", os, arch: "arm64", mobile: true });
 backend.answers.setup_status = () => ({ os, mobile: true, handler: "", command: null, canRegister: false, canInstallCli: false, cliPlaces: [], firstRun: false });
-backend.vault = { method: "biometric", biometry: os === "ios" ? "face" : "fingerprint", remembered: { address: OWNER, method: "biometric" } };
+// ?bio=fingerprint: an iPhone with Touch ID (iPhone Duo), shown as the app shows it there.
+const biometry = params.get("bio") ?? (os === "ios" ? "face" : "fingerprint");
+backend.vault = { method: "biometric", biometry, remembered: { address: OWNER, method: "biometric" } };
 backend.watch = { enabled: true, background: true, entries: [{ address: OWNER, state: "ours", target: "", checked: Math.floor(Date.now() / 1000) - 120 }] };
 
 // Sample plans (dates follow today): a Burn claim bot's grant, or the bot

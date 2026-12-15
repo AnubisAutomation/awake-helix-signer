@@ -1,10 +1,12 @@
 // Store screenshots of the app's real page (store/shots.html) with sample
 // data, every scene in every language, at the stores' sizes.
 //
-//   node store/shots.mjs <base url of store/dist> <output dir> ios|android [languages...]
+//   node store/shots.mjs <base url of store/dist> <output dir> ios|duo-outer|duo-inner|android [languages...]
 //
 // iOS: WebKit at 440 x 956 CSS px x 3 = 1320 x 2868 (App Store iPhone 6.9").
-// Run it on a Mac: WebKit there draws with Apple's system fonts, as the phone does.
+// iPhone Duo: outer display 466 x 678 x 3 = 1398 x 2034, inner display
+// 669 x 951 x 3 = 2007 x 2853 (App Store iPhone Duo sizes); it has Touch ID.
+// Run these on a Mac: WebKit there draws with Apple's system fonts, as the phone does.
 // Android: Chromium at 360 x 800 x 3 = 1080 x 2400 (Google Play phone, 9:20).
 // Needs playwright-core 1.63 and its browsers (npx playwright install webkit chromium).
 import { mkdirSync } from "node:fs";
@@ -12,11 +14,15 @@ import { join } from "node:path";
 import { chromium, webkit } from "playwright-core";
 
 const [base, out, platform = "ios", ...wanted] = process.argv.slice(2);
-if (!base || !out) throw new Error("usage: node store/shots.mjs <base url> <output dir> ios|android [languages...]");
+const DEVICES = {
+  ios: { engine: webkit, viewport: { width: 440, height: 956 }, os: "ios", bio: "face" },
+  "duo-outer": { engine: webkit, viewport: { width: 466, height: 678 }, os: "ios", bio: "fingerprint" },
+  "duo-inner": { engine: webkit, viewport: { width: 669, height: 951 }, os: "ios", bio: "fingerprint" },
+  android: { engine: chromium, viewport: { width: 360, height: 800 }, os: "android", bio: "fingerprint" },
+};
+const DEVICE = DEVICES[platform];
+if (!base || !out || !DEVICE) throw new Error(`usage: node store/shots.mjs <base url> <output dir> ${Object.keys(DEVICES).join("|")} [languages...]`);
 const LANGUAGES = wanted.length ? wanted : ["zh-Hant", "zh-Hans", "en", "ja", "ko", "es"];
-const DEVICE = platform === "android"
-  ? { engine: chromium, viewport: { width: 360, height: 800 }, deviceScaleFactor: 3 }
-  : { engine: webkit, viewport: { width: 440, height: 956 }, deviceScaleFactor: 3 };
 const PLAN = `anubisauto://sign?plan=${"I".repeat(32)}`;
 // Noto Sans CJK variant per language (Android's own fallback fonts).
 const CJK = { "zh-Hant": "TC", "zh-Hans": "SC", ja: "JP", ko: "KR" };
@@ -78,15 +84,15 @@ for (const language of LANGUAGES) {
   const dir = join(out, platform, language);
   mkdirSync(dir, { recursive: true });
   for (const [name, plan, shoot] of SCENES) {
-    const context = await browser.newContext({ viewport: DEVICE.viewport, deviceScaleFactor: DEVICE.deviceScaleFactor, isMobile: platform === "android", hasTouch: true, locale: language });
+    const context = await browser.newContext({ viewport: DEVICE.viewport, deviceScaleFactor: 3, isMobile: DEVICE.os === "android", hasTouch: true, locale: language });
     const page = await context.newPage();
     page.on("pageerror", (error) => console.error(`${language} ${name}: ${error.message}`));
     try {
-      await page.goto(`${base}/shots.html?lang=${language}&os=${platform}&theme=dark&plan=${plan}`);
+      await page.goto(`${base}/shots.html?lang=${language}&os=${DEVICE.os}&bio=${DEVICE.bio}&theme=dark&plan=${plan}`);
       await page.waitForSelector("body[data-shots=ready]");
       // Android draws system-ui with Roboto and Noto Sans CJK for the language; a
       // desktop Chromium would fall back to whatever sans-serif font it has.
-      if (platform === "android") await page.addStyleTag({ content: `body { font-family: Roboto, "Noto Sans CJK ${CJK[language] ?? "TC"}", sans-serif; }` });
+      if (DEVICE.os === "android") await page.addStyleTag({ content: `body { font-family: Roboto, "Noto Sans CJK ${CJK[language] ?? "TC"}", sans-serif; }` });
       await shoot(page);
       await page.screenshot({ path: join(dir, `${name}.png`) });
       console.log(`${platform} ${language} ${name}`);
