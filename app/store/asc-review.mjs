@@ -5,7 +5,8 @@
 // status:   the iOS versions and review submissions.
 // withdraw: takes the version waiting for review out of it, so its page can be edited
 //           (it goes back to the end of the queue when submitted again).
-// submit:   submits the version being prepared (or withdrawn, or rejected) for review.
+// submit:   submits the version being prepared (or withdrawn, or rejected) for review; a
+//           rejected version is submitted again in the submission that holds it.
 import { api, findApp, iosVersions, sleep, versionState } from "./asc-api.mjs";
 
 const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"];
@@ -44,8 +45,19 @@ if (mode === "withdraw") {
 if (mode === "submit") {
   const version = (await iosVersions(app)).find((v) => EDITABLE.includes(versionState(v)));
   if (!version) throw new Error(`no version to submit (${await versionsText()})`);
-  // A submission still being put together is reused; otherwise a new one.
-  let submission = (await submissions()).find((s) => s.attributes.state === "READY_FOR_REVIEW");
+  // The submission that already holds this version is submitted again (after a rejection its
+  // state is UNRESOLVED_ISSUES; Apple refuses to add the version to another one); else a
+  // submission still being put together is reused; otherwise a new one.
+  const all = await submissions();
+  let submission = null;
+  for (const candidate of all.filter((s) => ["UNRESOLVED_ISSUES", "READY_FOR_REVIEW"].includes(s.attributes.state))) {
+    const held = (await api("GET", `/v1/reviewSubmissions/${candidate.id}/items?include=appStoreVersion`)).data;
+    if (held.some((item) => item.relationships?.appStoreVersion?.data?.id === version.id)) {
+      submission = candidate;
+      break;
+    }
+  }
+  submission ??= all.find((s) => s.attributes.state === "READY_FOR_REVIEW");
   if (!submission) {
     submission = (await api("POST", "/v1/reviewSubmissions", { data: { type: "reviewSubmissions", attributes: { platform: "IOS" },
       relationships: { app: { data: { type: "apps", id: app.id } } } } })).data;
