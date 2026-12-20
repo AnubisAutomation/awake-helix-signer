@@ -4,11 +4,19 @@ name: Release
 # .sha256, writes one SHA256SUMS (and manifest.json), attests the build
 # provenance of every release file and publishes the GitHub Release.
 #
+# build/release-platforms at the tag says what the release builds: "all"
+# (every platform), or "android" (the APK only: an Android-only release while
+# the other platforms stay at the previous version, e.g. 0.9.4 added the push
+# configuration to the APK; set it back to "all" for the next full release).
+#
 # Secrets (all optional; without the first two the Android APK is skipped and
 # the release notes say so):
-#   ANDROID_KEYSTORE_BASE64    base64 of the PKCS12 release keystore (.jks)
-#   ANDROID_KEYSTORE_PASSWORD  its store (= key) password
-#   ANDROID_KEY_ALIAS          key alias (default: the keystore's only key)
+#   ANDROID_KEYSTORE_BASE64      base64 of the PKCS12 release keystore (.jks)
+#   ANDROID_KEYSTORE_PASSWORD    its store (= key) password
+#   ANDROID_KEY_ALIAS            key alias (default: the keystore's only key)
+#   GOOGLE_SERVICES_JSON_BASE64  base64 of the app's Firebase google-services.json:
+#                                the APK gets the website's push alerts (without
+#                                it the APK works but gets no push alerts)
 
 on:
   push:
@@ -43,6 +51,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       android: ${{ steps.android.outputs.enabled }}
+      platforms: ${{ steps.platforms.outputs.platforms }}
     steps:
       - name: Tag format
         run: |
@@ -81,10 +90,26 @@ jobs:
             echo "::notice title=Android skipped::The secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD are not set, so no Android APK is built for $TAG and the release notes say it is missing."
             echo "**Android skipped**: set the secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD to build the APK." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Platforms of this release (build/release-platforms)
+        id: platforms
+        env:
+          ANDROID: ${{ steps.android.outputs.enabled }}
+        run: |
+          platforms=all
+          [ ! -f build/release-platforms ] || platforms=$(tr -d '[:space:]' < build/release-platforms)
+          case $platforms in
+            all) ;;
+            android)
+              [ "$ANDROID" = true ] || { echo "::error::an Android-only release needs the Android signing secrets"; exit 1; }
+              echo "::notice title=Android only::$TAG builds the Android APK only; the other platforms stay at the previous release." ;;
+            *) echo "::error::build/release-platforms must be all or android, not '$platforms'"; exit 1 ;;
+          esac
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
 
   linux:
     name: Linux (.deb, AppImage, CLI)
     needs: meta
+    if: needs.meta.outputs.platforms == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -106,6 +131,7 @@ jobs:
   windows:
     name: Windows (setup .exe, CLI .exe)
     needs: meta
+    if: needs.meta.outputs.platforms == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -156,11 +182,36 @@ jobs:
             echo "HELIX_ANDROID_KEYSTORE_PASSWORD_FILE=$dir/android-release.password"
             echo "HELIX_ANDROID_KEY_ALIAS=${KEY_ALIAS:-}"
           } >> "$GITHUB_ENV"
+      - name: Firebase configuration for push alerts (outside the workspace, 0600)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "::warning title=No push alerts::GOOGLE_SERVICES_JSON_BASE64 is not set, so this APK gets no push alerts from the website."
+            exit 0
+          fi
+          umask 077
+          dir="$RUNNER_TEMP/firebase"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$dir/google-services.json"
+          python3 -I -c 'import json, sys; clients = json.load(open(sys.argv[1]))["client"]; assert any(c["client_info"]["android_client_info"]["package_name"] == "com.sivilization.anubisauto.signer" for c in clients)' "$dir/google-services.json" \
+            || { echo "::error::GOOGLE_SERVICES_JSON_BASE64 is not this app's google-services.json"; exit 1; }
+          echo "HELIX_GOOGLE_SERVICES_JSON=$dir/google-services.json" >> "$GITHUB_ENV"
       - name: Build
         run: ./build.sh android --release --no-emulator
-      - name: Remove the keystore
+      - name: The APK carries the push configuration
+        if: env.HELIX_GOOGLE_SERVICES_JSON != ''
+        run: |
+          # build/scripts/android.sh skips an unreadable file quietly: refuse an APK without it.
+          for apk in dist/android/*.apk; do
+            python3 -I -c 'import sys, zipfile; sys.exit(0 if b"google_app_id" in zipfile.ZipFile(sys.argv[1]).read("resources.arsc") else 1)' "$apk" \
+              || { echo "::error::$apk has no Firebase configuration (google_app_id), so it would get no push alerts"; exit 1; }
+            echo "$apk: push configuration present"
+          done
+      - name: Remove the keystore and the Firebase configuration
         if: always()
-        run: rm -rf "$RUNNER_TEMP/android-signing"
+        run: rm -rf "$RUNNER_TEMP/android-signing" "$RUNNER_TEMP/firebase"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-android
@@ -171,6 +222,7 @@ jobs:
   macos:
     name: macOS (universal .dmg, CLI)
     needs: meta
+    if: needs.meta.outputs.platforms == 'all'
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -208,11 +260,13 @@ jobs:
     if: >-
       always() &&
       needs.meta.result == 'success' &&
-      needs.linux.result == 'success' &&
-      needs.windows.result == 'success' &&
-      needs.macos.result == 'success' &&
-      (needs.android.result == 'success' ||
-       (needs.android.result == 'skipped' && needs.meta.outputs.android != 'true'))
+      ((needs.meta.outputs.platforms == 'all' &&
+        needs.linux.result == 'success' &&
+        needs.windows.result == 'success' &&
+        needs.macos.result == 'success' &&
+        (needs.android.result == 'success' ||
+         (needs.android.result == 'skipped' && needs.meta.outputs.android != 'true'))) ||
+       (needs.meta.outputs.platforms == 'android' && needs.android.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -222,6 +276,7 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       ANDROID_BUILT: ${{ needs.android.result == 'success' }}
+      PLATFORMS: ${{ needs.meta.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -259,17 +314,19 @@ jobs:
           subject-path: release/*
       - name: Release notes
         run: |
-          python3 -I - release "$VERSION" "$TAG" "$GITHUB_REPOSITORY" "$ANDROID_BUILT" > notes.md <<'EOF'
+          python3 -I - release "$VERSION" "$TAG" "$GITHUB_REPOSITORY" "$ANDROID_BUILT" "$PLATFORMS" > notes.md <<'EOF'
           import json, sys
           from pathlib import Path
-          folder, version, tag, repo, android = sys.argv[1:6]
+          folder, version, tag, repo, android, platforms = sys.argv[1:7]
           manifest = json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
           systems = {"linux": "Linux", "windows": "Windows", "macos": "macOS", "android": "Android"}
           labels = {"installer": "installer", "dmg": "app (.dmg)", "appimage": "AppImage",
                     "deb": ".deb package", "apk": "APK", "cli": "command line"}
           print(f"# Anubis Automation Script Signer {version}\n")
           print(f"Built from `{tag}` ({manifest['commit'][:12]}) by GitHub Actions; every file has a build provenance attestation.\n")
-          if android != "true":
+          if platforms == "android":
+              print("> **Android only**: this release has the Android APK; Windows, macOS, Linux and iPhone stay at the previous release (see CHANGELOG.md).\n")
+          elif android != "true":
               print("> **Android is missing from this release**: the APK is published once the release signing key is configured.\n")
           print("| File | Platform | Size | SHA-256 |")
           print("|---|---|---:|---|")

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.4 (2026-12-20), Android only
+
+- **Android gets the website's push alerts.** The release APK now carries the
+  app's Firebase configuration (the release workflow's
+  `GOOGLE_SERVICES_JSON_BASE64` secret, written outside the workspace and
+  removed after the build; the build fails if the APK lacks it). Earlier
+  release APKs had none, so an Android install never received push alerts.
+  The app's code is unchanged; install it over 0.9.3 (same signing key, your
+  accounts stay). Windows, macOS, Linux and iPhone/iPad stay at 0.9.3.
+- **Android-only releases.** `build/release-platforms` at the tag says what
+  the release workflow builds: `all` (every platform) or `android` (the APK
+  only, as in this release). It goes back to `all` for the next full release.
+
 ## 0.9.3 (2026-12-16)
 
 - **Change a running bot's settings with one confirmation.** The website can
