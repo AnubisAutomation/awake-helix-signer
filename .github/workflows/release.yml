@@ -289,7 +289,11 @@ jobs:
       - name: Check every .sha256 and collect the release files
         run: |
           mkdir release
-          for dir in artifacts/dist-*; do
+          # One artifact per platform in artifacts/dist-<os>/; download-artifact puts a single
+          # artifact (an Android-only release) straight into artifacts/.
+          dirs=$(find artifacts -mindepth 1 -maxdepth 1 -type d -name 'dist-*' | sort)
+          [ -n "$dirs" ] || dirs=artifacts
+          for dir in $dirs; do
             echo "== $dir"
             (cd "$dir" && for sum in *.sha256; do sha256sum -c "$sum"; done)
             for file in "$dir"/*; do
