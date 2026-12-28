@@ -48,7 +48,15 @@ pub const IMPLEMENTATION_CODE_HASH: &str = "0x59e8a79333ae7ada0b3465b8da009d3363
 pub const IMPLEMENTATION_V1: &str = "0xdaFCb6c6B3d2Af124d58c5e05Ce44ABd8C8ff56A";
 /// keccak256 of eth_getCode(IMPLEMENTATION_V1) on chain 6714 (7217 bytes).
 pub const IMPLEMENTATION_V1_CODE_HASH: &str = "0x68525a27d760b50b797d6c7ba18b247c8530487b5e95ef820b859d36749d8e3f";
-/// ERC-4337 EntryPoint both implementations are bound to.
+/// Helix7702Diamond version 3 (Helix7702AccountV3: version 2 plus the kinds
+/// from [`FIRST_VERSION_3_KIND`]). Only a grant that uses such a rule needs
+/// it; the website plans every other grant for version 2, or for the version
+/// the wallet is already on. None until the contract is on Anubis Chain:
+/// no plan may name it then.
+pub const IMPLEMENTATION_V3: Option<&str> = None;
+/// keccak256 of eth_getCode(IMPLEMENTATION_V3) on chain 6714.
+pub const IMPLEMENTATION_V3_CODE_HASH: Option<&str> = None;
+/// ERC-4337 EntryPoint every implementation is bound to.
 pub const ENTRY_POINT: &str = "0xf7697e63911f73C72375886f34658d4416986DD6";
 /// The former single hosted session key: refused for new grants.
 pub const LEGACY_SESSION_KEY: &str = "0x8Efa0a5e3083B1843Cf0A03dCb79131A3F4144B9";
@@ -128,9 +136,9 @@ pub const CONTRACT_NAMES: &[(&str, &str)] = &[
 
 /// Helix7702AccountV2.RuleKind -> canonical method each rule kind may call
 /// (``_selector``). Kinds 0-9 are version 1's; 10-26 are the Origin kinds of
-/// version 2. Method names repeat (participate 1/10, activate 5/11, claim
+/// version 2; 27 is version 3's (Helix7702AccountV3). Method names repeat (participate 1/10, activate 5/11, claim
 /// 14/18): a rule is told apart by its kind and target, never by its name.
-pub const RULE_METHODS: [&str; 27] = [
+pub const RULE_METHODS: [&str; 28] = [
     "approve(address,uint256)",
     "participate(uint256)",
     "burnForPower(uint256)",
@@ -158,13 +166,14 @@ pub const RULE_METHODS: [&str; 27] = [
     "claimReward()",
     "silence(address,uint256,uint256)",
     "redeemSilence(address,uint256)",
+    "burnAilgnsForPower(uint256,uint256,uint256)",
 ];
 
 /// RuleKind -> unit and decimals of its per-call and daily caps
 /// (``helix_runtime/rule_kinds.py``). None: the unit follows the rule's token
 /// (kind 0: the approved token; kinds 3 and 4: the input token). "calls":
 /// the caps count calls (see ``COUNTED_KINDS``).
-pub const RULE_UNITS: [(Option<&str>, u32); 27] = [
+pub const RULE_UNITS: [(Option<&str>, u32); 28] = [
     (None, 0),
     (Some("DAI"), 18),
     (Some("LGNS"), 9),
@@ -192,10 +201,13 @@ pub const RULE_UNITS: [(Option<&str>, u32); 27] = [
     (Some("calls"), 0),
     (Some("DAI"), 18),
     (Some("calls"), 0),
+    (Some("aiLGNS"), 18),
 ];
 
 /// The first rule kind of the version 2 account (the Origin kinds).
 pub const FIRST_VERSION_2_KIND: u8 = 10;
+/// The first rule kind of the version 3 account (aiLGNS burned for Power).
+pub const FIRST_VERSION_3_KIND: u8 = 27;
 
 /// RuleKind -> every allowed (target, tokenIn, counterparty). For approvals the
 /// target is the token and the counterparty the only permitted spender.
@@ -223,6 +235,8 @@ pub const RULE_ALLOWLIST: &[(u8, &[(&str, &str, &str)])] = &[
             (LGNS, ZERO, BURN_BOND),
             (LGNS, ZERO, ENERGY_BURNER),
             (DAI, ZERO, ORIGIN_TURBINE),
+            // Version 3: aiLGNS burned for Power.
+            (AILGNS, ZERO, LEDGER),
         ],
     ),
     (1, &[(LEDGER, ZERO, ZERO)]),
@@ -251,13 +265,15 @@ pub const RULE_ALLOWLIST: &[(u8, &[(&str, &str, &str)])] = &[
     (24, &[(BURN_BOND_REWARD, ZERO, ZERO)]),
     (25, &[(ORIGIN_TURBINE, ZERO, ZERO)]),
     (26, &[(ORIGIN_TURBINE, ZERO, ZERO)]),
+    (27, &[(LEDGER, ZERO, ZERO)]),
 ];
 /// Rule kinds whose rule carries a price floor (minOutPerInWad) and a
-/// deadline: the swaps and New Turbo participate, activate and sell.
-pub const SWAP_KINDS: [u8; 5] = [3, 4, 10, 11, 12];
+/// deadline: the swaps, New Turbo participate, activate and sell, and the
+/// aiLGNS burn (least Power per aiLGNS).
+pub const SWAP_KINDS: [u8; 6] = [3, 4, 10, 11, 12, 27];
 /// Rule kinds whose calls carry a protocol deadline (the swap kinds, Turbine
 /// activation and Origin turbine silence).
-pub const DEADLINE_KINDS: [u8; 7] = [3, 4, 5, 10, 11, 12, 25];
+pub const DEADLINE_KINDS: [u8; 8] = [3, 4, 5, 10, 11, 12, 25, 27];
 /// Rule kinds with a secondary DAI cap (maxSecondary): activations.
 pub const SECONDARY_KINDS: [u8; 2] = [5, 11];
 /// Rule kinds counted one per call: maxAmount is 1 and maxDaily the number
@@ -418,7 +434,7 @@ impl GrantKind {
 pub struct Constants {
     /// Required chain (6714).
     pub chain_id: u64,
-    /// EIP-7702 delegate of every grant: the version 2 Diamond.
+    /// EIP-7702 delegate of a grant: the version 2 Diamond.
     pub implementation: Address,
     /// keccak of its runtime code (lowercase 0x hex), None to skip (dev only).
     pub implementation_code_hash: Option<String>,
@@ -429,6 +445,13 @@ pub struct Constants {
     /// keccak of its runtime code (lowercase 0x hex), None to skip (dev only).
     #[serde(rename = "implementationV1CodeHash")]
     pub implementation_v1_code_hash: Option<String>,
+    /// The version 3 Diamond a grant may name instead (None: not known to
+    /// this build, so refused).
+    #[serde(rename = "implementationV3")]
+    pub implementation_v3: Option<Address>,
+    /// keccak of its runtime code (lowercase 0x hex), None to skip (dev only).
+    #[serde(rename = "implementationV3CodeHash")]
+    pub implementation_v3_code_hash: Option<String>,
     /// ERC-4337 EntryPoint.
     pub entry_point: Address,
     /// Platform key that attests session keys.
@@ -453,6 +476,8 @@ pub fn production() -> Constants {
         implementation_code_hash: Some(IMPLEMENTATION_CODE_HASH.to_string()),
         implementation_v1: Address::constant(IMPLEMENTATION_V1),
         implementation_v1_code_hash: Some(IMPLEMENTATION_V1_CODE_HASH.to_string()),
+        implementation_v3: IMPLEMENTATION_V3.map(Address::constant),
+        implementation_v3_code_hash: IMPLEMENTATION_V3_CODE_HASH.map(str::to_string),
         entry_point: Address::constant(ENTRY_POINT),
         attestation_address: Address::constant(ATTESTATION_ADDRESS),
         legacy_session_key: Address::constant(LEGACY_SESSION_KEY),
@@ -462,11 +487,13 @@ pub fn production() -> Constants {
     }
 }
 
-const OVERRIDE_FIELDS: [&str; 9] = [
+const OVERRIDE_FIELDS: [&str; 11] = [
     "implementation",
     "implementationCodeHash",
     "implementationV1",
     "implementationV1CodeHash",
+    "implementationV3",
+    "implementationV3CodeHash",
     "entryPoint",
     "attestationAddress",
     "legacySessionKey",
@@ -483,12 +510,50 @@ fn code_hash_of(value: Option<&Value>, field: &str) -> Result<Option<String>> {
 }
 
 impl Constants {
+    /// The version (1 to 3) of a reviewed Diamond, None for any other address.
+    pub fn version_of(&self, delegate: &Address) -> Option<u8> {
+        if *delegate == self.implementation {
+            Some(2)
+        } else if self.implementation_v3 == Some(*delegate) {
+            Some(3)
+        } else {
+            (*delegate == self.implementation_v1).then_some(1)
+        }
+    }
+
+    /// Whether a grant, a restore or an auto top-up may put an account on
+    /// this Diamond: version 2 or 3.
+    pub fn installs(&self, delegate: &Address) -> bool {
+        self.version_of(delegate).is_some_and(|version| version >= 2)
+    }
+
+    /// The Diamonds [`Constants::installs`] accepts, for messages.
+    pub fn install_names(&self) -> String {
+        match self.implementation_v3 {
+            Some(v3) => format!("{} or {v3}", self.implementation),
+            None => self.implementation.to_string(),
+        }
+    }
+
+    /// The pinned code hash of a reviewed Diamond, if one is pinned.
+    pub fn code_hash_of(&self, delegate: &Address) -> Option<&str> {
+        match self.version_of(delegate) {
+            Some(1) => self.implementation_v1_code_hash.as_deref(),
+            Some(2) => self.implementation_code_hash.as_deref(),
+            Some(_) => self.implementation_v3_code_hash.as_deref(),
+            None => None,
+        }
+        .filter(|hash| !hash.is_empty())
+    }
+
     /// A development copy with delegates, EntryPoint and keys replaced.
     ///
     /// ``values``: ``implementation``, ``implementationCodeHash`` (optional),
     /// ``implementationV1`` and ``implementationV1CodeHash`` (optional: the
     /// pinned version 1 Diamond and its hash when ``implementationV1`` is not
-    /// named; no hash check when only the address is named), ``entryPoint``
+    /// named; no hash check when only the address is named),
+    /// ``implementationV3`` and ``implementationV3CodeHash`` (optional, the
+    /// same way), ``entryPoint``
     /// (optional), ``attestationAddress``, ``legacySessionKey`` (optional).
     /// The message of every refusal is the Python one.
     pub fn with_overrides(&self, values: &Value) -> Result<Constants> {
@@ -524,6 +589,15 @@ impl Constants {
             (None, None | Some(Value::Null)) => Some(IMPLEMENTATION_V1_CODE_HASH.to_string()),
             (_, value) => code_hash_of(value, "implementationV1CodeHash")?,
         };
+        let named_v3 = map.get("implementationV3").filter(|value| crate::pyfmt::truthy(value));
+        let implementation_v3 = match named_v3 {
+            None => IMPLEMENTATION_V3.map(Address::constant),
+            Some(value) => Some(Address::parse(&py_str(value)).ok_or_else(|| Error::plan("implementationV3 must be an address."))?),
+        };
+        let v3_code_hash = match (named_v3, map.get("implementationV3CodeHash")) {
+            (None, None | Some(Value::Null)) => IMPLEMENTATION_V3_CODE_HASH.map(str::to_string),
+            (_, value) => code_hash_of(value, "implementationV3CodeHash")?,
+        };
         // The auto top-up facet: the pinned one and its hash unless named
         // (then its hash only when given).
         let named_top_up = map.get("autoTopUp").filter(|value| crate::pyfmt::truthy(value));
@@ -541,6 +615,8 @@ impl Constants {
             implementation_code_hash: code_hash,
             implementation_v1,
             implementation_v1_code_hash: v1_code_hash,
+            implementation_v3,
+            implementation_v3_code_hash: v3_code_hash,
             entry_point,
             attestation_address: attestation,
             legacy_session_key: legacy,
@@ -560,7 +636,7 @@ mod tests {
     fn selectors_and_pins() {
         assert_eq!(install_selector(), "0x853051bd");
         assert_eq!(revoke_selector(GrantKind::Policy), "0x4f2c9f0c");
-        assert_eq!(RULE_ALLOWLIST.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), (0..27).collect::<Vec<_>>());
+        assert_eq!(RULE_ALLOWLIST.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), (0..28).collect::<Vec<_>>());
         assert_eq!(IMPLEMENTATION, "0xA37eBF54868c76B52A35741859d9835609d48695");
         assert_eq!(IMPLEMENTATION_CODE_HASH, "0x59e8a79333ae7ada0b3465b8da009d336379888004712711cc62d4658164c9f2");
         assert_eq!(IMPLEMENTATION_V1, "0xdaFCb6c6B3d2Af124d58c5e05Ce44ABd8C8ff56A");
@@ -585,22 +661,23 @@ mod tests {
     }
 
     #[test]
-    fn rule_kinds_follow_the_v2_contract() {
-        // A few selectors of Helix7702AccountV2._selector.
-        for (kind, expected) in [(0usize, "0x095ea7b3"), (14, "0x4e71d92d"), (18, "0x379607f5"), (19, "0xd1058e59"), (24, "0xb88a802f")] {
+    fn rule_kinds_follow_the_contracts() {
+        // A few selectors of Helix7702AccountV2._selector and Helix7702AccountV3._selector.
+        for (kind, expected) in [(0usize, "0x095ea7b3"), (14, "0x4e71d92d"), (18, "0x379607f5"), (19, "0xd1058e59"), (24, "0xb88a802f"), (27, "0x3b5ffbc0")] {
             assert_eq!(selector(RULE_METHODS[kind]), expected, "kind {kind}");
         }
         let names: Vec<&str> = RULE_METHODS.iter().map(|signature| &signature[..signature.find('(').unwrap()]).collect();
         assert_eq!((names[1], names[10], names[5], names[11], names[14], names[18]), ("participate", "participate", "activate", "activate", "claim", "claim"));
         // Counted kinds are exactly the kinds whose caps count calls.
-        let counted: Vec<u8> = (0..27u8).filter(|kind| RULE_UNITS[*kind as usize].0 == Some("calls")).collect();
+        let counted: Vec<u8> = (0..28u8).filter(|kind| RULE_UNITS[*kind as usize].0 == Some("calls")).collect();
         assert_eq!(counted, COUNTED_KINDS.to_vec());
         assert!(SECONDARY_KINDS.iter().chain(&SWAP_KINDS).all(|kind| DEADLINE_KINDS.contains(kind)));
-        // The Origin allow-list: kind 0 adds nine approvals after the five HELIX ones
+        // The Origin allow-list: kind 0 adds nine approvals after the five HELIX ones,
+        // version 3 one more
         // (DAI -> PowerLedger stays first), Origin kinds name no token and no counterparty,
         // and every address has a pinned name.
         let sizes: Vec<usize> = RULE_ALLOWLIST.iter().map(|(_, entries)| entries.len()).collect();
-        assert_eq!(sizes, [14, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 1, 2, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(sizes, [15, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 1, 2, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1]);
         assert_eq!(allowed_for(0).unwrap()[0], (DAI, ZERO, LEDGER));
         for (kind, entries) in RULE_ALLOWLIST {
             for (target, token_in, counterparty) in entries.iter() {

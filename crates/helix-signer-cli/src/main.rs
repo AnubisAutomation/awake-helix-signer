@@ -942,12 +942,13 @@ fn selftest(console: &Console) -> u8 {
         .unwrap_or_default();
     let ok = words && key == "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
     console.out(&format!(
-        "anubisauto-signer {} selftest {}: chain {}, delegate {} (version 1 {}), attestation {}, constants {}",
+        "anubisauto-signer {} selftest {}: chain {}, delegate {} (version 1 {}, version 3 {}), attestation {}, constants {}",
         helix_signer_core::VERSION,
         if ok { "ok" } else { "FAILED" },
         constants.chain_id,
         constants.implementation,
         constants.implementation_v1,
+        constants.implementation_v3.map(|delegate| delegate.to_string()).unwrap_or_else(|| "not pinned".into()),
         constants.attestation_address,
         companion::constants_hash(&constants)
     ));

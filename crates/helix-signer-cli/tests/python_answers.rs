@@ -43,6 +43,11 @@
 //! Signer 0.9.0 (auto top-up) changed the three constants hashes on purpose:
 //! they hash the pinned auto top-up facet and its code hash. The recording
 //! was rewritten for them in 0.9.1 (0.9.0 shipped without it).
+//!
+//! Signer 0.10.0 (version 3 Diamond, aiLGNS burn rule kind 27) changed the
+//! three constants hashes on purpose: they hash the version 3 Diamond, its
+//! code hash and the larger allow-list. They change once more when the
+//! version 3 Diamond is pinned.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

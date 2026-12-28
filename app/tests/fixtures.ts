@@ -27,7 +27,9 @@ export function grantSummary(calls: number, perCall = "10", official = true): Su
     grant: {
       delegates: true,
       delegate: "0xA37eBF54868c76B52A35741859d9835609d48695",
+      delegateVersion: 2,
       movesFrom: "0xdaFCb6c6B3d2Af124d58c5e05Ce44ABd8C8ff56A",
+      movesFromVersion: 1,
       originRules: true,
       codeHashVerified: true,
       sessionKey: "0x70F6C48E3AfC7E499fF2329d698474Fd293626Bc",
@@ -112,7 +114,8 @@ export function restoreSummary(from: "plain" | "v1" | "v2" | "other", previous =
     kind: "restore",
     grant: null,
     restore: {
-      delegate: "0xA37eBF54868c76B52A35741859d9835609d48695", codeHashVerified: true, from, previous,
+      delegate: "0xA37eBF54868c76B52A35741859d9835609d48695", delegateVersion: 2, codeHashVerified: true, from, previous,
+      fromVersion: from === "v1" ? 1 : from === "v2" ? 2 : 0,
       replacesForeign: from === "other", alreadyConnected: from === "v2",
     },
   };

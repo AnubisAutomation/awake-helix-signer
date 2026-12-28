@@ -61,27 +61,35 @@ export interface RuleSummary {
   paysOwner: boolean;
 }
 
-/** A restore: delegate the account to the version 2 Diamond again. */
+/** A restore: delegate the account to the plan's Diamond again. */
 export interface RestoreSummary {
   delegate: string;
+  /** Its version (2 or 3). */
+  delegateVersion: number;
   codeHashVerified: boolean;
   /** The account's delegation now. */
-  from: "plain" | "v1" | "v2" | "other" | "contract";
+  from: "plain" | "v1" | "v2" | "v3" | "other" | "contract";
+  /** The version of our Diamond it is on now, 0 for none. */
+  fromVersion: number;
   /** Its target ("" for none). */
   previous: string;
   /** Another platform's contract: replaced after the owner ticks the box. */
   replacesForeign: boolean;
-  /** Already on the version 2 Diamond: nothing to sign. */
+  /** Already on the plan's Diamond: nothing to sign. */
   alreadyConnected: boolean;
 }
 
 /** What one grant installs. */
 export interface GrantSummary {
   delegates: boolean;
-  /** The version 2 Diamond. */
+  /** The Diamond the plan names. */
   delegate: string;
-  /** The version 1 Diamond the account moves from in the same transaction, or null. */
+  /** Its version (2 or 3). */
+  delegateVersion: number;
+  /** The older Diamond the account moves from in the same transaction, or null. */
   movesFrom: string | null;
+  /** Its version, 0 for none. */
+  movesFromVersion: number;
   /** Another platform's contract the transaction replaces (after the owner ticks the box), or null. */
   replaces?: string | null;
   /** A rule is of an Origin kind (10-26). */
@@ -174,10 +182,14 @@ export interface TopUpSummary {
   eightBound: boolean;
   /** One type-4 transaction that also connects the account (delegates it to `delegate`). */
   connects?: boolean;
-  /** The pinned version 2 Diamond the account uses afterwards. */
+  /** The pinned Diamond the account uses afterwards. */
   delegate?: string;
-  /** The version 1 Diamond the account moves from (its grants are kept). */
+  /** Its version (2 or 3). */
+  delegateVersion?: number;
+  /** The older Diamond the account moves from (its grants are kept). */
   movesFrom?: string | null;
+  /** Its version, 0 for none. */
+  movesFromVersion?: number;
   /** Another platform's contract whose delegation this replaces (after the box is ticked). */
   replaces?: string | null;
 }

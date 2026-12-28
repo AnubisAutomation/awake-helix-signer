@@ -658,6 +658,78 @@ fn version_1_wallet_moves_to_version_2_in_the_grant_transaction_and_keeps_its_gr
 }
 
 #[test]
+fn a_grant_with_the_burn_moves_the_wallet_to_version_3_and_it_stays_there() {
+    let world = world();
+    world.fake.delegate(&world.owner, c::IMPLEMENTATION);
+    let old = format!("0x{}", "0a".repeat(32));
+    world.fake.state.lock().unwrap().policy.entry(world.owner).or_default().insert(old.clone(), Address([0x55; 20]));
+    let plan = on_version_3(grant_plan(&world.owner, burn_rules(), 7 * 86400, 256));
+    world.serve(plan.clone());
+    let session = world.prepare().unwrap();
+    assert!(session.summary_text().contains("move the account from the version 2 to the version 3 Helix Diamond"), "{}", session.summary_text());
+    let (lines, log) = lines();
+    assert_eq!(flow::execute_sign(&session, world.key.clone(), &log).unwrap().tx_type, 4);
+    assert_eq!(world.sent()[0].authorities, vec![(world.owner, 4, Address::constant(IMPLEMENTATION_V3))]);
+    {
+        let state = world.fake.state.lock().unwrap();
+        assert_eq!(state.code[&world.owner], delegation(IMPLEMENTATION_V3));
+        assert_eq!(state.policy[&world.owner][&old], Address([0x55; 20]), "the version 2 grant is kept");
+        assert_eq!(state.policy[&world.owner][plan["grantId"].as_str().unwrap()], session_key());
+    }
+    assert!(lines.lock().unwrap().iter().any(|line| line.text.contains("moved to the version 3 Diamond (its grants are kept)")));
+    // Each plan below has its own code on the website.
+    let serve = |plan: Value| {
+        world.fake.state.lock().unwrap().fetched.clear();
+        world.serve(plan);
+    };
+    // The next grant on version 3 is an ordinary self-call.
+    serve(on_version_3(grant_plan(&world.owner, dai_power(), 7 * 86400, 256)));
+    assert_eq!(flow::execute_sign(&world.prepare().unwrap(), world.key.clone(), &quiet).unwrap().tx_type, 2);
+    // A plan that names version 2 would leave the burn grant unreadable: refused before anything is signed.
+    serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    assert_eq!(world.prepare().unwrap_err().msg().code, "chain.olderDiamond");
+    serve(restore_plan(&world.owner));
+    assert_eq!(prepare_restore(&world).unwrap_err().msg().code, "chain.olderDiamond");
+    assert_eq!(world.sent().len(), 2);
+    // A revocation stays on version 3.
+    serve(revoke_plan_naming(&world.owner, &old, GrantKind::Policy, IMPLEMENTATION_V3));
+    let source = RevokeSource::Plan { token: TOKEN.into(), api: API.into() };
+    let session = fast(flow::prepare_revoke(RPC, &constants(), source, Some(&world.key), &world.fake.transport(), &quiet).unwrap());
+    assert_eq!(flow::execute_revoke(&session, world.key.clone(), &quiet).unwrap().tx_type, 2);
+    assert_eq!(world.fake.state.lock().unwrap().code[&world.owner], delegation(IMPLEMENTATION_V3));
+}
+
+#[test]
+fn a_restore_naming_version_3_brings_the_wallet_back_to_it() {
+    for previous in [None, Some(c::IMPLEMENTATION), Some(IMPLEMENTATION_V3)] {
+        let world = world();
+        if let Some(target) = previous {
+            world.fake.delegate(&world.owner, target);
+        }
+        world.serve(on_version_3(restore_plan(&world.owner)));
+        let session = prepare_restore(&world).unwrap();
+        if previous == Some(IMPLEMENTATION_V3) {
+            assert!(session.nothing_to_sign());
+            assert!(session.summary_text().contains("already the version 3 Diamond: nothing to sign"), "{}", session.summary_text());
+            assert_eq!(flow::execute_restore(&session, world.key.clone(), &quiet).unwrap_err().msg().code, "flow.alreadyConnected");
+            continue;
+        }
+        assert!(session.summary_text().contains("delegate the account to the version 3 Helix Diamond again"), "{}", session.summary_text());
+        assert_eq!(flow::execute_restore(&session, world.key.clone(), &quiet).unwrap().tx_type, 4);
+        assert_eq!(world.fake.state.lock().unwrap().code[&world.owner], delegation(IMPLEMENTATION_V3));
+    }
+}
+
+#[test]
+fn a_changed_version_3_diamond_is_refused_before_signing() {
+    let world = world();
+    world.fake.state.lock().unwrap().code.insert(Address::constant(IMPLEMENTATION_V3), b"\x00malicious".to_vec());
+    world.serve(on_version_3(grant_plan(&world.owner, burn_rules(), 7 * 86400, 256)));
+    assert_eq!(world.prepare().unwrap_err().msg().code, "chain.codeHash");
+    assert!(world.sent().is_empty());
+}
+
+#[test]
 fn a_grant_left_on_version_1_is_not_accepted_as_installed() {
     // The node drops the authorization: the install runs on version 1. With an
     // Origin rule it reverts there; with HELIX rules it lands, but the account is

@@ -83,9 +83,9 @@ export function summaryLines(summary: Summary): SummaryLine[] {
         : grant.delegates
           ? "summary.tx.delegateInstall"
           : "summary.tx.selfCallInstall";
-    line("summary.transaction", { transaction: t(transaction) });
+    line("summary.transaction", { transaction: t(transaction, { from: grant.movesFromVersion, version: grant.delegateVersion }) });
     line(grant.codeHashVerified ? "summary.delegateVerified" : "summary.delegate", { delegate: grant.delegate });
-    if (grant.movesFrom) line("summary.movesFrom", { delegate: grant.movesFrom });
+    if (grant.movesFrom) line("summary.movesFrom", { delegate: grant.movesFrom, version: grant.movesFromVersion });
     if (grant.replaces) line("summary.replaces", { target: grant.replaces }, true);
     line("summary.sessionKey", { key: grant.sessionKey });
     if (grant.botScript) line("summary.bot", { script: grant.botScript, id: grant.botId });
@@ -115,11 +115,12 @@ export function summaryLines(summary: Summary): SummaryLine[] {
   }
   if (restore) {
     const transaction = restore.alreadyConnected ? "summary.tx.restoreNone" : restore.replacesForeign ? "summary.tx.restoreReplace" : "summary.tx.restore";
-    line("summary.transaction", { transaction: t(transaction) });
+    line("summary.transaction", { transaction: t(transaction, { version: restore.delegateVersion }) });
     line(restore.codeHashVerified ? "summary.delegateVerified" : "summary.delegate", { delegate: restore.delegate });
     if (restore.from === "plain") line("summary.restoreFrom.plain");
-    else if (restore.from === "v1") line("summary.restoreFrom.v1", { target: restore.previous });
-    else if (restore.from === "v2") line("summary.restoreFrom.v2", { target: restore.previous });
+    else if (restore.fromVersion) {
+      line(restore.alreadyConnected ? "summary.restoreFrom.v2" : "summary.restoreFrom.v1", { target: restore.previous, version: restore.fromVersion });
+    }
     else line("summary.replaces", { target: restore.previous }, true);
     line("summary.restoreCall");
     line("summary.value");
@@ -142,10 +143,11 @@ export function summaryLines(summary: Summary): SummaryLine[] {
   const topUp = summary.topUp;
   if (topUp) {
     const connect = topUp.connects && topUp.action !== "off" ? `summary.tx.topUp.${topUp.action}Connect` : `summary.tx.topUp.${topUp.action}`;
-    line("summary.transaction", { transaction: t(connect) });
+    const version = topUp.delegateVersion ?? 2;
+    line("summary.transaction", { transaction: t(connect, { version }) });
     if (topUp.connects && topUp.delegate) {
-      line("summary.topUp.delegate", { delegate: topUp.delegate });
-      if (topUp.movesFrom) line("summary.movesFrom", { delegate: topUp.movesFrom });
+      line("summary.topUp.delegate", { delegate: topUp.delegate, version });
+      if (topUp.movesFrom) line("summary.movesFrom", { delegate: topUp.movesFrom, version: topUp.movesFromVersion ?? 1 });
       if (topUp.replaces) line("summary.replaces", { target: topUp.replaces }, true);
     }
     line(topUp.codeHashVerified ? "summary.topUp.facetVerified" : "summary.topUp.facet", { facet: topUp.facet });

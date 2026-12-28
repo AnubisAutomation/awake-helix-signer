@@ -55,23 +55,28 @@ pub fn production() -> Constants;                // pinned values; attestation a
                                                  // attestation_address.txt at build time
 pub struct Constants {                           // Clone, Debug, PartialEq, Serialize
     pub chain_id: u64,
-    pub implementation: Address,                 // the version 2 Diamond: every grant installs with it
+    pub implementation: Address,                 // the version 2 Diamond: a grant names it or version 3
     pub implementation_code_hash: Option<String>,// lowercase 0x hash; None = not checked (dev only)
     pub implementation_v1: Address,              // the version 1 Diamond (JSON "implementationV1"):
                                                  // revocations in place; a grant moves the account to v2
     pub implementation_v1_code_hash: Option<String>, // "implementationV1CodeHash"
+    pub implementation_v3: Option<Address>,      // the version 3 Diamond (JSON "implementationV3"); None:
+                                                 // not pinned, a plan that names it is refused
+    pub implementation_v3_code_hash: Option<String>, // "implementationV3CodeHash"
     pub entry_point: Address,
     pub attestation_address: Address,
     pub legacy_session_key: Address,
     pub development: bool,                       // true when loaded from --dev-constants
 }
-impl Constants { pub fn with_overrides(&self, values: &serde_json::Value) -> Result<Constants>; }
+impl Constants { pub fn with_overrides(&self, values: &serde_json::Value) -> Result<Constants>;
+                 pub fn version_of(&self, target: &Address) -> Option<u8>;  // 1, 2 or 3 of a pinned Diamond
+                 pub fn installs(&self, target: &Address) -> bool; }        // version 2, or 3 when pinned
 pub fn load_constants(dev_file: Option<&Path>, rpc_url: &str) -> Result<Constants>;
         // --dev-constants FILE: refused unless rpc_url is loopback
         // --dev-constants: implementationV1 / implementationV1CodeHash are optional (default: the
         // pinned version 1 Diamond and its hash; named without a hash: not checked)
-pub mod constants;   // IMPLEMENTATION (v2), IMPLEMENTATION_V1, RULE_ALLOWLIST, RULE_METHODS (27 kinds:
-                     // HELIX 0-9, Origin 10-26), RULE_UNITS, SWAP_KINDS / DEADLINE_KINDS / SECONDARY_KINDS /
+pub mod constants;   // IMPLEMENTATION (v2), IMPLEMENTATION_V1, RULE_ALLOWLIST, RULE_METHODS (28 kinds:
+                     // HELIX 0-9 and 27, Origin 10-26), FIRST_VERSION_3_KIND (27), RULE_UNITS, SWAP_KINDS / DEADLINE_KINDS / SECONDARY_KINDS /
                      // COUNTED_KINDS, MAX_* bounds, GrantKind, contract_name(), install_selector(),
                      // revoke_selector(kind), policy_installed_topic(), ...
 ```
@@ -184,11 +189,11 @@ pub struct GrantPlan { pub owner: Address, pub grant_id: String, pub session_key
                        pub remaining_calls: u64, pub rules: Vec<Rule>, pub data: String,
                        pub implementation: Address, pub plan: Value /* raw: bounds, bot, customization */ }
 pub struct RevokePlan { pub owner: Address, pub grant_id: String, pub grant_kind: GrantKind,
-                        pub data: String, pub implementation: Address /* the account's Diamond, v1 or v2 */,
+                        pub data: String, pub implementation: Address /* the account's Diamond */,
                         pub named_implementation: Option<Address> /* not serialized */, pub plan: Value }
 pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) -> Result<GrantPlan>;
         // schema "anubisauto-signer-plan/2" (constants::PLAN_SCHEMA) only;
-        // names the version 2 Diamond; rules checked like Helix7702AccountV2 (floors, deadlines, the
+        // names the version 2 or 3 Diamond (a rule of kind 27: 3); rules checked like the account (floors, deadlines, the
         // activation DAI cap, counted kinds); the website's preview matched by kind, method and target
 pub struct BundlePlan { pub owner: Address, pub implementation: Address, pub items: Vec<GrantPlan>,
                         pub revokes: Vec<RevokePlan> /* schema 2: old grants revoked after the items */,
@@ -199,7 +204,7 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
         // "anubisauto-signer-plan/bundle-2" (constants::BUNDLE_PLAN_SCHEMA_2, 0.9.3) also "revokes": 0 to 8
         // revoke plans, each verify_revoke_plan'd ("Revocation i of n: …"), the bundle's owner, no grant
         // the bundle installs, none twice; a bundle-1 with "revokes" is refused
-pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokePlan>;   // v1 or v2 named
+pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokePlan>;   // any pinned Diamond named
         // schema "anubisauto-signer-plan/1" or "/2", or the legacy "awake-helix-signer-plan/1" or "/2"
         // (constants::REVOKE_PLAN_SCHEMAS), so grants made with the old app can still be revoked
 pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<()>;   // the account's own
@@ -229,8 +234,8 @@ pub struct Summary {
 }
 pub struct BundleRevokeSummary { pub method: String, pub grant_id: String, pub grant_kind: GrantKind,
                                  pub bot_script: Option<String> /* the website's, display only */ }
-pub struct GrantSummary { pub delegates: bool /* type-4 */, pub delegate: Address /* v2 */,
-    pub moves_from: Option<Address> /* the v1 Diamond the same tx moves the account from */,
+pub struct GrantSummary { pub delegates: bool /* type-4 */, pub delegate: Address /* v2 or v3 */, pub delegate_version: u8,
+    pub moves_from: Option<Address> /* the older Diamond the same tx moves the account from */, pub moves_from_version: u8,
     pub origin_rules: bool, pub code_hash_verified: bool,
     pub session_key: Address, pub bot_script: Option<String>, pub bot_id: String, pub grant_id: String,
     pub valid_after: u64, pub valid_after_text: String, pub valid_until: u64, pub valid_until_text: String,
@@ -243,8 +248,8 @@ pub struct RuleSummary { pub index: usize /* 1-based, for --cap */, pub kind: u8
     pub deadline_seconds: Option<u64>, pub pays_owner: bool /* kinds 25, 26 */ }
 pub struct SwapSummary { pub token_in, pub token_in_name, pub token_out, pub token_out_name, pub price_floor: String }
 pub struct RevokeSummary { pub method: String, pub grant_id: String, pub grant_kind: GrantKind, pub delegation: String,
-                           pub redelegates: bool /* plain account: the type-4 tx re-delegates to v2 */,
-                           pub delegate: Address /* the Diamond the account uses: v1 stays v1 */ }
+                           pub redelegates: bool /* plain account: the type-4 tx delegates it again */,
+                           pub delegate: Address /* the Diamond the account uses: it stays there */ }
 impl Summary { pub fn text(&self) -> String; pub fn lines(&self) -> Vec<String>; }  // = Python summary.py
 pub fn when(seconds: u64) -> String;             // "2026-11-10 12:00:00 UTC (local 2026-11-10 13:00:00 CET)"
 pub mod summary { grant_summary(), revoke_summary(), dai(), named() }
@@ -291,7 +296,7 @@ impl Session { pub fn confirm_word(&self) -> &'static str;   // "AUTHORIZE" | "R
                pub fn foreign_delegation(&self) -> Option<&str>;   // grant/restore over another platform's contract
                pub fn confirm_replace_foreign(&mut self);          // the owner's explicit confirmation
                pub fn require_replace_confirmation(&self) -> Result<()>;  // Err(Flow, chain.otherDelegationReplace) without it
-               pub fn nothing_to_sign(&self) -> bool;              // a restore of an account already on v2
+               pub fn nothing_to_sign(&self) -> bool;              // a restore of an account already on the plan's Diamond
                pub fn summary_text(&self) -> String; }
 pub struct Outcome { pub tx_hash: String, pub tx_type: u8, pub block: u64, pub reported: bool,
                      pub report_message: String, pub gas_used: u64, pub stopped_bots: Vec<Value>,
@@ -303,9 +308,12 @@ pub fn prepare_sign(token: &str, api: &str, rpc_url: &str, constants: &Constants
 pub fn prepare_sign(...)  // also takes a bundle (kind "bundle", anubisauto-signer-plan/bundle-1, 1-8 items):
         // each item verified exactly like a grant plan; one owner and the pinned delegate; no grant or bot
         // twice; every item's validUntil equal. Session.kind == PlanKind::Bundle, confirm word AUTHORIZE.
-        // bundle-2: each revocation names the account's own Diamond (or the v2 one the grants put it on)
+        // bundle-2: each revocation names the account's own Diamond (or the one the grants put it on)
         // and, if the grant is still stored, its kind (flow.kindMismatch). Plan requests send
         // X-Anubisauto-Bundle: 2 (net::BUNDLE_VERSION): the website serves bundle-2 only to such a signer.
+        // Also X-Anubisauto-Account: 3 (net::account_version(); "2" while version 3 is not pinned): the
+        // website serves a plan that names the version 3 Diamond only to such a signer.
+        // An account on version 3 and a plan (grant, bundle, restore, top-up) that names version 2: Err(chain.olderDiamond).
 pub fn customize(session: &Session, request: &CustomizeRequest, log: Log) -> Result<Session>;
         // a bundle: only request.valid_until, POSTed as {"bundle": {"validUntil"}}; every item of the
         // answer must differ from its old self only in the expiry and the call count (check_answer),
@@ -319,7 +327,7 @@ pub fn prepare_revoke(rpc_url: &str, constants: &Constants, source: RevokeSource
 pub fn prepare_restore(token: &str, api: &str, rpc_url: &str, constants: &Constants,
                        material: Option<&KeyMaterial>, transport: &Transport, log: Log) -> Result<Session>;
         // anubisauto-signer-plan/restore-1: kind "restore", chainId, owner, implementation = the pinned v2
-        // Diamond, to = owner, data = "0x", value 0, expiresAt (ISO 8601) not passed; v2 code hash checked
+        // or v3 Diamond, to = owner, data = "0x", value 0, expiresAt (ISO 8601) not passed; code hash checked
 pub fn execute_sign(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
         // a bundle: the items in order, one transaction each (only the first delegates when needed), each
         // reported as {"txHash", "grantId"}; the first failure stops the rest (flow.bundlePartial says how
@@ -329,22 +337,22 @@ pub fn execute_sign(session: &Session, material: KeyMaterial, log: Log) -> Resul
         // stops the rest (flow.bundleRevokePartial: the new grants are installed, the old one was not revoked)
 pub fn execute_revoke(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
 pub fn execute_restore(session: &Session, material: KeyMaterial, log: Log) -> Result<Outcome>;
-        // restore: one type-4 self-call with no data authorizing the v2 Diamond (plain, v1, or another
-        // platform's delegation the owner confirmed replacing); on v2 already: Err(flow.alreadyConnected),
-        // nothing sent; then code = 0xef0100||v2 is checked and the hash reported like the other kinds.
+        // restore: one type-4 self-call with no data authorizing the plan's Diamond (plain, older, or another
+        // platform's delegation the owner confirmed replacing); on it already: Err(flow.alreadyConnected),
+        // nothing sent; then code = 0xef0100||it is checked and the hash reported like the other kinds.
         // consume and wipe the key. Plain EOA: one type-4 tx (authorization nonce = account nonce + 1),
         // for an install and for revoking a dormant grant still stored in an un-delegated account (the
         // grant is found with eth_getStorageAt at Helix7702Account's slots; the tx re-delegates, then
-        // revokes), always authorizing the version 2 Diamond; delegated to the version 1 Diamond: an install
-        // is the same type-4 tx moving the account to v2 (grants kept), a revocation a type-2 self-call on v1
-        // (whose code hash is checked); delegated to v2: type-2 self-call; a contract: refused; delegated
+        // revokes), always authorizing the Diamond the plan names; delegated to an older one: an install
+        // is the same type-4 tx moving the account (grants kept), a revocation a type-2 self-call where it is
+        // (whose code hash is checked); delegated to it already: type-2 self-call; a contract: refused; delegated
         // to another platform's contract: prepare_sign/prepare_restore show it (summary "Replaces:"), and
         // signing refuses it unless session.confirm_replace_foreign() was called for that very delegation
         // (read again when signing): then it is a plain account (type 4, authorization nonce + 1). A
         // revocation never replaces it.
         // Gas: eth_estimateGas with authorizationList, else with a delegation state override, else a
         // fixed fallback; the DAI balance must cover gas x maxFeePerGas. Then receipt, on-chain checks
-        // (code = 0xef0100||v2 after installs, v1 or v2 after revocations, PolicyGrantInstalled, policyGrants /
+        // (code = 0xef0100||the plan's Diamond after installs, any pinned one after revocations, PolicyGrantInstalled, policyGrants /
         // key cleared), report (3 tries).
 pub fn flow::revoke_call_plan(call: &Value, owner: &Address, grant_id: &str, constants: &Constants) -> Result<RevokePlan>;
 pub fn prepare_grant_revoke(site: &Website, grant_id: &str, rpc_url: &str, constants: &Constants,

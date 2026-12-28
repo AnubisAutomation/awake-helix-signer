@@ -60,18 +60,24 @@ impl Rule {
         &signature[..signature.find('(').unwrap_or(signature.len())]
     }
 
-    /// The method name, with the kind for an Origin kind (``participate``,
-    /// ``participate (kind 10)``): unambiguous in messages.
+    /// The method name, with the kind for a kind after version 1's
+    /// (``participate``, ``participate (kind 10)``): unambiguous in messages.
     pub fn label(&self) -> String {
-        if self.is_origin() {
+        if self.is_later() {
             format!("{} (kind {})", self.method(), self.kind)
         } else {
             self.method().to_string()
         }
     }
 
-    /// Whether this is an Origin kind (version 2 account only).
+    /// Whether this is an Origin kind (10-26, version 2 and later accounts).
     pub fn is_origin(&self) -> bool {
+        (c::FIRST_VERSION_2_KIND..c::FIRST_VERSION_3_KIND).contains(&self.kind)
+    }
+
+    /// Whether this kind was added after version 1 (10 and up): its rule
+    /// names no token and no counterparty.
+    pub fn is_later(&self) -> bool {
         self.kind >= c::FIRST_VERSION_2_KIND
     }
 
@@ -107,6 +113,8 @@ impl Rule {
     /// tokens. A swap names them in the rule; New Turbo participate pays DAI
     /// for at least the floor in LGNS, activate gets back at least the floor
     /// in DAI per DAI paid, and sell pays LGNS for at least the floor in DAI.
+    /// The aiLGNS burn pays aiLGNS for at least the floor in Power, which is
+    /// no token: its output is the PowerLedger that records it (18 decimals).
     pub fn floor_tokens(&self) -> Option<(Address, Address)> {
         let (dai, lgns) = (Address::constant(c::DAI), Address::constant(c::LGNS));
         match self.kind {
@@ -114,6 +122,7 @@ impl Rule {
             10 => Some((dai, lgns)),
             11 => Some((dai, dai)),
             12 => Some((lgns, dai)),
+            27 => Some((Address::constant(c::AILGNS), Address::constant(c::LEDGER))),
             _ => None,
         }
     }
@@ -141,7 +150,7 @@ pub struct GrantPlan {
     pub rules: Vec<Rule>,
     /// Exact lowercase calldata to send.
     pub data: String,
-    /// Pinned delegate: the version 2 Diamond.
+    /// Pinned delegate the plan names: the version 2 or version 3 Diamond.
     pub implementation: Address,
     /// Raw plan (script name, bounds, customization).
     pub plan: Value,
@@ -155,7 +164,7 @@ pub struct GrantPlan {
 pub struct BundlePlan {
     /// Owner EOA of every grant.
     pub owner: Address,
-    /// Pinned delegate of every grant: the version 2 Diamond.
+    /// Pinned delegate of every grant: the version 2 or version 3 Diamond.
     pub implementation: Address,
     /// The grants, each verified like a single grant plan.
     pub items: Vec<GrantPlan>,
@@ -301,24 +310,25 @@ fn common<'a>(plan: &'a Value, kind: &str, constants: &Constants) -> Result<(&'a
     }
     let implementation = get(map, "implementation");
     if !implementation.is_null() {
-        // A grant installs only with the version 2 Diamond (a wallet on version 1
-        // is re-delegated by the grant's transaction); a revocation may name either
-        // Diamond, and must name the one the wallet uses (checked on chain).
+        // A grant installs only with the version 2 or version 3 Diamond (a wallet
+        // on an older one is re-delegated by the grant's transaction); a revocation
+        // may name any reviewed Diamond, and must name the one the wallet uses
+        // (checked on chain).
         let named = field_address(Some(implementation), "implementation")?;
         let v1 = constants.implementation_v1;
-        if kind == "grant" && named != constants.implementation && named == v1 {
+        if kind == "grant" && constants.version_of(&named) == Some(1) {
             return Err(Error::plan(format!(
                 "Wrong delegate {}: that is the version 1 Helix7702 Diamond; a grant installs only with the version 2 Diamond {} (a wallet on version 1 moves to it in the same transaction).",
                 py_str(implementation),
                 constants.implementation
             )));
         }
-        let revocable = kind != "grant" && named == v1;
-        if named != constants.implementation && !revocable {
+        let accepted = if kind == "grant" { constants.installs(&named) } else { constants.version_of(&named).is_some() };
+        if !accepted {
             let accepted = if kind == "grant" || v1 == constants.implementation {
-                constants.implementation.to_string()
+                constants.install_names()
             } else {
-                format!("{} or {v1}", constants.implementation)
+                format!("{} or {v1}", constants.install_names())
             };
             return Err(Error::plan(format!(
                 "Wrong delegate {}: only Helix7702 implementation {accepted} is accepted.",
@@ -334,8 +344,8 @@ fn common<'a>(plan: &'a Value, kind: &str, constants: &Constants) -> Result<(&'a
 }
 
 /// Check one decoded rule against the allow-list and the bounds the account
-/// contract applies to its kind (Helix7702AccountV2 ``_checkPolicyCall``,
-/// ``_checkOriginCall``, ``_checkSwap``), so the owner never grants a rule
+/// contract applies to its kind (Helix7702AccountV2 and V3
+/// ``_checkPolicyCall``, ``_checkOriginCall``, ``_checkSwap``), so the owner never grants a rule
 /// whose calls the contract would refuse or that is looser than it shows.
 fn check_rule(raw: &RawRule) -> Result<Rule> {
     let kind = raw.kind;
@@ -369,7 +379,7 @@ fn check_rule(raw: &RawRule) -> Result<Rule> {
             rule.token_in, rule.counterparty
         )));
     }
-    if rule.is_origin() && (!rule.token_in.is_zero() || !rule.counterparty.is_zero()) {
+    if rule.is_later() && (!rule.token_in.is_zero() || !rule.counterparty.is_zero()) {
         // Implied by the allow-list; kept so a later table change cannot loosen it.
         return Err(Error::plan(format!("Rule {method} names a token or counterparty; Origin rules name neither.")));
     }
@@ -386,7 +396,7 @@ fn check_rule(raw: &RawRule) -> Result<Rule> {
     }
     let swap = c::SWAP_KINDS.contains(&kind);
     if swap && rule.min_out_per_in_wad.is_zero() {
-        return Err(Error::plan(if rule.is_origin() {
+        return Err(Error::plan(if rule.is_later() {
             format!("Rule {method} has no price floor.")
         } else {
             format!("Swap rule {method} has no price floor.")
@@ -530,6 +540,7 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
     if get(map, "implementation").is_null() {
         return Err(Error::plan("Plan names no delegate implementation."));
     }
+    let implementation = field_address(map.get("implementation"), "implementation")?;
     let data = map["data"].as_str().unwrap_or_default().to_lowercase();
     let selector = c::install_selector();
     if !data.starts_with(&selector) {
@@ -602,6 +613,11 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         return Err(Error::plan(format!("Grant has {} rules; 1 to {} are allowed.", call.rules.len(), c::MAX_RULES)));
     }
     let rules = call.rules.iter().map(check_rule).collect::<Result<Vec<Rule>>>()?;
+    if let Some(rule) = rules.iter().find(|rule| rule.kind >= c::FIRST_VERSION_3_KIND) {
+        if constants.implementation_v3 != Some(implementation) {
+            return Err(Error::plan(format!("Rule {} needs the version 3 Diamond, and the plan names {implementation}.", rule.label())));
+        }
+    }
     let mut keys = HashSet::new();
     for rule in &rules {
         let spender = if rule.kind == 0 { rule.counterparty.to_lower() } else { String::new() };
@@ -620,11 +636,11 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         let counterparty = shown.get("counterparty").map(py_str).unwrap_or_default();
         // Method names repeat across kinds (participate 1/10, activate 5/11,
         // claim 14/18): a preview is matched by its kind and target as well. An
-        // Origin rule's preview must name its kind; for kinds 0-9 it is checked
+        // later kind's preview must name its kind; for kinds 0-9 it is checked
         // when present.
         let kind_matches = match shown.get("kind") {
             Some(value) => !value.is_boolean() && py_int_eq(value, rule.kind as u64),
-            None => !rule.is_origin(),
+            None => !rule.is_later(),
         };
         if shown.get("method").and_then(Value::as_str) != Some(rule.method())
             || !kind_matches
@@ -644,7 +660,7 @@ pub fn verify_grant_plan(plan: &Value, constants: &Constants, now: Option<u64>) 
         remaining_calls: calls,
         rules,
         data,
-        implementation: constants.implementation,
+        implementation,
         plan: plan.clone(),
     })
 }
@@ -682,10 +698,10 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
     }
     let owner = field_address(map.get("owner"), "owner")?;
     let implementation = field_address(map.get("implementation"), "implementation")?;
-    if implementation != constants.implementation {
+    if !constants.installs(&implementation) {
         return Err(Error::plan(format!(
             "Wrong delegate {implementation}: a grant installs only with the version 2 Diamond {}.",
-            constants.implementation
+            constants.install_names()
         )));
     }
     let raw_items = match map.get("items") {
@@ -701,6 +717,9 @@ pub fn verify_bundle_plan(plan: &Value, constants: &Constants, now: Option<u64>)
             .map_err(|error| Error::plan(format!("Grant {} of {total}: {}", index + 1, error.message())))?;
         if item.owner != owner {
             return Err(Error::plan(format!("Grant {} of {total} is for another owner.", index + 1)));
+        }
+        if item.implementation != implementation {
+            return Err(Error::plan(format!("Grant {} of {total} names another delegate than the bundle.", index + 1)));
         }
         items.push(item);
     }
@@ -810,12 +829,12 @@ pub fn verify_restore_plan(plan: &Value, constants: &Constants, now: Option<u64>
         return Err(Error::plan("Plan names no delegate implementation."));
     }
     let named = field_address(Some(implementation), "implementation")?;
-    if named != constants.implementation {
+    if !constants.installs(&named) {
         let why = if named == constants.implementation_v1 { " (that is the version 1 Diamond)" } else { "" };
         return Err(Error::plan(format!(
             "Wrong delegate {}{why}: a restore delegates only to the version 2 Helix7702 Diamond {}.",
             py_str(implementation),
-            constants.implementation
+            constants.install_names()
         )));
     }
     let expires_at = match map.get("expiresAt") {
@@ -875,8 +894,8 @@ pub fn verify_revoke_plan(plan: &Value, constants: &Constants) -> Result<RevokeP
     })
 }
 
-/// Bind a verified revocation to the Diamond the wallet uses for it (version
-/// 1 or 2; version 2 for a plain account the revocation re-delegates): a plan
+/// Bind a verified revocation to the Diamond the wallet uses for it (its
+/// own; version 2 for a plain account the revocation re-delegates): a plan
 /// that names a Diamond must name that one.
 pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<()> {
     if let Some(named) = plan.named_implementation {
@@ -891,8 +910,8 @@ pub fn bind_revoke_delegate(plan: &mut RevokePlan, delegate: Address) -> Result<
 }
 
 /// Bind a bundle's revocation to ``delegate``, the Diamond the account uses
-/// for it once the bundle's grants are installed (they may move it from
-/// version 1 to version 2). A plan that names a Diamond must name the
+/// for it once the bundle's grants are installed (they may move it to a
+/// later version). A plan that names a Diamond must name the
 /// account's own: the one it used when the bundle was checked (``before``)
 /// or ``delegate``.
 pub fn bind_bundle_revoke_delegate(plan: &mut RevokePlan, before: Address, delegate: Address) -> Result<()> {

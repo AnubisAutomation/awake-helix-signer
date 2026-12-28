@@ -66,10 +66,14 @@ pub enum AccountKind {
     /// No code: needs the type-4 delegation.
     Plain,
     /// Delegated to the pinned version 1 Diamond: revokes with a self-call; a
-    /// grant re-delegates it to version 2 in the same type-4 transaction.
+    /// grant re-delegates it to the plan's Diamond in the same type-4
+    /// transaction.
     V1,
-    /// Delegated to the pinned version 2 Diamond (the current one).
+    /// Delegated to the pinned version 2 Diamond; a grant that needs version
+    /// 3 moves it there the same way.
     V2,
+    /// Delegated to the pinned version 3 Diamond; it never moves back.
+    V3,
     /// Delegated to another platform's contract: refused, unless the owner
     /// confirmed replacing it for a grant or a restore.
     Other,
@@ -78,9 +82,14 @@ pub enum AccountKind {
 }
 
 impl AccountKind {
-    /// Delegated to one of the reviewed Helix Diamonds (version 1 or 2).
+    /// Delegated to one of the reviewed Helix Diamonds.
     pub fn is_helix(&self) -> bool {
-        matches!(self, AccountKind::V1 | AccountKind::V2)
+        matches!(self, AccountKind::V1 | AccountKind::V2 | AccountKind::V3)
+    }
+
+    /// Delegated to a Diamond that takes the auto top-up facet (version 2 or 3).
+    pub fn is_current(&self) -> bool {
+        matches!(self, AccountKind::V2 | AccountKind::V3)
     }
 }
 
@@ -90,7 +99,7 @@ impl AccountKind {
 pub struct AccountState {
     /// Delegation state.
     pub kind: AccountKind,
-    /// Lowercase delegation target for ``v1``/``v2``/``other``, else "".
+    /// Lowercase delegation target for ``v1``/``v2``/``v3``/``other``, else "".
     pub target: String,
     /// Next (pending) nonce.
     pub nonce: u64,
@@ -105,17 +114,28 @@ fn u256_string<S: serde::Serializer>(value: &U256, serializer: S) -> std::result
 
 impl AccountState {
     /// Whether a transaction for this account needs the owner's EIP-7702
-    /// authorization for the version 2 Diamond: a plain account always (it is
-    /// delegated by the transaction), a version 1 account for a grant or a
-    /// restore (it moves to version 2), an account delegated to another
-    /// platform for a grant or a restore whose replacement the owner
-    /// confirmed ([`refuse_state`] refuses it otherwise); never for an
-    /// account already on version 2, and never to revoke on version 1.
-    pub fn needs_authorization(&self, install: bool) -> bool {
+    /// authorization. ``install``: the Diamond a grant, a restore or an auto
+    /// top-up puts the account on, None for a revocation. A plain account
+    /// always needs it (the transaction delegates it); an account on another
+    /// reviewed Diamond needs it to move, one on another platform's contract
+    /// to replace that (once the owner confirmed it: [`refuse_state`]); a
+    /// revocation never changes a delegation.
+    pub fn needs_authorization(&self, constants: &Constants, install: Option<Address>) -> bool {
         match self.kind {
             AccountKind::Plain => true,
-            AccountKind::V1 | AccountKind::Other => install,
-            AccountKind::V2 | AccountKind::Contract => false,
+            AccountKind::Contract => false,
+            AccountKind::Other => install.is_some(),
+            AccountKind::V1 | AccountKind::V2 | AccountKind::V3 => install.is_some() && install != self.reviewed(constants),
+        }
+    }
+
+    /// The reviewed Diamond the account is delegated to now, if any.
+    pub fn reviewed(&self, constants: &Constants) -> Option<Address> {
+        match self.kind {
+            AccountKind::V1 => Some(constants.implementation_v1),
+            AccountKind::V2 => Some(constants.implementation),
+            AccountKind::V3 => constants.implementation_v3,
+            _ => None,
         }
     }
 
@@ -125,13 +145,10 @@ impl AccountState {
     }
 
     /// The reviewed Diamond the account uses for this transaction and after
-    /// it: version 1 for a revocation on version 1, otherwise version 2.
-    pub fn delegate(&self, constants: &Constants, install: bool) -> Address {
-        if self.kind == AccountKind::V1 && !install {
-            constants.implementation_v1
-        } else {
-            constants.implementation
-        }
+    /// it: the one it is put on (``install``), or for a revocation its own,
+    /// version 2 for an account the revocation delegates again.
+    pub fn delegate(&self, constants: &Constants, install: Option<Address>) -> Address {
+        install.or(self.reviewed(constants)).unwrap_or(constants.implementation)
     }
 }
 
@@ -162,8 +179,8 @@ fn code_bytes(code: &str) -> Result<Vec<u8>> {
 }
 
 /// Require the RPC's chain ID and the version 2 Diamond's code; returns the
-/// latest block timestamp. A wallet that stays on the version 1 Diamond has
-/// that Diamond checked too ([`check_account_delegate`]).
+/// latest block timestamp. A wallet that uses another reviewed Diamond has
+/// that one checked too ([`check_account_delegate`]).
 pub fn check_chain(rpc: &Rpc, constants: &Constants) -> Result<u64> {
     let chain = quantity(&rpc.call("eth_chainId", json!([]))?)?;
     if chain != U256::from(constants.chain_id) {
@@ -181,14 +198,28 @@ pub fn check_chain(rpc: &Rpc, constants: &Constants) -> Result<u64> {
     quantity_u64(timestamp)
 }
 
-/// For a wallet that keeps using the version 1 Diamond (a revocation on
-/// version 1), check that Diamond's code against its reviewed hash as well.
-pub fn check_account_delegate(rpc: &Rpc, constants: &Constants, state: &AccountState, install: bool) -> Result<()> {
+/// Check the code of the Diamond this transaction uses against its reviewed
+/// hash as well, when it is not the version 2 one ([`check_chain`] did that).
+pub fn check_account_delegate(rpc: &Rpc, constants: &Constants, state: &AccountState, install: Option<Address>) -> Result<()> {
     let delegate = state.delegate(constants, install);
-    if state.kind == AccountKind::V1 && delegate == constants.implementation_v1 && delegate != constants.implementation {
-        check_delegate_code(rpc, &delegate, constants.implementation_v1_code_hash.as_deref())?;
+    if delegate != constants.implementation {
+        check_delegate_code(rpc, &delegate, constants.code_hash_of(&delegate))?;
     }
     Ok(())
+}
+
+/// Why this account may not be put on ``delegate``, or None: an account on
+/// version 3 stays there, because its grants may hold rules version 2 cannot
+/// read.
+pub fn refuse_move(state: &AccountState, constants: &Constants, delegate: &Address) -> Option<Message> {
+    let version = constants.version_of(delegate).unwrap_or_default();
+    (state.kind == AccountKind::V3 && version < 3).then(|| {
+        crate::msg!(
+            "chain.olderDiamond",
+            "This account is on the version 3 Diamond and the plan names version {version}, which cannot run every grant the account holds. Nothing was signed; get a new plan from the website.",
+            version = version
+        )
+    })
 }
 
 /// Require a Diamond's runtime code, and its reviewed hash when one is pinned.
@@ -219,19 +250,18 @@ fn check_delegate_code(rpc: &Rpc, delegate: &Address, expected: Option<&str>) ->
 }
 
 /// Classify an account's code: its kind and the lowercase delegation target
-/// (for ``v1``/``v2``/``other``, else "").
+/// (for ``v1``/``v2``/``v3``/``other``, else "").
 pub fn classify_code(code: &str, constants: &Constants) -> (AccountKind, String) {
     let code = code.to_lowercase();
     if ["0x", "0x0", ""].contains(&code.as_str()) {
         (AccountKind::Plain, String::new())
     } else if code.starts_with(DELEGATION_PREFIX) && code.chars().count() == 48 {
         let target = format!("0x{}", &code[8..]);
-        let kind = if target == constants.implementation.to_lower() {
-            AccountKind::V2
-        } else if target == constants.implementation_v1.to_lower() {
-            AccountKind::V1
-        } else {
-            AccountKind::Other
+        let kind = match Address::parse(&target).and_then(|address| constants.version_of(&address)) {
+            Some(1) => AccountKind::V1,
+            Some(2) => AccountKind::V2,
+            Some(_) => AccountKind::V3,
+            None => AccountKind::Other,
         };
         (kind, target)
     } else {
@@ -276,8 +306,8 @@ pub fn refuse_state(state: &AccountState, install: bool, replace_foreign: bool) 
         AccountKind::Contract => Some(crate::msg!("chain.contractAccount", "This address is a contract, not an externally owned account.")),
         // A plain account may still store a dormant grant (its storage outlives the
         // delegation): a revocation re-delegates it in the same type-4 transaction.
-        // A version 1 account installs by moving to version 2 and revokes in place.
-        AccountKind::Plain | AccountKind::V1 | AccountKind::V2 => None,
+        // An account on an older Diamond installs by moving to the plan's and revokes in place.
+        AccountKind::Plain | AccountKind::V1 | AccountKind::V2 | AccountKind::V3 => None,
     }
 }
 
@@ -293,11 +323,15 @@ pub fn fees(rpc: &Rpc) -> Result<(U256, U256)> {
     Ok((base.saturating_mul(U256::from(2)).saturating_add(tip), tip))
 }
 
-/// Sign the owner's EIP-7702 authorization for the pinned version 2 Diamond
-/// with ``nonce + 1`` (``nonce`` is the transaction nonce).
-pub fn sign_authorization(material: &KeyMaterial, constants: &Constants, nonce: u64) -> Result<Authorization> {
+/// Sign the owner's EIP-7702 authorization for a pinned Diamond with
+/// ``nonce + 1`` (``nonce`` is the transaction nonce); any other delegate is
+/// refused.
+pub fn sign_authorization(material: &KeyMaterial, constants: &Constants, delegate: Address, nonce: u64) -> Result<Authorization> {
+    if !constants.installs(&delegate) {
+        return Err(Error::chain(format!("Refusing to delegate the account to {delegate}: it is not a pinned Diamond.")));
+    }
     let raw = material.raw()?;
-    Authorization::sign(raw, constants.chain_id, constants.implementation, nonce + 1)
+    Authorization::sign(raw, constants.chain_id, delegate, nonce + 1)
         .ok_or_else(|| Error::coded(ErrorKind::Key, crate::msg!("key.wiped", "The key was already wiped.")))
 }
 
@@ -565,9 +599,9 @@ pub fn read_stored_grant_key(rpc: &Rpc, owner: &Address, grant_id: &str, kind: G
 
 /// The stored session key of a grant, however the account is delegated now.
 pub fn grant_key(rpc: &Rpc, state: &AccountState, owner: &Address, grant_id: &str, kind: GrantKind) -> Result<Address> {
-    // Both Diamonds have the same getters and storage layout.
+    // Every Diamond has the same getters and storage layout.
     match state.kind {
-        AccountKind::V1 | AccountKind::V2 => read_grant_key(rpc, owner, grant_id, kind),
+        AccountKind::V1 | AccountKind::V2 | AccountKind::V3 => read_grant_key(rpc, owner, grant_id, kind),
         _ => read_stored_grant_key(rpc, owner, grant_id, kind),
     }
 }
@@ -588,12 +622,12 @@ pub fn delegation_code(delegate: &Address) -> String {
     format!("{DELEGATION_PREFIX}{}", &delegate.to_lower()[2..])
 }
 
-/// After a revocation: the account is delegated to a pinned Diamond, version
-/// 1 or 2 (a revocation of a dormant grant re-delegated it to version 2), and
-/// the key is cleared.
+/// After a revocation: the account is delegated to a pinned Diamond (a
+/// revocation of a dormant grant re-delegated it to version 2), and the key
+/// is cleared.
 pub fn verify_revoke(rpc: &Rpc, owner: &Address, grant_id: &str, kind: GrantKind, constants: &Constants) -> Result<()> {
     let code = py_str(&rpc.call("eth_getCode", json!([owner.to_checksum(), "latest"]))?).to_lowercase();
-    if code != delegation_code(&constants.implementation) && code != delegation_code(&constants.implementation_v1) {
+    if !classify_code(&code, constants).0.is_helix() {
         let shown: String = code.chars().take(60).collect();
         return Err(Error::chain(format!("After the transaction the account code is {shown}, not the Helix delegation.")));
     }
@@ -603,30 +637,23 @@ pub fn verify_revoke(rpc: &Rpc, owner: &Address, grant_id: &str, kind: GrantKind
     Ok(())
 }
 
-/// After a restore: the account is delegated to the version 2 Diamond.
-pub fn verify_restore(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<()> {
+/// After a restore: the account is delegated to the plan's Diamond.
+pub fn verify_restore(rpc: &Rpc, owner: &Address, delegate: &Address, constants: &Constants) -> Result<()> {
     let code = py_str(&rpc.call("eth_getCode", json!([owner.to_checksum(), "latest"]))?).to_lowercase();
-    if code != delegation_code(&constants.implementation) {
+    if code != delegation_code(delegate) {
         let shown: String = code.chars().take(60).collect();
         return Err(Error::chain(format!(
-            "After the transaction the account code is {shown}, not the Helix delegation (version 2 Diamond {}).",
-            constants.implementation
+            "After the transaction the account code is {shown}, not the Helix delegation (version {} Diamond {delegate}).",
+            constants.version_of(delegate).unwrap_or_default()
         )));
     }
     Ok(())
 }
 
-/// Check the delegation (the version 2 Diamond: a wallet on version 1 was
+/// Check the delegation (the plan's Diamond: a wallet on another one was
 /// moved by the transaction), the install event and the stored grant.
-pub fn verify_install(rpc: &Rpc, owner: &Address, grant_id: &str, session_key: &Address, receipt: &Map<String, Value>, constants: &Constants) -> Result<()> {
-    let code = py_str(&rpc.call("eth_getCode", json!([owner.to_checksum(), "latest"]))?).to_lowercase();
-    if code != delegation_code(&constants.implementation) {
-        let shown: String = code.chars().take(60).collect();
-        return Err(Error::chain(format!(
-            "After the transaction the account code is {shown}, not the Helix delegation (version 2 Diamond {}).",
-            constants.implementation
-        )));
-    }
+pub fn verify_install(rpc: &Rpc, owner: &Address, grant_id: &str, session_key: &Address, delegate: &Address, receipt: &Map<String, Value>, constants: &Constants) -> Result<()> {
+    verify_restore(rpc, owner, delegate, constants)?;
     let topic_key = format!("0x{:0>64}", &session_key.to_lower()[2..]);
     let wanted = [c::policy_installed_topic(), grant_id.to_lowercase(), topic_key];
     let logs = receipt.get("logs").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -697,7 +724,7 @@ mod tests {
         // A contract stays refused; the reviewed states are signed.
         for (install, replace) in [(true, true), (true, false), (false, true), (false, false)] {
             assert_eq!(refuse_state(&state(AccountKind::Contract, ""), install, replace).unwrap().code, "chain.contractAccount");
-            for kind in [AccountKind::Plain, AccountKind::V1, AccountKind::V2] {
+            for kind in [AccountKind::Plain, AccountKind::V1, AccountKind::V2, AccountKind::V3] {
                 assert_eq!(refuse_state(&state(kind, ""), install, replace), None, "{kind:?}");
             }
         }
@@ -705,30 +732,44 @@ mod tests {
 
     #[test]
     fn a_replaced_foreign_delegation_is_authorized_and_delegated_like_a_plain_account() {
-        let constants = c::production();
+        let v3 = Address::constant("0x3333333333333333333333333333333333333333");
+        let constants = Constants { implementation_v3: Some(v3), ..c::production() };
+        let v2 = constants.implementation;
         let other = state(AccountKind::Other, FOREIGN);
-        assert!(other.needs_authorization(true));
-        assert!(!other.needs_authorization(false));
-        assert_eq!(other.delegate(&constants, true), constants.implementation);
+        assert!(other.needs_authorization(&constants, Some(v2)));
+        assert!(!other.needs_authorization(&constants, None));
+        assert_eq!(other.delegate(&constants, Some(v2)), v2);
         assert_eq!(other.foreign(), Some(FOREIGN));
         assert_eq!(state(AccountKind::Plain, "").foreign(), None);
         for (kind, install, needs) in [
-            (AccountKind::Plain, true, true),
-            (AccountKind::Plain, false, true),
-            (AccountKind::V1, true, true),
-            (AccountKind::V1, false, false),
-            (AccountKind::V2, true, false),
-            (AccountKind::Contract, true, false),
+            (AccountKind::Plain, Some(v2), true),
+            (AccountKind::Plain, None, true),
+            (AccountKind::V1, Some(v2), true),
+            (AccountKind::V1, None, false),
+            (AccountKind::V2, Some(v2), false),
+            (AccountKind::V2, Some(v3), true),
+            (AccountKind::V2, None, false),
+            (AccountKind::V3, Some(v3), false),
+            (AccountKind::V3, None, false),
+            (AccountKind::Contract, Some(v2), false),
         ] {
-            assert_eq!(state(kind, "").needs_authorization(install), needs, "{kind:?} {install}");
+            assert_eq!(state(kind, "").needs_authorization(&constants, install), needs, "{kind:?} {install:?}");
+        }
+        // An account on version 3 is never put back on version 2.
+        assert_eq!(refuse_move(&state(AccountKind::V3, ""), &constants, &v2).unwrap().code, "chain.olderDiamond");
+        for (kind, delegate) in [(AccountKind::V3, v3), (AccountKind::V2, v3), (AccountKind::V2, v2), (AccountKind::Plain, v2)] {
+            assert_eq!(refuse_move(&state(kind, ""), &constants, &delegate), None, "{kind:?}");
         }
         // The owner sends the transaction itself: its nonce is used by the
         // transaction first, so the authorization carries nonce + 1, whatever
         // the account was delegated to.
         let key = KeyMaterial::from_private_key(&"42".repeat(32)).unwrap();
-        let authorization = sign_authorization(&key, &constants, other.nonce).unwrap();
+        let authorization = sign_authorization(&key, &constants, v3, other.nonce).unwrap();
         assert_eq!(authorization.nonce, 8);
-        assert_eq!(authorization.address, constants.implementation);
+        assert_eq!(authorization.address, v3);
+        for refused in [constants.implementation_v1, Address::constant(FOREIGN)] {
+            assert!(sign_authorization(&key, &constants, refused, other.nonce).is_err());
+        }
         assert_eq!(authorization.chain_id, constants.chain_id);
     }
 }

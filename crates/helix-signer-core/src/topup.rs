@@ -656,7 +656,7 @@ pub fn read_chain(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<T
     let (kind, _) = crate::chain::delegation_of(rpc, owner, constants)?;
     let mut routed = 0;
     for signature in SELECTORS {
-        let facet = if kind == AccountKind::V2 { routed_to(rpc, owner, signature)? } else { stored_route(rpc, owner, signature)? };
+        let facet = if kind.is_current() { routed_to(rpc, owner, signature)? } else { stored_route(rpc, owner, signature)? };
         if facet == constants.auto_top_up {
             routed += 1;
         }
@@ -682,7 +682,7 @@ pub fn read_chain(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<T
         sent: high(&totals),
         ..TopUpChain::default()
     };
-    if routed == SELECTORS.len() && kind == AccountKind::V2 {
+    if routed == SELECTORS.len() && kind.is_current() {
         let used = call_owner(rpc, owner, &selector_bytes("autoTopUpUsed()"))?;
         if used.len() >= 96 {
             chain.used_day = u128::from_be_bytes(used[16..32].try_into().unwrap_or_default());
@@ -727,10 +727,19 @@ pub fn check_facet(rpc: &Rpc, constants: &Constants) -> Result<()> {
     Ok(())
 }
 
-/// Whether signing the plan also connects the account: delegates it to the
-/// version 2 Diamond in the same type-4 transaction (on or change only).
-pub fn connects(plan: &TopUpPlan, state: &AccountState) -> bool {
-    plan.action != TopUpAction::Off && state.needs_authorization(true)
+/// The Diamond an auto top-up runs on: version 3 for an account already on
+/// it, otherwise version 2.
+pub fn delegate_of(state: &AccountState, constants: &Constants) -> Address {
+    match state.kind {
+        AccountKind::V3 => state.delegate(constants, None),
+        _ => constants.implementation,
+    }
+}
+
+/// Whether signing the plan also connects the account: delegates it to
+/// [`delegate_of`] in the same type-4 transaction (on or change only).
+pub fn connects(plan: &TopUpPlan, state: &AccountState, constants: &Constants) -> bool {
+    plan.action != TopUpAction::Off && state.needs_authorization(constants, Some(delegate_of(state, constants)))
 }
 
 /// Refuse what the account's current state would make revert or mislead.
@@ -739,7 +748,7 @@ pub fn connects(plan: &TopUpPlan, state: &AccountState) -> bool {
 /// 1 Diamond, or one on another platform's contract once the owner confirmed
 /// replacing it (signing checks that). Turning it off needs the connection.
 pub fn check_against_chain(plan: &TopUpPlan, state: &AccountState, chain: &TopUpChain) -> Result<()> {
-    if state.kind == AccountKind::Contract || (plan.action == TopUpAction::Off && state.kind != AccountKind::V2) {
+    if state.kind == AccountKind::Contract || (plan.action == TopUpAction::Off && !state.kind.is_current()) {
         return Err(Error::coded(
             ErrorKind::Flow,
             crate::msg!(

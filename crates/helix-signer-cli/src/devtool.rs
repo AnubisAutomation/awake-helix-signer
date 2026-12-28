@@ -56,6 +56,7 @@ fn state_of(op: &Value) -> AccountState {
     let kind = match text(op, "state") {
         "pinned" | "v2" => AccountKind::V2,
         "v1" => AccountKind::V1,
+        "v3" => AccountKind::V3,
         _ => AccountKind::Plain,
     };
     AccountState {
@@ -113,7 +114,7 @@ fn operate(op: &Value) -> Result<Value> {
             if op.get("state").is_none() {
                 state.kind = AccountKind::V2;
             } else {
-                plan::bind_revoke_delegate(&mut verified, state.delegate(&constants, false))?;
+                plan::bind_revoke_delegate(&mut verified, state.delegate(&constants, None))?;
             }
             let summary = summary::revoke_summary(&verified, &state, op.get("api").and_then(Value::as_str), text(op, "rpc"), &constants);
             Ok(json!({"plan": verified, "summary": summary.text()}))

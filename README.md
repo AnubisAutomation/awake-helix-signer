@@ -42,8 +42,8 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   it matches constants compiled into the program
   ([`constants.rs`](crates/helix-signer-core/src/constants.rs)): chain 6714,
   the pinned EIP-7702 delegates and their runtime code hashes (the version 2
-  Diamond for every grant; the version 1 Diamond only for accounts still on
-  it), the EntryPoint, an allow-list of HELIX and Origin contracts and
+  or 3 Diamond for every grant, version 3 for one that burns aiLGNS; the
+  version 1 Diamond only for accounts still on it), the EntryPoint, an allow-list of HELIX and Origin contracts and
   methods, and bounds on lifetime (10 years since 0.7.6, 90 days before),
   call count and caps. The calldata is decoded and re-encoded byte for byte.
 - **Session keys are attested.** Each bot's session key must carry an EIP-712
@@ -51,9 +51,9 @@ still be revoked. See the [CHANGELOG](CHANGELOG.md).
   time ([`attestation_address.txt`](attestation_address.txt)); release builds
   refuse the placeholder.
 - **What it signs:** one EIP-7702 type-4 transaction (delegation plus the
-  `installPolicyGrant` self-call; an account on the version 1 Diamond moves to
-  version 2 the same way and keeps its grants) or a plain self-call when
-  already delegated to version 2, revocations (`revokePolicyGrant` / `revokeGrant`), and a
+  `installPolicyGrant` self-call; an account on an older Diamond moves to the
+  one the plan names the same way and keeps its grants, never from version 3
+  back to 2) or a plain self-call when already delegated to it, revocations (`revokePolicyGrant` / `revokeGrant`), and a
   `personal_sign` login message for listing the account's grants (Grant management). Each
   authorization shows a summary decoded from the calldata and needs you to
   type `AUTHORIZE` (`REVOKE` for revocations). Since 0.8.0 the website may ask

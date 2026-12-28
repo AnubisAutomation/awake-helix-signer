@@ -26,6 +26,7 @@ fn state(kind: AccountKind) -> AccountState {
     let target = match kind {
         AccountKind::V1 => c::IMPLEMENTATION_V1.to_lowercase(),
         AccountKind::V2 => c::IMPLEMENTATION.to_lowercase(),
+        AccountKind::V3 => IMPLEMENTATION_V3.to_lowercase(),
         _ => String::new(),
     };
     AccountState { kind, target, nonce: 0, balance: U256::from(10u128.pow(18)) }
@@ -64,7 +65,9 @@ fn every_origin_kind_and_approval_of_the_allow_list_is_accepted() {
                 raw.max_amount = U256::from(500_000_000_000u64);
                 raw.max_daily = raw.max_amount;
             }
-            verify(&grant_plan(&owner(), vec![raw], 7 * 86400, 16)).unwrap_or_else(|error| panic!("kind {kind} {target}: {error}"));
+            let plan = grant_plan(&owner(), vec![raw], 7 * 86400, 16);
+            let plan = if *kind >= c::FIRST_VERSION_3_KIND { on_version_3(plan) } else { plan };
+            verify(&plan).unwrap_or_else(|error| panic!("kind {kind} {target}: {error}"));
         }
     }
 }
@@ -114,7 +117,7 @@ fn origin_rules_outside_the_contract_bounds_are_refused() {
     assert_eq!(with(4, &|rule| rule.max_daily = U256::ZERO), "Rule claim (kind 14) has an invalid per-call or daily cap.");
     // Usage counters and kinds past the enum.
     assert_eq!(with(5, &|rule| rule.usage_day = 1), "A rule arrives with non-zero usage counters.");
-    assert_eq!(refusal(vec![rule(27, c::ORIGIN_TURBINE, 1)]), "Unknown rule kind 27.");
+    assert_eq!(refusal(vec![rule(28, c::ORIGIN_TURBINE, 1)]), "Unknown rule kind 28.");
     // HELIX messages are unchanged.
     let mut swap = rule(4, c::ROCKETSWAP_ROUTER, 1);
     swap.token_in = Address::constant(c::DAI);
@@ -134,19 +137,50 @@ fn a_grant_plan_must_name_the_version_2_diamond() {
     assert!(error.message().starts_with(&format!("Wrong delegate {}: that is the version 1 Helix7702 Diamond", c::IMPLEMENTATION_V1)), "{error}");
     plan_value["implementation"] = json!(format!("0x{}", "66".repeat(20)));
     let error = verify(&plan_value).unwrap_err();
-    assert_eq!(error.message(), format!("Wrong delegate 0x{}: only Helix7702 implementation {} is accepted.", "66".repeat(20), c::IMPLEMENTATION));
+    assert_eq!(error.message(), format!("Wrong delegate 0x{}: only Helix7702 implementation {} or {IMPLEMENTATION_V3} is accepted.", "66".repeat(20), c::IMPLEMENTATION));
+}
+
+#[test]
+fn the_ailgns_burn_rule_needs_the_version_3_diamond_and_a_power_floor() {
+    let plan = grant_plan(&owner(), burn_rules(), 7 * 86400, 256);
+    // Named with version 2, whose account does not know the rule kind.
+    let error = verify(&plan).unwrap_err();
+    assert_eq!(error.message(), format!("Rule burnAilgnsForPower (kind 27) needs the version 3 Diamond, and the plan names {}.", c::IMPLEMENTATION));
+    let verified = verify(&on_version_3(plan.clone())).unwrap();
+    assert_eq!(verified.implementation, Address::constant(IMPLEMENTATION_V3));
+    let burn = verified.rules.last().unwrap();
+    assert_eq!((burn.unit(), burn.is_origin(), burn.is_later()), (("aiLGNS", 18), false, true));
+    let text = summary::grant_summary(&verified, &state(AccountKind::V2), None, c::DEFAULT_RPC, &constants()).text();
+    assert!(text.contains("burnAilgnsForPower on PowerLedger"), "{text}");
+    assert!(text.contains("price floor: at least 1800 Power per 1 aiLGNS"), "{text}");
+    assert!(text.contains("limit: 2 aiLGNS per call, 2 aiLGNS per UTC day"), "{text}");
+    assert!(text.contains("every target is on the pinned HELIX allow-list"), "{text}");
+    let last = burn_rules().len() - 1;
+    let refused = |change: &dyn Fn(&mut RawRule)| {
+        let mut rules = burn_rules();
+        change(&mut rules[last]);
+        verify(&on_version_3(grant_plan(&owner(), rules, 7 * 86400, 256))).unwrap_err().message().to_string()
+    };
+    assert_eq!(refused(&|rule| rule.min_out_per_in_wad = U256::ZERO), "Rule burnAilgnsForPower (kind 27) has no price floor.");
+    assert_eq!(refused(&|rule| rule.max_deadline_delay = 0), "Rule burnAilgnsForPower (kind 27) has an unbounded deadline.");
+    assert!(refused(&|rule| rule.target = Address::constant(c::HELIX_ROUTER)).contains("is not on the HELIX allow-list"));
+    // A build that does not pin version 3 refuses a plan that names it.
+    let mut old = constants();
+    old.implementation_v3 = None;
+    let error = plan::verify_grant_plan(&on_version_3(plan), &old, Some(now())).unwrap_err();
+    assert_eq!(error.message(), format!("Wrong delegate {IMPLEMENTATION_V3}: only Helix7702 implementation {} is accepted.", c::IMPLEMENTATION));
 }
 
 #[test]
 fn revoke_plans_may_name_either_diamond_but_must_match_the_wallet() {
     let grant = format!("0x{}", "ab".repeat(32));
-    for implementation in [c::IMPLEMENTATION, c::IMPLEMENTATION_V1] {
+    for implementation in [c::IMPLEMENTATION, c::IMPLEMENTATION_V1, IMPLEMENTATION_V3] {
         let verified = plan::verify_revoke_plan(&revoke_plan_naming(&owner(), &grant, GrantKind::Policy, implementation), &constants()).unwrap();
         assert_eq!(verified.implementation, Address::constant(implementation));
     }
     let other = format!("0x{}", "66".repeat(20));
     let error = plan::verify_revoke_plan(&revoke_plan_naming(&owner(), &grant, GrantKind::Policy, &other), &constants()).unwrap_err();
-    assert_eq!(error.message(), format!("Wrong delegate {other}: only Helix7702 implementation {} or {} is accepted.", c::IMPLEMENTATION, c::IMPLEMENTATION_V1));
+    assert_eq!(error.message(), format!("Wrong delegate {other}: only Helix7702 implementation {} or {IMPLEMENTATION_V3} or {} is accepted.", c::IMPLEMENTATION, c::IMPLEMENTATION_V1));
     // Bound to the wallet's Diamond: a plan naming version 2 for a wallet on version 1 is refused.
     let mut named_v2 = plan::verify_revoke_plan(&revoke_plan(&owner(), &grant, GrantKind::Policy), &constants()).unwrap();
     let error = plan::bind_revoke_delegate(&mut named_v2, Address::constant(c::IMPLEMENTATION_V1)).unwrap_err();
@@ -274,6 +308,13 @@ fn the_grant_summary_says_how_the_wallet_reaches_version_2() {
     assert!(text(AccountKind::Plain).contains("delegate the account and install the grant"));
     assert!(!text(AccountKind::Plain).contains("Moves from"));
     assert!(text(AccountKind::V2).contains("ordinary self-call installing the grant"));
+    // To version 3, from version 2.
+    let third = verify(&on_version_3(grant_plan(&owner(), burn_rules(), 7 * 86400, 256))).unwrap();
+    let text = |kind| summary::grant_summary(&third, &state(kind), None, c::DEFAULT_RPC, &constants()).text();
+    let moving = text(AccountKind::V2);
+    assert!(moving.contains("move the account from the version 2 to the version 3 Helix Diamond and install the grant"), "{moving}");
+    assert!(moving.contains(&format!("Moves from:  {} (the version 2 Diamond; the grants stored in the account are kept)", c::IMPLEMENTATION)), "{moving}");
+    assert!(text(AccountKind::V3).contains("ordinary self-call installing the grant"));
     // A revocation on version 1 stays on version 1.
     let grant = format!("0x{}", "ab".repeat(32));
     let revoke = plan::offline_revoke(&owner().to_checksum(), &grant, "policy", &constants()).unwrap();

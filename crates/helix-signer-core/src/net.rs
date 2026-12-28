@@ -34,14 +34,30 @@ pub const GRANT_DAYS_HEADER: &str = "X-Anubisauto-Grant-Days";
 pub const BUNDLE_HEADER: &str = "X-Anubisauto-Bundle";
 /// The highest bundle schema this signer signs (sent in [`BUNDLE_HEADER`]).
 pub const BUNDLE_VERSION: &str = "2";
+/// The header naming the latest account (Diamond) version this signer signs
+/// for; not sent before version 3 (0.10.0). The website serves a plan that
+/// names the version 3 Diamond only to a signer that says so.
+pub const ACCOUNT_HEADER: &str = "X-Anubisauto-Account";
+
+/// The account version of this build ([`ACCOUNT_HEADER`]): 3 once the version
+/// 3 Diamond is pinned, 2 before.
+pub fn account_version() -> &'static str {
+    if crate::constants::IMPLEMENTATION_V3.is_some() {
+        "3"
+    } else {
+        "2"
+    }
+}
 
 /// The headers of a JSON request to `url`: plan requests (`/api/signer/plans/…`)
-/// also declare the longest grant this signer accepts and that it signs bundles.
+/// also declare the longest grant this signer accepts, that it signs bundles
+/// and the latest account version it signs for.
 fn json_headers(url: &str) -> Vec<(String, String)> {
     let mut headers = vec![("Accept".to_string(), "application/json".to_string()), ("User-Agent".to_string(), user_agent())];
     if urlsplit(url).map(|parts| parts.path.starts_with("/api/signer/plans/")).unwrap_or(false) {
         headers.push((GRANT_DAYS_HEADER.to_string(), crate::constants::MAX_GRANT_DAYS.to_string()));
         headers.push((BUNDLE_HEADER.to_string(), BUNDLE_VERSION.to_string()));
+        headers.push((ACCOUNT_HEADER.to_string(), account_version().to_string()));
     }
     headers
 }

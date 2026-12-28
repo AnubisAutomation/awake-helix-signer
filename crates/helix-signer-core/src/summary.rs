@@ -87,7 +87,8 @@ fn token_decimals(address: &Address) -> i64 {
 
 /// A swap rule's tokens and price floor (kinds 3 and 4), or the floor of a
 /// New Turbo participate (LGNS per DAI), activate (DAI back per DAI paid) or
-/// sell (DAI per LGNS) rule (kinds 10-12).
+/// sell (DAI per LGNS) rule (kinds 10-12), or of the aiLGNS burn (Power per
+/// aiLGNS, kind 27).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwapSummary {
@@ -155,11 +156,12 @@ impl RuleSummary {
                 token_in,
                 token_in_name: c::contract_name(&token_in.to_checksum()).to_string(),
                 token_out,
-                token_out_name: c::contract_name(&token_out.to_checksum()).to_string(),
+                // The aiLGNS burn (kind 27) pays out Power, which is not a token.
+                token_out_name: if rule.kind == 27 { "Power".into() } else { c::contract_name(&token_out.to_checksum()).to_string() },
                 price_floor: shifted_plain(&rule.min_out_per_in_wad.to_string(), shift),
             }
         });
-        let (swap, floor) = if rule.is_origin() { (None, floor) } else { (floor, None) };
+        let (swap, floor) = if rule.is_later() { (None, floor) } else { (floor, None) };
         RuleSummary {
             index,
             kind: rule.kind,
@@ -230,13 +232,17 @@ impl RuleSummary {
 #[serde(rename_all = "camelCase")]
 pub struct GrantSummary {
     /// True: one type-4 transaction that also delegates the account (a plain
-    /// account, or one moving from the version 1 Diamond).
+    /// account, or one moving from an older Diamond).
     pub delegates: bool,
-    /// Pinned delegate: the version 2 Diamond.
+    /// Pinned delegate the plan names.
     pub delegate: Address,
-    /// The version 1 Diamond the account moves from in the same transaction
-    /// (its stored grants are kept), or None.
+    /// Its version (2 or 3).
+    pub delegate_version: u8,
+    /// The older Diamond the account moves from in the same transaction (its
+    /// stored grants are kept), or None.
     pub moves_from: Option<Address>,
+    /// Its version, 0 for None.
+    pub moves_from_version: u8,
     /// Another platform's contract (lowercase) the account is delegated to
     /// now: this transaction replaces that delegation, after the owner
     /// confirmed it. None for a plain or Helix account.
@@ -284,7 +290,7 @@ pub struct RevokeSummary {
     /// True when the account has no code: the same type-4 transaction
     /// re-delegates it to the pinned implementation, then revokes.
     pub redelegates: bool,
-    /// The pinned Diamond (version 1 or 2) the account uses for the
+    /// The pinned Diamond the account uses for the
     /// revocation, version 2 when the revocation re-delegates it.
     pub delegate: Address,
     /// Its pinned name, or "".
@@ -306,22 +312,26 @@ pub struct BundleRevokeSummary {
     pub bot_script: Option<String>,
 }
 
-/// What a restore does: delegate the account to the version 2 Diamond again.
+/// What a restore does: delegate the account to the plan's Diamond again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreSummary {
-    /// The pinned version 2 Diamond.
+    /// The pinned Diamond the plan names.
     pub delegate: Address,
+    /// Its version (2 or 3).
+    pub delegate_version: u8,
     /// Whether its code hash was checked against the pinned one.
     pub code_hash_verified: bool,
-    /// The account's delegation now: ``plain``, ``v1``, ``v2`` or ``other``.
+    /// The account's delegation now: ``plain``, ``v1``, ``v2``, ``v3`` or ``other``.
     pub from: AccountKind,
+    /// The version of the reviewed Diamond it is on now, 0 for none.
+    pub from_version: u8,
     /// Its lowercase target ("" for a plain account).
     pub previous: String,
     /// True when it is another platform's contract: the transaction replaces
     /// that delegation, after the owner confirmed it.
     pub replaces_foreign: bool,
-    /// Already on the version 2 Diamond: nothing to sign.
+    /// Already on the plan's Diamond: nothing to sign.
     pub already_connected: bool,
 }
 
@@ -351,12 +361,16 @@ pub struct TopUpSummary {
     /// The weekly limit is more than 8 top-ups can send (8 per 7 days bind first).
     pub eight_bound: bool,
     /// One type-4 transaction that also connects the account: delegates it
-    /// to the version 2 Diamond (``delegate``) first.
+    /// to ``delegate`` first.
     pub connects: bool,
-    /// The pinned version 2 Diamond the account uses afterwards.
+    /// The pinned Diamond the account uses afterwards.
     pub delegate: Address,
-    /// The version 1 Diamond the account moves from (its grants are kept), or None.
+    /// Its version (2 or 3).
+    pub delegate_version: u8,
+    /// The older Diamond the account moves from (its grants are kept), or None.
     pub moves_from: Option<Address>,
+    /// Its version, 0 for None.
+    pub moves_from_version: u8,
     /// Another platform's contract (lowercase) whose delegation this replaces
     /// after the owner confirmed it, or None.
     pub replaces: Option<String>,
@@ -435,7 +449,8 @@ impl Summary {
         ));
         if let Some(from) = &grant.moves_from {
             lines.push(format!(
-                "Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"
+                "Moves from:  {from} (the version {} Diamond; the grants stored in the account are kept)",
+                grant.moves_from_version
             ));
         }
         if let Some(foreign) = &grant.replaces {
@@ -532,8 +547,12 @@ impl Summary {
             ));
             lines.push(match restore.from {
                 AccountKind::Plain => "Delegation:  none now".to_string(),
-                AccountKind::V1 => format!("Delegation:  {} now (the version 1 Diamond; the grants stored in the account are kept)", restore.previous),
-                AccountKind::V2 => format!("Delegation:  {} now (already the version 2 Diamond: nothing to sign)", restore.previous),
+                AccountKind::V1 | AccountKind::V2 | AccountKind::V3 if !restore.already_connected => {
+                    format!("Delegation:  {} now (the version {} Diamond; the grants stored in the account are kept)", restore.previous, restore.from_version)
+                }
+                AccountKind::V1 | AccountKind::V2 | AccountKind::V3 => {
+                    format!("Delegation:  {} now (already the version {} Diamond: nothing to sign)", restore.previous, restore.from_version)
+                }
                 _ => format!(
                     "Replaces:    {} (another platform's contract; its features on Anubis Chain stop for this wallet)",
                     restore.previous
@@ -554,9 +573,9 @@ impl Summary {
 fn top_up_lines(top_up: &TopUpSummary, balance: &str) -> Vec<String> {
     let mut lines = Vec::new();
     if top_up.connects {
-        lines.push(format!("Delegate:    {} (Helix7702 Diamond version 2, pinned; connects the account to Anubis Automation)", top_up.delegate));
+        lines.push(format!("Delegate:    {} (Helix7702 Diamond version {}, pinned; connects the account to Anubis Automation)", top_up.delegate, top_up.delegate_version));
         if let Some(from) = &top_up.moves_from {
-            lines.push(format!("Moves from:  {from} (the version 1 Diamond; the grants stored in the account are kept)"));
+            lines.push(format!("Moves from:  {from} (the version {} Diamond; the grants stored in the account are kept)", top_up.moves_from_version));
         }
         if let Some(foreign) = &top_up.replaces {
             lines.push(format!("Replaces:    {foreign} (another platform's contract; its features on Anubis Chain stop for this wallet)"));
@@ -607,10 +626,13 @@ pub fn top_up_summary(
 ) -> Summary {
     use crate::topup::{TopUpAction, TopUpSource};
     let mut summary = base(PlanKind::TopUp, plan.owner, state, api, rpc_url, constants);
-    let connects = crate::topup::connects(plan, state);
+    let connects = crate::topup::connects(plan, state, constants);
+    let delegate = crate::topup::delegate_of(state, constants);
+    let version = version_of(constants, &delegate);
+    let moves_from = moved_from(state, constants, delegate).filter(|_| connects);
     summary.transaction = match plan.action {
-        TopUpAction::Enable if connects => "ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation (delegate it to the version 2 Helix Diamond), then add the reviewed auto top-up facet and set its limits (one diamondCut)".into(),
-        TopUpAction::Update if connects => "ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation again (delegate it to the version 2 Helix Diamond), then set the auto top-up limits".into(),
+        TopUpAction::Enable if connects => format!("ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation (delegate it to the version {version} Helix Diamond), then add the reviewed auto top-up facet and set its limits (one diamondCut)"),
+        TopUpAction::Update if connects => format!("ONE EIP-7702 type-4 transaction from the owner to itself: connect the account to Anubis Automation again (delegate it to the version {version} Helix Diamond), then set the auto top-up limits"),
         TopUpAction::Enable => "ordinary self-call adding the reviewed auto top-up facet to this account and setting its limits (one diamondCut)".into(),
         TopUpAction::Update => "ordinary self-call changing the auto top-up limits".into(),
         TopUpAction::Off => "ordinary self-call turning the auto top-up off".into(),
@@ -633,8 +655,10 @@ pub fn top_up_summary(
             .map(|config| U256::from(config.weekly_cap) > U256::from(config.amount) * U256::from(crate::topup::HISTORY))
             .unwrap_or(false),
         connects,
-        delegate: constants.implementation,
-        moves_from: (connects && state.kind == AccountKind::V1).then_some(constants.implementation_v1),
+        delegate,
+        delegate_version: version,
+        moves_from,
+        moves_from_version: moves_from.map(|from| version_of(constants, &from)).unwrap_or_default(),
         replaces: if connects { state.foreign().map(str::to_string) } else { None },
     });
     summary
@@ -666,10 +690,11 @@ fn base(kind: PlanKind, owner: Address, state: &AccountState, api: Option<&str>,
 pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Grant, plan.owner, state, api, rpc_url, constants);
     let grant = grant_details(plan, state, constants, true);
+    let version = grant.delegate_version;
     summary.transaction = if grant.replaces.is_some() {
-        "ONE EIP-7702 type-4 transaction from the owner to itself: replace another platform's delegation with the version 2 Helix Diamond and install the grant".into()
+        format!("ONE EIP-7702 type-4 transaction from the owner to itself: replace another platform's delegation with the version {version} Helix Diamond and install the grant")
     } else if grant.moves_from.is_some() {
-        "ONE EIP-7702 type-4 transaction from the owner to itself: move the account from the version 1 to the version 2 Helix Diamond and install the grant".into()
+        format!("ONE EIP-7702 type-4 transaction from the owner to itself: move the account from the version {} to the version {version} Helix Diamond and install the grant", grant.moves_from_version)
     } else if grant.delegates {
         "ONE EIP-7702 type-4 transaction from the owner to itself: delegate the account and install the grant".into()
     } else {
@@ -681,7 +706,7 @@ pub fn grant_summary(plan: &GrantPlan, state: &AccountState, api: Option<&str>, 
 
 /// Summarize a verified bundle: the first transaction also delegates (or
 /// moves, or replaces) the account when it needs it; the others are ordinary
-/// self-calls on the version 2 Diamond. The old grants it revokes follow the
+/// self-calls. The old grants it revokes follow the
 /// grants, one ordinary self-call each.
 pub fn bundle_summary(plan: &BundlePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Bundle, plan.owner, state, api, rpc_url, constants);
@@ -690,11 +715,12 @@ pub fn bundle_summary(plan: &BundlePlan, state: &AccountState, api: Option<&str>
         0 => (total, "one per grant"),
         revokes => (total + revokes, "one per grant, then one per old grant revoked"),
     };
+    let version = version_of(constants, &plan.implementation);
     summary.transaction = if state.foreign().is_some() {
-        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that replaces another platform's delegation with the version 2 Helix Diamond")
-    } else if state.kind == AccountKind::V1 {
-        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that moves the account from the version 1 to the version 2 Helix Diamond")
-    } else if state.needs_authorization(true) {
+        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that replaces another platform's delegation with the version {version} Helix Diamond")
+    } else if let Some(from) = moved_from(state, constants, plan.implementation) {
+        format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that moves the account from the version {} to the version {version} Helix Diamond", version_of(constants, &from))
+    } else if state.needs_authorization(constants, Some(plan.implementation)) {
         format!("{count} transactions from the owner to itself, {each}; the first is an EIP-7702 type-4 transaction that also delegates the account")
     } else {
         format!("{count} ordinary self-calls, {each} (already delegated to Helix)")
@@ -722,11 +748,21 @@ fn website_script(plan: &Value) -> Option<String> {
     plan.get("bot").and_then(Value::as_object).and_then(|bot| bot.get("script")).filter(|script| truthy(script)).map(py_str)
 }
 
+/// The version of a pinned Diamond (0 for another address).
+fn version_of(constants: &Constants, delegate: &Address) -> u8 {
+    constants.version_of(delegate).unwrap_or_default()
+}
+
+/// The older reviewed Diamond an account leaves when it is put on ``delegate``.
+fn moved_from(state: &AccountState, constants: &Constants, delegate: Address) -> Option<Address> {
+    state.reviewed(constants).filter(|own| *own != delegate)
+}
+
 /// What one grant installs; ``first``: its transaction is the one that
 /// changes the account's delegation, when that is needed.
 fn grant_details(plan: &GrantPlan, state: &AccountState, constants: &Constants, first: bool) -> GrantSummary {
-    let delegates = first && state.needs_authorization(true);
-    let moves_from = (first && state.kind == AccountKind::V1).then_some(constants.implementation_v1);
+    let delegates = first && state.needs_authorization(constants, Some(plan.implementation));
+    let moves_from = moved_from(state, constants, plan.implementation).filter(|_| first);
     let replaces = if first { state.foreign().map(str::to_string) } else { None };
     let bot_script = website_script(&plan.plan);
     let customized = plan
@@ -740,10 +776,12 @@ fn grant_details(plan: &GrantPlan, state: &AccountState, constants: &Constants, 
     GrantSummary {
         delegates,
         delegate: plan.implementation,
+        delegate_version: version_of(constants, &plan.implementation),
         moves_from,
+        moves_from_version: moves_from.map(|from| version_of(constants, &from)).unwrap_or_default(),
         replaces,
         origin_rules: plan.rules.iter().any(Rule::is_origin),
-        code_hash_verified: constants.implementation_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
+        code_hash_verified: constants.code_hash_of(&plan.implementation).is_some(),
         session_key: plan.session_key,
         bot_script,
         bot_id: plan.bot_id.clone(),
@@ -762,7 +800,7 @@ fn grant_details(plan: &GrantPlan, state: &AccountState, constants: &Constants, 
 pub fn revoke_summary(plan: &RevokePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Revoke, plan.owner, state, api, rpc_url, constants);
     let method = plan.grant_kind.revoke_signature();
-    let redelegates = state.needs_authorization(false);
+    let redelegates = state.needs_authorization(constants, None);
     summary.transaction = if redelegates {
         format!("ONE EIP-7702 type-4 transaction from the owner to itself: re-delegate the account to Helix and {method}")
     } else {
@@ -774,8 +812,8 @@ pub fn revoke_summary(plan: &RevokePlan, state: &AccountState, api: Option<&str>
         grant_kind: plan.grant_kind,
         delegation: state.target.clone(),
         redelegates,
-        delegate: state.delegate(constants, false),
-        delegate_name: c::contract_name(&state.delegate(constants, false).to_checksum()).to_string(),
+        delegate: state.delegate(constants, None),
+        delegate_name: c::contract_name(&state.delegate(constants, None).to_checksum()).to_string(),
     });
     summary
 }
@@ -784,18 +822,22 @@ pub fn revoke_summary(plan: &RevokePlan, state: &AccountState, api: Option<&str>
 pub fn restore_summary(plan: &RestorePlan, state: &AccountState, api: Option<&str>, rpc_url: &str, constants: &Constants) -> Summary {
     let mut summary = base(PlanKind::Restore, plan.owner, state, api, rpc_url, constants);
     let replaces_foreign = state.kind == AccountKind::Other;
-    let already_connected = state.kind == AccountKind::V2;
+    let own = state.reviewed(constants);
+    let already_connected = own == Some(plan.implementation);
+    let version = version_of(constants, &plan.implementation);
     summary.transaction = if already_connected {
-        "none: the account is already delegated to the version 2 Helix Diamond".into()
+        format!("none: the account is already delegated to the version {version} Helix Diamond")
     } else if replaces_foreign {
-        "ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: replace another platform's delegation with the version 2 Helix Diamond".into()
+        format!("ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: replace another platform's delegation with the version {version} Helix Diamond")
     } else {
-        "ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: delegate the account to the version 2 Helix Diamond again".into()
+        format!("ONE EIP-7702 type-4 transaction from the owner to itself, with no call data: delegate the account to the version {version} Helix Diamond again")
     };
     summary.restore = Some(RestoreSummary {
         delegate: plan.implementation,
-        code_hash_verified: constants.implementation_code_hash.as_deref().map(|hash| !hash.is_empty()).unwrap_or(false),
+        delegate_version: version,
+        code_hash_verified: constants.code_hash_of(&plan.implementation).is_some(),
         from: state.kind,
+        from_version: own.map(|own| version_of(constants, &own)).unwrap_or_default(),
         previous: state.target.clone(),
         replaces_foreign,
         already_connected,

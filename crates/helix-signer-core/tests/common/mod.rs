@@ -23,6 +23,9 @@ pub const TOKEN: &str = "tok_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 pub const IMPLEMENTATION_CODE: &[u8] = b"\x60\x80\x60\x40\x52helix-test-implementation";
 /// Runtime code of the fake version 1 Diamond (``c::IMPLEMENTATION_V1``).
 pub const IMPLEMENTATION_V1_CODE: &[u8] = b"\x60\x80\x60\x40\x52helix-test-implementation-v1";
+/// A stand-in for the version 3 Diamond (not on Anubis Chain yet) and its code.
+pub const IMPLEMENTATION_V3: &str = "0x3333333333333333333333333333333333333333";
+pub const IMPLEMENTATION_V3_CODE: &[u8] = b"\x60\x80\x60\x40\x52helix-test-implementation-v3";
 /// Runtime code of the fake auto top-up facet (``topup::FACET``).
 pub const TOP_UP_CODE: &[u8] = b"\x60\x80\x60\x40\x52helix-test-auto-top-up";
 
@@ -45,6 +48,8 @@ pub fn constants() -> Constants {
             "implementationCodeHash": hex0x(&keccak(IMPLEMENTATION_CODE)),
             "implementationV1": c::IMPLEMENTATION_V1,
             "implementationV1CodeHash": hex0x(&keccak(IMPLEMENTATION_V1_CODE)),
+            "implementationV3": IMPLEMENTATION_V3,
+            "implementationV3CodeHash": hex0x(&keccak(IMPLEMENTATION_V3_CODE)),
             "attestationAddress": attestor().address().to_checksum(),
             "autoTopUp": helix_signer_core::topup::FACET,
             "autoTopUpCodeHash": hex0x(&keccak(TOP_UP_CODE)),
@@ -245,9 +250,33 @@ pub fn delegation(target: &str) -> Vec<u8> {
     code
 }
 
-/// Whether the code is a delegation to one of the two Helix Diamonds.
+/// Whether the code is a delegation to one of the Helix Diamonds.
 pub fn helix_code(code: Option<&Vec<u8>>) -> bool {
-    code.is_some_and(|code| *code == delegation(c::IMPLEMENTATION) || *code == delegation(c::IMPLEMENTATION_V1))
+    code.is_some_and(|code| [c::IMPLEMENTATION, c::IMPLEMENTATION_V1, IMPLEMENTATION_V3].iter().any(|target| *code == delegation(target)))
+}
+
+/// A DAI Power grant's rules with the aiLGNS burn: sale, deposit, and the
+/// burn with its approval (version 3 only).
+pub fn burn_rules() -> Vec<RawRule> {
+    let mut rules = dai_power();
+    let mut approve = rule(0, c::AILGNS, 2 * 10u128.pow(18));
+    approve.counterparty = Address::constant(c::LEDGER);
+    let mut burn = rule(27, c::LEDGER, 2 * 10u128.pow(18));
+    burn.min_out_per_in_wad = U256::from(1800u64) * U256::from(10u64).pow(U256::from(18u64));
+    burn.max_deadline_delay = 3600;
+    rules.extend([approve, burn]);
+    rules
+}
+
+/// ``plan`` naming the version 3 Diamond (every item of a bundle too).
+pub fn on_version_3(mut plan: Value) -> Value {
+    plan["implementation"] = json!(IMPLEMENTATION_V3);
+    if let Some(items) = plan.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            item["implementation"] = json!(IMPLEMENTATION_V3);
+        }
+    }
+    plan
 }
 
 // -- RLP decoding of the signed transactions ----------------------------------
@@ -467,6 +496,7 @@ impl Fake {
         let mut state = State { chain_id: 6714, estimate_with_authorization: true, estimate_with_override: true, block: 100, report_status: 200, login_domain: "127.0.0.1:18000".into(), ..State::default() };
         state.code.insert(Address::constant(c::IMPLEMENTATION), IMPLEMENTATION_CODE.to_vec());
         state.code.insert(Address::constant(c::IMPLEMENTATION_V1), IMPLEMENTATION_V1_CODE.to_vec());
+        state.code.insert(Address::constant(IMPLEMENTATION_V3), IMPLEMENTATION_V3_CODE.to_vec());
         state.code.insert(Address::constant(helix_signer_core::topup::FACET), TOP_UP_CODE.to_vec());
         Fake { state: Arc::new(Mutex::new(state)) }
     }
@@ -666,13 +696,20 @@ fn execute(state: &mut State, raw: Vec<u8>) -> Result<Value, String> {
     }
     let delegated = helix_code(state.code.get(&to));
     let on_v1 = state.code.get(&to) == Some(&delegation(c::IMPLEMENTATION_V1));
+    let on_v3 = state.code.get(&to) == Some(&delegation(IMPLEMENTATION_V3));
     let data_hex = hex0x(&data);
     let mut logs = Vec::new();
-    // The version 1 account's RuleKind enum ends at 9: an Origin rule reverts there.
+    // The version 1 account's RuleKind enum ends at 9 (an Origin rule reverts there), version 2's at 26.
+    let first_unknown = if on_v1 {
+        c::FIRST_VERSION_2_KIND
+    } else if on_v3 {
+        u8::MAX
+    } else {
+        c::FIRST_VERSION_3_KIND
+    };
     let reverts = to == sender
-        && on_v1
         && data_hex.starts_with(&c::install_selector())
-        && helix_signer_core::abi::decode_install(&data[4..]).map(|call| call.rules.iter().any(|rule| rule.kind >= c::FIRST_VERSION_2_KIND)).unwrap_or(false);
+        && helix_signer_core::abi::decode_install(&data[4..]).map(|call| call.rules.iter().any(|rule| rule.kind >= first_unknown)).unwrap_or(false);
     let reverts = reverts
         || (data_hex.starts_with(&c::install_selector())
             && state.revert_grant.as_deref().map(|grant| data_hex[10..].starts_with(&grant[2..])).unwrap_or(false))

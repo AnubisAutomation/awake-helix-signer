@@ -197,14 +197,26 @@ impl Session {
     /// on another platform. Grants and restores show this in their summaries.
     pub fn connects(&self) -> bool {
         match &self.plan {
-            VerifiedPlan::TopUp(plan) => crate::topup::connects(plan, &self.state),
+            VerifiedPlan::TopUp(plan) => crate::topup::connects(plan, &self.state, &self.constants),
             _ => false,
         }
     }
 
-    /// A restore of an account already on the version 2 Diamond: nothing to sign.
+    /// A restore of an account already on the plan's Diamond: nothing to sign.
     pub fn nothing_to_sign(&self) -> bool {
-        self.kind == PlanKind::Restore && self.state.kind == AccountKind::V2
+        self.restore().is_some_and(|plan| self.state.reviewed(&self.constants) == Some(plan.implementation))
+    }
+
+    /// The Diamond the plan puts the account on (``state``: the account as
+    /// it is when signing); a revocation leaves it on its own.
+    fn installs_on(&self, state: &AccountState) -> Address {
+        match &self.plan {
+            VerifiedPlan::Grant(plan) => plan.implementation,
+            VerifiedPlan::Bundle(plan) => plan.implementation,
+            VerifiedPlan::Restore(plan) => plan.implementation,
+            VerifiedPlan::TopUp(_) => crate::topup::delegate_of(state, &self.constants),
+            VerifiedPlan::Revoke(_) => state.delegate(&self.constants, None),
+        }
     }
 
     /// Owner of the plan.
@@ -371,20 +383,24 @@ fn checked_state(rpc: &Rpc, owner: &Address, constants: &Constants, install: boo
 /// Before a grant or a restore is signed: the account state, where another
 /// platform's delegation is shown (the summary names it) rather than
 /// refused; signing it needs the owner's confirmation ([`send`] checks it).
-fn previewed_state(rpc: &Rpc, owner: &Address, constants: &Constants) -> Result<AccountState> {
+/// ``delegate``: the Diamond the plan names, whose code is checked here; None
+/// for an auto top-up, which stays on the account's own.
+fn previewed_state(rpc: &Rpc, owner: &Address, constants: &Constants, delegate: Option<Address>) -> Result<AccountState> {
     let state = chain::account_state(rpc, owner, constants)?;
-    match chain::refuse_state(&state, true, true) {
-        Some(reason) => Err(Error::coded(ErrorKind::Flow, reason)),
-        None => Ok(state),
+    let delegate = delegate.unwrap_or_else(|| crate::topup::delegate_of(&state, constants));
+    if let Some(reason) = chain::refuse_state(&state, true, true).or_else(|| chain::refuse_move(&state, constants, &delegate)) {
+        return Err(Error::coded(ErrorKind::Flow, reason));
     }
+    chain::check_account_delegate(rpc, constants, &state, Some(delegate))?;
+    Ok(state)
 }
 
-/// Before a revocation: the Diamond the wallet keeps using (version 1 or 2,
+/// Before a revocation: the Diamond the wallet keeps using (its own, or
 /// version 2 for a plain account that the revocation re-delegates) has its
 /// reviewed code, and the plan names that Diamond if it names one.
 fn check_revoke_delegate(rpc: &Rpc, constants: &Constants, state: &AccountState, plan: &mut RevokePlan) -> Result<()> {
-    chain::check_account_delegate(rpc, constants, state, false)?;
-    bind_revoke_delegate(plan, state.delegate(constants, false))
+    chain::check_account_delegate(rpc, constants, state, None)?;
+    bind_revoke_delegate(plan, state.delegate(constants, None))
 }
 
 /// Plan, chain and network failures become FlowError with the same text;
@@ -466,7 +482,7 @@ pub fn prepare_sign(
             let parsed = crate::topup::parse_top_up_plan(&raw, constants, Some(now))?;
             require_owner(material, &parsed.owner())?;
             crate::topup::check_facet(&rpc, constants)?;
-            let state = previewed_state(&rpc, &parsed.owner(), constants)?;
+            let state = previewed_state(&rpc, &parsed.owner(), constants, None)?;
             let current = crate::topup::read_chain(&rpc, &parsed.owner(), constants)?;
             let plan = crate::topup::bind_top_up_plan(parsed, &current, constants, now)?;
             crate::topup::check_against_chain(&plan, &state, &current)?;
@@ -489,7 +505,7 @@ pub fn prepare_sign(
         let chain_time = chain::check_chain(&rpc, constants)?;
         let plan = verify_grant_plan(&raw, constants, Some(chain_time.max(unix_now())))?;
         require_owner(material, &plan.owner)?;
-        let state = previewed_state(&rpc, &plan.owner, constants)?;
+        let state = previewed_state(&rpc, &plan.owner, constants, Some(plan.implementation))?;
         Ok((plan, state))
     })()
     .map_err(as_flow)?;
@@ -505,18 +521,18 @@ fn verified_bundle(raw: &Value, rpc: &Rpc, constants: &Constants, material: Opti
     let chain_time = chain::check_chain(rpc, constants)?;
     let mut plan = verify_bundle_plan(raw, constants, Some(chain_time.max(unix_now())))?;
     require_owner(material, &plan.owner)?;
-    let state = previewed_state(rpc, &plan.owner, constants)?;
-    check_bundle_revokes(rpc, constants, &state, &mut plan.revokes)?;
+    let state = previewed_state(rpc, &plan.owner, constants, Some(plan.implementation))?;
+    check_bundle_revokes(rpc, constants, &state, plan.implementation, &mut plan.revokes)?;
     Ok((plan, state))
 }
 
 /// Before a bundle is signed, each of its revocations: it names the account's
-/// own Diamond if it names one (now, or the version 2 Diamond the grants put
+/// own Diamond if it names one (now, or ``delegate``, the one the grants put
 /// it on), and a grant it revokes that is still stored is of the kind it
 /// names. Each is bound again when it is sent ([`revoke_old_grant`]).
-fn check_bundle_revokes(rpc: &Rpc, constants: &Constants, state: &AccountState, revokes: &mut [RevokePlan]) -> Result<()> {
+fn check_bundle_revokes(rpc: &Rpc, constants: &Constants, state: &AccountState, delegate: Address, revokes: &mut [RevokePlan]) -> Result<()> {
     for revoke in revokes {
-        bind_bundle_revoke_delegate(revoke, state.delegate(constants, false), constants.implementation)?;
+        bind_bundle_revoke_delegate(revoke, state.delegate(constants, None), delegate)?;
         if let Some(live) = chain::detect_stored_grant_kind(rpc, state, &revoke.owner, &revoke.grant_id)? {
             if live != revoke.grant_kind {
                 return Err(kind_mismatch(live, revoke.grant_kind));
@@ -556,7 +572,7 @@ pub fn customize(current: &Session, request: &CustomizeRequest, log: Log) -> Res
         let chain_time = chain::check_chain(&current.rpc, &current.constants)?;
         let verified = verify_grant_plan(&raw, &current.constants, Some(chain_time.max(unix_now())))?;
         check_answer(plan, &verified, request)?;
-        let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
+        let state = previewed_state(&current.rpc, &verified.owner, &current.constants, Some(verified.implementation))?;
         Ok((verified, state))
     })()
     .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
@@ -600,8 +616,8 @@ fn customize_bundle(current: &Session, bundle: &BundlePlan, request: &CustomizeR
         if !same_revokes {
             return Err(Error::plan("The website's new plan changes the grants the bundle revokes."));
         }
-        let state = previewed_state(&current.rpc, &verified.owner, &current.constants)?;
-        check_bundle_revokes(&current.rpc, &current.constants, &state, &mut verified.revokes)?;
+        let state = previewed_state(&current.rpc, &verified.owner, &current.constants, Some(verified.implementation))?;
+        check_bundle_revokes(&current.rpc, &current.constants, &state, verified.implementation, &mut verified.revokes)?;
         Ok((verified, state))
     })()
     .map_err(|error| wrapped(error, |cause| msg!("flow.newPlanRefused", "The website's new plan was refused: {cause}", cause = cause)))?;
@@ -718,7 +734,7 @@ pub fn prepare_revoke(rpc_url: &str, constants: &Constants, source: RevokeSource
         let detect = matches!(source, RevokeSource::Offline { kind: None, .. });
         if detect && live != plan.grant_kind {
             plan = offline_revoke(&plan.owner.to_checksum(), &plan.grant_id, live.as_str(), constants)?;
-            plan.implementation = state.delegate(constants, false);
+            plan.implementation = state.delegate(constants, None);
         } else if live != plan.grant_kind {
             return Err(kind_mismatch(live, plan.grant_kind));
         }
@@ -753,22 +769,23 @@ pub fn prepare_restore(
         let chain_time = chain::check_chain(&rpc, constants)?;
         let plan = verify_restore_plan(&raw, constants, Some(chain_time.max(unix_now())))?;
         require_owner(material, &plan.owner)?;
-        let state = previewed_state(&rpc, &plan.owner, constants)?;
+        let state = previewed_state(&rpc, &plan.owner, constants, Some(plan.implementation))?;
         Ok((plan, state))
     })()
     .map_err(as_flow)?;
     check_report_url(&raw, &api, token, log);
-    if state.kind == AccountKind::V2 {
-        log(&already_connected());
+    if state.reviewed(constants) == Some(plan.implementation) {
+        log(&already_connected(constants, &plan.implementation));
     }
     let summary = restore_summary(&plan, &state, Some(&api), &rpc.url, constants);
     Ok(session(PlanKind::Restore, VerifiedPlan::Restore(plan), rpc, constants, state, summary, Some(api), Some(token.to_string()), transport))
 }
 
-fn already_connected() -> Message {
+fn already_connected(constants: &Constants, delegate: &Address) -> Message {
     msg!(
         "flow.alreadyConnected",
-        "This account is already connected to Anubis Automation (delegated to the version 2 Diamond); there is nothing to sign."
+        "This account is already connected to Anubis Automation (delegated to the version {version} Diamond); there is nothing to sign.",
+        version = constants.version_of(delegate).unwrap_or_default()
     )
 }
 
@@ -776,8 +793,10 @@ struct Sent {
     tx_hash: String,
     tx_type: u8,
     receipt: Map<String, Value>,
-    /// The account was on the version 1 Diamond when signed.
-    from_v1: bool,
+    /// The Diamond the account is on afterwards.
+    delegate: Address,
+    /// It was on another reviewed Diamond when signed.
+    moved: bool,
     /// The other platform's contract whose delegation the transaction replaced.
     replaced: Option<String>,
 }
@@ -788,7 +807,6 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
     let rpc = &current.rpc;
     let constants = &current.constants;
     let owner = current.owner();
-    let restore = matches!(current.plan, VerifiedPlan::Restore(_));
     let signed = (|| -> Result<(chain::SignedTransaction, AccountState)> {
         not_cancelled(current)?;
         require_owner(Some(&material), &owner)?;
@@ -800,19 +818,25 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
         if let Some(reason) = chain::refuse_state(&state, install, replace) {
             return Err(Error::coded(ErrorKind::Flow, reason));
         }
-        if restore && state.kind == AccountKind::V2 {
-            return Err(Error::coded(ErrorKind::Flow, already_connected()));
+        let target = install.then(|| current.installs_on(&state));
+        if let Some(delegate) = target {
+            if let Some(reason) = chain::refuse_move(&state, constants, &delegate) {
+                return Err(Error::coded(ErrorKind::Flow, reason));
+            }
+            if current.restore().is_some() && state.reviewed(constants) == target {
+                return Err(Error::coded(ErrorKind::Flow, already_connected(constants, &delegate)));
+            }
         }
-        chain::check_account_delegate(rpc, constants, &state, install)?;
+        chain::check_account_delegate(rpc, constants, &state, target)?;
         let (max_fee, tip) = chain::fees(rpc)?;
-        // A plain account is delegated to the version 2 Diamond by this
-        // transaction: for an install, a restore, and for revoking a dormant
-        // grant left in its storage (re-delegation). An account on version 1
-        // moves to version 2 with an install or a restore (its grants are kept)
-        // and revokes in place; a confirmed foreign delegation is replaced like
-        // a plain account.
-        let authorization = if state.needs_authorization(install) {
-            Some(chain::sign_authorization(&material, constants, state.nonce)?)
+        // A plain account is delegated by this transaction: to the plan's
+        // Diamond for an install or a restore, to version 2 for revoking a
+        // dormant grant left in its storage (re-delegation). An account on an
+        // older Diamond moves to the plan's with an install or a restore (its
+        // grants are kept) and revokes in place; a confirmed foreign delegation
+        // is replaced like a plain account.
+        let authorization = if state.needs_authorization(constants, target) {
+            Some(chain::sign_authorization(&material, constants, state.delegate(constants, target), state.nonce)?)
         } else {
             None
         };
@@ -852,7 +876,8 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
     material.wipe();
     drop(material);
     let (signed, state) = signed.map_err(as_flow)?;
-    let from_v1 = state.kind == AccountKind::V1;
+    let delegate = if install { current.installs_on(&state) } else { state.delegate(constants, None) };
+    let moved = state.reviewed(constants).is_some_and(|own| own != delegate);
     let replaced = state.foreign().map(str::to_string);
     let tx_hash = signed.hash.clone();
     let tx_type = signed.tx_type;
@@ -863,7 +888,7 @@ fn send(current: &Session, material: KeyMaterial, log: Log, install: bool) -> Re
         chain::wait_receipt_until(rpc, &tx_hash, current.polling, &current.cancel)
     })()
     .map_err(|error| wrapped(error, with_transaction(&tx_hash)))?;
-    Ok(Sent { tx_hash, tx_type, receipt, from_v1, replaced })
+    Ok(Sent { tx_hash, tx_type, receipt, delegate, moved, replaced })
 }
 
 /// Polls while an earlier transaction of the account waits to be mined.
@@ -1078,7 +1103,7 @@ fn execute_bundle(current: &Session, bundle: &BundlePlan, material: KeyMaterial,
 /// its grant ID).
 fn install(current: &Session, plan: &GrantPlan, material: KeyMaterial, log: Log, bundle_item: bool) -> Result<Outcome> {
     let sent = send(current, material, log, true)?;
-    chain::verify_install(&current.rpc, &plan.owner, &plan.grant_id, &plan.session_key, &sent.receipt, &current.constants)
+    chain::verify_install(&current.rpc, &plan.owner, &plan.grant_id, &plan.session_key, &plan.implementation, &sent.receipt, &current.constants)
         .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
     let block = receipt_number(&sent.receipt, "blockNumber");
     if let Some(foreign) = &sent.replaced {
@@ -1088,11 +1113,12 @@ fn install(current: &Session, plan: &GrantPlan, material: KeyMaterial, log: Log,
             block = block,
             foreign = foreign.as_str()
         ));
-    } else if sent.from_v1 {
+    } else if sent.moved {
         log(&msg!(
             "log.confirmedMovedGrant",
-            "Confirmed in block {block}: the account moved to the version 2 Diamond (its grants are kept); delegation and grant verified on chain.",
-            block = block
+            "Confirmed in block {block}: the account moved to the version {version} Diamond (its grants are kept); delegation and grant verified on chain.",
+            block = block,
+            version = current.constants.version_of(&sent.delegate).unwrap_or_default()
         ));
     } else {
         log(&msg!("log.confirmedGrant", "Confirmed in block {block}: delegation and grant verified on chain.", block = block));
@@ -1130,9 +1156,9 @@ fn revoke_old_grant(current: &Session, plan: &RevokePlan, material: KeyMaterial,
     let (rpc, constants) = (&current.rpc, &current.constants);
     let bound = (|| -> Result<Option<RevokePlan>> {
         let state = checked_state(rpc, &plan.owner, constants, false)?;
-        chain::check_account_delegate(rpc, constants, &state, false)?;
+        chain::check_account_delegate(rpc, constants, &state, None)?;
         let mut bound = plan.clone();
-        bind_bundle_revoke_delegate(&mut bound, current.state.delegate(constants, false), state.delegate(constants, false))?;
+        bind_bundle_revoke_delegate(&mut bound, current.state.delegate(constants, None), state.delegate(constants, None))?;
         match chain::detect_stored_grant_kind(rpc, &state, &bound.owner, &bound.grant_id)? {
             None => Ok(None),
             Some(live) if live != bound.grant_kind => Err(kind_mismatch(live, bound.grant_kind)),
@@ -1193,16 +1219,17 @@ fn revoke(current: &Session, plan: &RevokePlan, material: KeyMaterial, log: Log,
 }
 
 /// Sign, broadcast and verify a restore (the account is delegated to the
-/// version 2 Diamond again), then report it. The key is consumed and wiped.
+/// plan's Diamond again), then report it. The key is consumed and wiped.
 pub fn execute_restore(current: &Session, material: KeyMaterial, log: Log) -> Result<Outcome> {
     let Some(plan) = current.restore() else { return Err(Error::flow("This session is not a restore.")) };
     let sent = send(current, material, log, true)?;
-    chain::verify_restore(&current.rpc, &plan.owner, &current.constants).map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
+    chain::verify_restore(&current.rpc, &plan.owner, &plan.implementation, &current.constants).map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
     let block = receipt_number(&sent.receipt, "blockNumber");
     log(&msg!(
         "log.confirmedRestore",
-        "Confirmed in block {block}: the account is connected to Anubis Automation again (delegated to the version 2 Diamond); its stored grants act again.",
-        block = block
+        "Confirmed in block {block}: the account is connected to Anubis Automation again (delegated to the version {version} Diamond); its stored grants act again.",
+        block = block,
+        version = current.constants.version_of(&sent.delegate).unwrap_or_default()
     ));
     let (reported, report_message) = report(current, &sent.tx_hash, log);
     Ok(Outcome {
@@ -1242,7 +1269,7 @@ pub fn prepare_app_top_up(
         let chain_time = chain::check_chain(&rpc, constants)?;
         require_owner(material, owner)?;
         crate::topup::check_facet(&rpc, constants)?;
-        let state = previewed_state(&rpc, owner, constants)?;
+        let state = previewed_state(&rpc, owner, constants, None)?;
         let current = crate::topup::read_chain(&rpc, owner, constants)?;
         let plan = crate::topup::app_top_up_plan(owner, &current, edit, chain_time.max(unix_now()))?;
         crate::topup::check_against_chain(&plan, &state, &current)?;
@@ -1280,7 +1307,7 @@ fn execute_top_up(current: &Session, plan: &crate::topup::TopUpPlan, material: K
     .map_err(|error| wrapped(error, with_transaction(&sent.tx_hash)))?;
     let applied = match &plan.config {
         Some(config) => {
-            kind == AccountKind::V2
+            kind.is_current()
                 && after.routed == crate::topup::SELECTORS.len()
                 && after.gas_wallet == Some(config.gas_wallet)
                 && after.total_cap == config.total_cap

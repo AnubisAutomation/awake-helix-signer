@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.0 (not released)
+
+- **Signs for the version 3 Diamond.** Version 3 adds one rule kind,
+  `burnAilgnsForPower` (27): the bot burns aiLGNS on the PowerLedger for DAI
+  Power instead of selling it for DAI first. A grant with that rule names the
+  version 3 Diamond; one confirmation moves the account there, and the grants
+  stored in it are kept. Every other grant may name version 2 or version 3,
+  and an account that needs no burn stays where it is.
+- **An account on version 3 is never moved back.** Version 2 cannot read a
+  grant with the new rule, so a plan that names version 2 for an account on
+  version 3 is refused before anything is signed. Revocations, auto top-up
+  and reconnecting work on version 3 as on version 2.
+- **The burn is bounded like a sale.** Only on the pinned PowerLedger, with a
+  least amount of Power per aiLGNS, a deadline, and per-call and daily caps in
+  aiLGNS; the approval that goes with it names the same ledger.
+- **The signer says it can.** Plan requests carry `X-Anubisauto-Account: 3`;
+  the website serves a version 3 plan only to such a signer. A build in which
+  version 3 is not pinned sends `2` and refuses such a plan.
+
 ## 0.9.4 (2026-12-20), Android only
 
 - **Android gets the website's push alerts.** The release APK now carries the

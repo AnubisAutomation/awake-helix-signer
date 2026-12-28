@@ -282,9 +282,11 @@ impl Watch {
         }
     }
 
-    /// The account codes that mean "connected" (both reviewed Diamonds).
+    /// The account codes that mean "connected" (every reviewed Diamond).
     pub fn connected_codes(constants: &Constants) -> Vec<String> {
-        vec![chain::delegation_code(&constants.implementation), chain::delegation_code(&constants.implementation_v1)]
+        let mut codes = vec![chain::delegation_code(&constants.implementation), chain::delegation_code(&constants.implementation_v1)];
+        codes.extend(constants.implementation_v3.as_ref().map(chain::delegation_code));
+        codes
     }
 
     /// The website page the notice and the notification open.
