@@ -94,7 +94,7 @@ mod tests {
             serde_json::to_value(&config).unwrap(),
             serde_json::json!({"rpc": "https://rpc", "ours": ["0xef0100ab"], "dashboard": "https://site/dashboard", "agent": "a/1"})
         );
-        let texts = Texts { title: "T".into(), body: "B {address}".into() };
-        assert_eq!(serde_json::to_value(&texts).unwrap(), serde_json::json!({"title": "T", "body": "B {address}"}));
+        let texts = Texts { title: "T".into(), body: "B {address}".into(), top_up_title: "U".into(), top_up_body: "V {address}".into() };
+        assert_eq!(serde_json::to_value(&texts).unwrap(), serde_json::json!({"title": "T", "body": "B {address}", "topUpTitle": "U", "topUpBody": "V {address}"}));
     }
 }
