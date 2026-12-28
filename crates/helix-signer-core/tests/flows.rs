@@ -234,6 +234,26 @@ fn customize_verifies_the_new_plan_and_the_signed_transaction_carries_it() {
 }
 
 #[test]
+fn plan_requests_declare_the_account_version_of_the_loaded_constants() {
+    // 0.10.0: the website serves a plan naming the version 3 Diamond only to a
+    // signer that declares it, so the header follows the constants in use.
+    let world = world();
+    world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));
+    world.fake.state.lock().unwrap().customize = Some(Box::new(|plan, request| (200, rebuild(plan, request))));
+    let session = world.prepare().unwrap();
+    let request = custom::with_changes(session.grant().unwrap(), Some((now() + 30 * 86400) as i64), None, &[]).unwrap();
+    flow::customize(&session, &request, &quiet).unwrap();
+    let mut older = constants();
+    older.implementation_v3 = None;
+    older.implementation_v3_code_hash = None;
+    let _ = flow::prepare_sign(TOKEN, API, RPC, &older, Some(&world.key), &world.fake.transport(), &quiet);
+    let plan = format!("/api/signer/plans/{TOKEN}");
+    let declared: Vec<_> = world.fake.state.lock().unwrap().accounts.clone();
+    let expected = [(plan.clone(), "3"), (format!("{plan}/customize"), "3"), (plan, "2")].map(|(path, value)| (path, Some(value.to_string())));
+    assert_eq!(declared, expected);
+}
+
+#[test]
 fn customize_refusals() {
     let world = world();
     world.serve(grant_plan(&world.owner, dai_power(), 7 * 86400, 256));

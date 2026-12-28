@@ -31,7 +31,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::keys::KeyMaterial;
 use crate::message::Message;
 use crate::msg;
-use crate::net::{http_json, is_loopback, validate_url, Rpc, Transport};
+use crate::net::{account_version, http_json, http_json_with, is_loopback, validate_url, Rpc, Transport, ACCOUNT_HEADER};
 use crate::plan::{
     bind_bundle_revoke_delegate, bind_revoke_delegate, check_token, offline_revoke, unix_now, verify_bundle_plan, verify_grant_plan,
     verify_restore_plan, verify_revoke_plan, BundlePlan, GrantPlan, RestorePlan, RevokePlan,
@@ -326,9 +326,11 @@ pub fn plan_url(api: &str, token: &str) -> String {
 
 const WEBSITE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Fetch a one-time plan from the website.
-pub fn fetch_plan(api: &str, token: &str, transport: &Transport) -> Result<Value> {
-    match http_json(transport.website.as_ref(), &plan_url(api, token), "GET", None, WEBSITE_TIMEOUT) {
+/// Fetch a one-time plan from the website, naming the latest account version
+/// `constants` sign for.
+pub fn fetch_plan(api: &str, token: &str, constants: &Constants, transport: &Transport) -> Result<Value> {
+    let account = [(ACCOUNT_HEADER, account_version(constants))];
+    match http_json_with(transport.website.as_ref(), &plan_url(api, token), "GET", None, WEBSITE_TIMEOUT, &account) {
         Ok(plan) => Ok(Value::Object(plan)),
         Err(error) if error.kind() == ErrorKind::HttpStatus => Err(Error::coded(ErrorKind::Flow, match error.status() {
             Some(404) => msg!("flow.planUnknown", "The website does not know this plan token. Copy the command again."),
@@ -472,7 +474,7 @@ pub fn prepare_sign(
     let api = validate_url(api, "Website API").map_err(as_flow)?;
     let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
     log(&msg!("log.fetchingPlan", "Fetching plan from {api} ...", api = &api));
-    let raw = fetch_plan(&api, token, transport)?;
+    let raw = fetch_plan(&api, token, constants, transport)?;
     if raw.get("kind").and_then(Value::as_str) == Some("topup") {
         let (plan, state, current) = (|| -> Result<(crate::topup::TopUpPlan, AccountState, crate::topup::TopUpChain)> {
             crate::topup::parse_top_up_plan(&raw, constants, None)?;
@@ -634,7 +636,8 @@ fn customize_bundle(current: &Session, bundle: &BundlePlan, request: &CustomizeR
 /// (the verified plan can still be signed) or ``Flow`` (the plan is gone).
 fn post_customize(current: &Session, api: &str, token: &str, body: &Value) -> Result<Value> {
     let url = format!("{}/customize", plan_url(api, token));
-    match http_json(current.transport.website.as_ref(), &url, "POST", Some(body), WEBSITE_TIMEOUT) {
+    let account = [(ACCOUNT_HEADER, account_version(&current.constants))];
+    match http_json_with(current.transport.website.as_ref(), &url, "POST", Some(body), WEBSITE_TIMEOUT, &account) {
         Ok(raw) => Ok(Value::Object(raw)),
         Err(error) if error.kind() == ErrorKind::HttpStatus => {
             Err(match error.status().unwrap_or(0) {
@@ -703,7 +706,7 @@ pub fn prepare_revoke(rpc_url: &str, constants: &Constants, source: RevokeSource
         let mut plan = match (&source, &token, &api) {
             (RevokeSource::Plan { .. }, Some(token), Some(api)) => {
                 log(&msg!("log.fetchingRevokePlan", "Fetching revoke plan from {api} ...", api = api));
-                let raw = fetch_plan(api, token, transport)?;
+                let raw = fetch_plan(api, token, constants, transport)?;
                 let plan = verify_revoke_plan(&raw, constants)?;
                 check_report_url(&raw, api, token, log);
                 plan
@@ -762,7 +765,7 @@ pub fn prepare_restore(
     let api = validate_url(api, "Website API").map_err(as_flow)?;
     let rpc = Rpc::new(rpc_url, transport.rpc.clone()).map_err(as_flow)?;
     log(&msg!("log.fetchingRestorePlan", "Fetching restore plan from {api} ...", api = &api));
-    let raw = fetch_plan(&api, token, transport)?;
+    let raw = fetch_plan(&api, token, constants, transport)?;
     let (plan, state) = (|| -> Result<(RestorePlan, AccountState)> {
         verify_restore_plan(&raw, constants, None)?;
         log(&msg!("log.planVerified", "Plan verified against the pinned constants. Checking the chain ..."));

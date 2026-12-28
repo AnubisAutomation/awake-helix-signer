@@ -311,7 +311,7 @@ pub fn prepare_sign(...)  // also takes a bundle (kind "bundle", anubisauto-sign
         // bundle-2: each revocation names the account's own Diamond (or the one the grants put it on)
         // and, if the grant is still stored, its kind (flow.kindMismatch). Plan requests send
         // X-Anubisauto-Bundle: 2 (net::BUNDLE_VERSION): the website serves bundle-2 only to such a signer.
-        // Also X-Anubisauto-Account: 3 (net::account_version(); "2" while version 3 is not pinned): the
+        // Also X-Anubisauto-Account: 3 (net::account_version(constants); "2" while version 3 is not pinned): the
         // website serves a plan that names the version 3 Diamond only to such a signer.
         // An account on version 3 and a plan (grant, bundle, restore, top-up) that names version 2: Err(chain.olderDiamond).
 pub fn customize(session: &Session, request: &CustomizeRequest, log: Log) -> Result<Session>;

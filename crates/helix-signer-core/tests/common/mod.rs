@@ -424,6 +424,8 @@ pub struct State {
     pub confirmations: Vec<(String, String)>,
     pub logged_out: usize,
     pub requests: Vec<(String, String)>,
+    /// The account version each website request declared (none: not sent).
+    pub accounts: Vec<(String, Option<String>)>,
     pub login_domain: String,
     /// The chain drops every EIP-7702 authorization (to test the checks after a revocation).
     pub ignore_authorizations: bool,
@@ -886,6 +888,8 @@ impl HttpClient for Fake {
             let body: Value = serde_json::from_slice(request.body.as_deref().unwrap_or(b"{}")).unwrap();
             return self.rpc(&body);
         }
+        let account = request.headers.iter().find(|(name, _)| name == "X-Anubisauto-Account").map(|(_, value)| value.clone());
+        self.state.lock().unwrap().accounts.push((path.clone(), account));
         self.website(request, &path)
     }
 }

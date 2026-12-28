@@ -39,10 +39,10 @@ pub const BUNDLE_VERSION: &str = "2";
 /// names the version 3 Diamond only to a signer that says so.
 pub const ACCOUNT_HEADER: &str = "X-Anubisauto-Account";
 
-/// The account version of this build ([`ACCOUNT_HEADER`]): 3 once the version
-/// 3 Diamond is pinned, 2 before.
-pub fn account_version() -> &'static str {
-    if crate::constants::IMPLEMENTATION_V3.is_some() {
+/// The account version signed for with `constants` ([`ACCOUNT_HEADER`]): 3 when
+/// they name the version 3 Diamond, 2 before.
+pub fn account_version(constants: &crate::constants::Constants) -> &'static str {
+    if constants.implementation_v3.is_some() {
         "3"
     } else {
         "2"
@@ -50,14 +50,12 @@ pub fn account_version() -> &'static str {
 }
 
 /// The headers of a JSON request to `url`: plan requests (`/api/signer/plans/…`)
-/// also declare the longest grant this signer accepts, that it signs bundles
-/// and the latest account version it signs for.
+/// also declare the longest grant this signer accepts and that it signs bundles.
 fn json_headers(url: &str) -> Vec<(String, String)> {
     let mut headers = vec![("Accept".to_string(), "application/json".to_string()), ("User-Agent".to_string(), user_agent())];
     if urlsplit(url).map(|parts| parts.path.starts_with("/api/signer/plans/")).unwrap_or(false) {
         headers.push((GRANT_DAYS_HEADER.to_string(), crate::constants::MAX_GRANT_DAYS.to_string()));
         headers.push((BUNDLE_HEADER.to_string(), BUNDLE_VERSION.to_string()));
-        headers.push((ACCOUNT_HEADER.to_string(), account_version().to_string()));
     }
     headers
 }
@@ -538,6 +536,19 @@ pub fn transport_error(error: &TransportError, site: &str) -> Error {
 /// Redirects are followed as ``urllib.request.urlopen`` does: GET for any
 /// 301/302/303/307/308, a POST only for 301/302/303 (re-sent as a GET).
 pub fn http_json(client: &dyn HttpClient, url: &str, method: &str, body: Option<&Value>, timeout: Duration) -> Result<Map<String, Value>> {
+    http_json_with(client, url, method, body, timeout, &[])
+}
+
+/// [`http_json`] with more request headers: the requests the website answers
+/// with a plan also send [`ACCOUNT_HEADER`].
+pub fn http_json_with(
+    client: &dyn HttpClient,
+    url: &str,
+    method: &str,
+    body: Option<&Value>,
+    timeout: Duration,
+    headers: &[(&str, &str)],
+) -> Result<Map<String, Value>> {
     let site = origin(url);
     let data = body.map(|value| serde_json::to_vec(value).unwrap_or_default());
     let mut current = HttpRequest {
@@ -551,6 +562,7 @@ pub fn http_json(client: &dyn HttpClient, url: &str, method: &str, body: Option<
     if data.is_some() {
         current.headers.push(("Content-Type".into(), "application/json".into()));
     }
+    current.headers.extend(headers.iter().map(|(name, value)| (name.to_string(), value.to_string())));
     for _ in 0..=MAX_REDIRECTS {
         let response = client.send(&current).map_err(|error| transport_error(&error, &site))?;
         if (200..300).contains(&response.status) {
