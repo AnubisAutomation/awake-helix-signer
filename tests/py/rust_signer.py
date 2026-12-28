@@ -108,7 +108,7 @@ def verify_grant_plan(plan: Any, constants: dict[str, Any] | str | None = None, 
 
 
 def verify_revoke_plan(plan: Any, constants: dict[str, Any] | str | None = None, state: str | None = None) -> SimpleNamespace:
-    """Verify a revocation plan; ``state`` (``"v1"``, ``"v2"`` or ``"plain"``) also binds it to the wallet's Diamond."""
+    """Verify a revocation plan; ``state`` (``"v1"``, ``"v2"``, ``"v3"`` or ``"plain"``) also binds it to the wallet's Diamond."""
     operation = {"op": "verify_revoke", "plan": plan, "constants": constants, "rpc": "", "api": None}
     if state is not None:
         operation["state"] = state
@@ -137,15 +137,18 @@ PINNED_FIELDS = (
     "implementation", "implementationCodeHash", "implementationV1", "implementationV1CodeHash", "entryPoint",
     "legacySessionKey", "attestationAddress",
 )
+# Pinned with the version 3 Diamond: None until then.
+OPTIONAL_FIELDS = ("implementationV3", "implementationV3CodeHash")
 
 
 def pinned_with(**changes: str) -> dict[str, Any]:
     """A ``--dev-constants`` document: the pinned values with ``changes`` (camelCase names)."""
     pinned = constants()
-    unknown = set(changes) - set(PINNED_FIELDS)
+    unknown = set(changes) - set(PINNED_FIELDS) - set(OPTIONAL_FIELDS)
     if unknown:
         raise ValueError(f"not a dev-constants field: {sorted(unknown)}")
-    return {**{name: pinned[name] for name in PINNED_FIELDS}, **changes}
+    optional = {name: pinned[name] for name in OPTIONAL_FIELDS if pinned.get(name)}
+    return {**{name: pinned[name] for name in PINNED_FIELDS}, **optional, **changes}
 
 
 def cli(args: list[str], lines: list[str] | None = None, *, env: dict[str, str] | None = None,
