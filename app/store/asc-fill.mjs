@@ -63,9 +63,6 @@ const listings = Object.fromEntries(Object.keys(LOCALES).map((language) =>
 
 const app = await findApp();
 say(`app ${app.id}: ${app.attributes.name} (primary locale ${app.attributes.primaryLocale})`);
-const infos = (await api("GET", `/v1/apps/${app.id}/appInfos`)).data;
-const info = infos.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "WAITING_FOR_REVIEW"].includes(item.attributes.state ?? item.attributes.appStoreState)) ?? infos[0];
-say(`app info ${info.id}: ${info.attributes.state ?? info.attributes.appStoreState}`);
 const versions = await iosVersions(app);
 let version = versions.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(versionState(item)));
 // After a release there is no version to edit: fill starts the next one, which Apple
@@ -78,6 +75,10 @@ if (!version && mode === "fill" && versions.every((item) => ["READY_FOR_SALE", "
 }
 if (!version) throw new Error(`no editable iOS version (${versions.map((v) => `${v.attributes.versionString} ${versionState(v)}`).join(", ")}); a version in review is withdrawn with asc-review.mjs withdraw`);
 say(`version ${version.id}: ${version.attributes.versionString} ${version.attributes.appStoreState}`);
+// Read after the version is started: a new version brings its own editable app info.
+const infos = (await api("GET", `/v1/apps/${app.id}/appInfos`)).data;
+const info = infos.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "WAITING_FOR_REVIEW"].includes(item.attributes.state ?? item.attributes.appStoreState)) ?? infos[0];
+say(`app info ${info.id}: ${info.attributes.state ?? info.attributes.appStoreState}`);
 const builds = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[version]=${buildNumber}`)).data;
 say(`build ${buildNumber}: ${builds.map((b) => `${b.id} ${b.attributes.processingState}`).join(", ") || "not found"}`);
 
