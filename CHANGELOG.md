@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (not released)
+## 0.10.0 (2026-12-30)
 
 - **Signs for the version 3 Diamond.** Version 3 adds one rule kind,
   `burnAilgnsForPower` (27): the bot burns aiLGNS on the PowerLedger for DAI

@@ -5,7 +5,8 @@
 //   APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<AuthKey_….p8> \
 //     node store/asc-fill.mjs inspect|fill|screenshots <listing dir> <screenshots dir> [build number]
 //
-// The App Store version is the app's (package.json); the build number defaults to its
+// The App Store version is the app's (package.json), started by "fill" when the last one is
+// released; the build number defaults to its
 // first build, <version code>.1 (as build/scripts/apple.sh numbers it, e.g. 0.9.3 -> 9003.1).
 // <listing dir>: store/listing (<language>.json, its "appStore" part).
 // <screenshots dir>: <folder>/<language>/<n>-<scene>.png, folders as in SETS (store/shots.mjs
@@ -66,7 +67,15 @@ const infos = (await api("GET", `/v1/apps/${app.id}/appInfos`)).data;
 const info = infos.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "WAITING_FOR_REVIEW"].includes(item.attributes.state ?? item.attributes.appStoreState)) ?? infos[0];
 say(`app info ${info.id}: ${info.attributes.state ?? info.attributes.appStoreState}`);
 const versions = await iosVersions(app);
-const version = versions.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(versionState(item)));
+let version = versions.find((item) => ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(versionState(item)));
+// After a release there is no version to edit: fill starts the next one, which Apple
+// fills with the released version's texts and screenshots. Not while one is in review.
+if (!version && mode === "fill" && versions.every((item) => ["READY_FOR_SALE", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE"].includes(versionState(item)))) {
+  version = (await api("POST", "/v1/appStoreVersions", { data: { type: "appStoreVersions",
+    attributes: { platform: "IOS", versionString: APP_VERSION, copyright: COPYRIGHT, releaseType: "MANUAL" },
+    relationships: { app: { data: { type: "apps", id: app.id } } } } })).data;
+  say(`started version ${APP_VERSION}`);
+}
 if (!version) throw new Error(`no editable iOS version (${versions.map((v) => `${v.attributes.versionString} ${versionState(v)}`).join(", ")}); a version in review is withdrawn with asc-review.mjs withdraw`);
 say(`version ${version.id}: ${version.attributes.versionString} ${version.attributes.appStoreState}`);
 const builds = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[version]=${buildNumber}`)).data;

@@ -51,11 +51,11 @@ pub const IMPLEMENTATION_V1_CODE_HASH: &str = "0x68525a27d760b50b797d6c7ba18b247
 /// Helix7702Diamond version 3 (Helix7702AccountV3: version 2 plus the kinds
 /// from [`FIRST_VERSION_3_KIND`]). Only a grant that uses such a rule needs
 /// it; the website plans every other grant for version 2, or for the version
-/// the wallet is already on. None until the contract is on Anubis Chain:
-/// no plan may name it then.
-pub const IMPLEMENTATION_V3: Option<&str> = None;
-/// keccak256 of eth_getCode(IMPLEMENTATION_V3) on chain 6714.
-pub const IMPLEMENTATION_V3_CODE_HASH: Option<&str> = None;
+/// the wallet is already on. Deployed on Anubis Chain on 2026-12-30; None
+/// would mean that no plan may name it.
+pub const IMPLEMENTATION_V3: Option<&str> = Some("0xD0d53c594e00afC7b731ed138ab391B8f080D70B");
+/// keccak256 of eth_getCode(IMPLEMENTATION_V3) on chain 6714 (7217 bytes).
+pub const IMPLEMENTATION_V3_CODE_HASH: Option<&str> = Some("0xec28e93064c96f2ddb6321ab16ed725ce212623e335935258976d09610085737");
 /// ERC-4337 EntryPoint every implementation is bound to.
 pub const ENTRY_POINT: &str = "0xf7697e63911f73C72375886f34658d4416986DD6";
 /// The former single hosted session key: refused for new grants.
